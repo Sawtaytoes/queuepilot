@@ -16,6 +16,10 @@ const ctl = vi.hoisted(() => ({
   refusal: null as string | null,
   authorized: [] as unknown[][],
   calls: [] as string[][],
+  // What adb.run would log for each call.
+  shown: [] as string[][],
+  // The preview before tickets declares the action without the ticket category.
+  hasTicketCategory: true,
   pressed: [] as string[],
 }))
 vi.mock("./env.js", async (importOriginal) => ({
@@ -32,10 +36,19 @@ vi.mock("./adb.js", () => ({
     return true
   },
   foregroundActivity: () => ctl.foreground,
-  run: (args: string[]) => {
+  run: (
+    args: string[],
+    _timeout: number | null = null,
+    shown: string[] = args,
+  ) => {
     ctl.calls.push(args)
+    ctl.shown.push(shown)
     if (args.includes("resolve-activity"))
-      return ctl.resolveOutput
+      return args.includes(
+        "dev.queuepilot.player.category.START_TICKET",
+      ) && !ctl.hasTicketCategory
+        ? "No activity found\n"
+        : ctl.resolveOutput
     if (args.includes("am")) {
       ctl.foreground =
         "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
@@ -60,15 +73,18 @@ vi.mock("./providers/index.js", () => ({
 }))
 
 import {
+  claimStartTicket,
   hasStartTicket,
   profileRoute,
   queueRefusal,
+  releaseStartTicket,
   routeStart,
   startInTvApp,
   TV_APP_PACKAGE,
   TV_APP_QUEUE_EXTRA,
   TV_APP_START_ACTION,
   TV_APP_START_ENTRY,
+  TV_APP_TICKET_CATEGORY,
   TV_APP_TICKET_EXTRA,
   takeStartTicket,
 } from "./tvAppStart.js"
@@ -127,6 +143,8 @@ beforeEach(() => {
   ctl.refusal = null
   ctl.authorized = []
   ctl.calls = []
+  ctl.shown = []
+  ctl.hasTicketCategory = true
   ctl.pressed = []
 })
 
@@ -209,6 +227,8 @@ describe("routeStart asks the Shield, then the native API", () => {
       TV_APP_START_ACTION,
       "-c",
       "android.intent.category.DEFAULT",
+      "-c",
+      TV_APP_TICKET_CATEGORY,
       "-p",
       TV_APP_PACKAGE,
     ])
@@ -253,6 +273,33 @@ describe("routeStart asks the Shield, then the native API", () => {
       expect(ctl.authorized).toEqual([])
     },
   )
+  test("a build that would drop the start ticket keeps Plex", async () => {
+    ctl.hasTicketCategory = false
+    expect((await routeStart(request({}))).app).toBe("plex")
+    expect(ctl.authorized).toEqual([])
+  })
+  test("a claimed ticket is held for one request, returned after a refusal, and used up after", async () => {
+    await startInTvApp("holiday")
+    const ticket = String(ctl.calls.at(-1)?.[16])
+    expect(claimStartTicket(ticket, "other")).toBe(false)
+    expect(claimStartTicket(ticket, "holiday")).toBe(true)
+    expect(claimStartTicket(ticket, "holiday")).toBe(false)
+    releaseStartTicket(ticket)
+    expect(claimStartTicket(ticket, "holiday")).toBe(true)
+    takeStartTicket(ticket)
+    releaseStartTicket(ticket)
+    expect(claimStartTicket(ticket, "holiday")).toBe(false)
+  })
+  test("an intent Android refused uses up its ticket", async () => {
+    ctl.startOutput = "Error: Activity not started"
+    await startInTvApp("holiday")
+    expect(
+      hasStartTicket(
+        String(ctl.calls.at(-1)?.[16]),
+        "holiday",
+      ),
+    ).toBe(false)
+  })
   test("an unreachable Shield keeps Plex and reads nothing else", async () => {
     ctl.connected = false
     expect((await routeStart(request({}))).app).toBe("plex")
@@ -280,6 +327,8 @@ describe("startInTvApp", () => {
       TV_APP_START_ACTION,
       "-c",
       "android.intent.category.DEFAULT",
+      "-c",
+      TV_APP_TICKET_CATEGORY,
       "-n",
       `${TV_APP_PACKAGE}/${TV_APP_START_ENTRY}`,
       "--es",
@@ -293,7 +342,10 @@ describe("startInTvApp", () => {
     ])
     expect(ctl.pressed).toEqual([])
     // The ticket is this start's, for this queue only, until the TV's session uses it.
-    const ticket = String(ctl.calls.at(-1)?.[14])
+    const ticket = String(ctl.calls.at(-1)?.[16])
+    // A failed command is logged, and the log never shows the live ticket.
+    expect(ctl.shown.at(-1)).toContain("<ticket>")
+    expect(ctl.shown.at(-1)).not.toContain(ticket)
     expect(hasStartTicket(ticket, "holiday")).toBe(true)
     expect(hasStartTicket(ticket, "other")).toBe(false)
     takeStartTicket(ticket)
@@ -303,7 +355,7 @@ describe("startInTvApp", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
       await startInTvApp("holiday")
-      const ticket = String(ctl.calls.at(-1)?.[14])
+      const ticket = String(ctl.calls.at(-1)?.[16])
       vi.setSystemTime(Date.now() + 10 * 60 * 1000 + 1)
       expect(hasStartTicket(ticket, "holiday")).toBe(false)
     } finally {

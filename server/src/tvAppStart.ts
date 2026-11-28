@@ -52,6 +52,13 @@ const SAFE_QUEUE_ID = /^[A-Za-z0-9_-]{1,128}$/
 /** The one-time ticket that goes with each start. The TV sends it back to its own server. */
 export const TV_APP_TICKET_EXTRA =
   "dev.queuepilot.player.extra.START_TICKET"
+/**
+ * The category a build declares on its start action when it sends the ticket back to
+ * `POST /api/native/remote-starts`. The capability check asks for it, so a build that would drop
+ * the ticket is never sent a start.
+ */
+export const TV_APP_TICKET_CATEGORY =
+  "dev.queuepilot.player.category.START_TICKET"
 
 /**
  * Start tickets this server sent, by ticket, each for one queue. The TV app posts the ticket with
@@ -63,7 +70,7 @@ export const TV_APP_TICKET_EXTRA =
 const START_TICKET_MS = 10 * 60 * 1000
 const startTickets = new Map<
   string,
-  { setName: string; expiresAt: number }
+  { setName: string; expiresAt: number; isClaimed: boolean }
 >()
 
 export function issueStartTicket(setName: string): string {
@@ -75,6 +82,7 @@ export function issueStartTicket(setName: string): string {
   startTickets.set(ticket, {
     setName,
     expiresAt: now + START_TICKET_MS,
+    isClaimed: false,
   })
   return ticket
 }
@@ -89,6 +97,31 @@ export function hasStartTicket(
     pending?.setName === setName &&
     pending.expiresAt > Date.now()
   )
+}
+
+/**
+ * Holds a valid ticket for one session request. False when this server did not send it, it is
+ * for another queue, it expired, or another request holds it.
+ */
+export function claimStartTicket(
+  ticket: string,
+  setName: string,
+): boolean {
+  const pending = startTickets.get(ticket)
+  if (
+    !pending ||
+    pending.isClaimed ||
+    !hasStartTicket(ticket, setName)
+  )
+    return false
+  pending.isClaimed = true
+  return true
+}
+
+/** Returns a claimed ticket after a refusal, such as the TV PIN's 423, so the retry may use it. */
+export function releaseStartTicket(ticket: string): void {
+  const pending = startTickets.get(ticket)
+  if (pending) pending.isClaimed = false
 }
 
 /** Uses a ticket once its native session exists, so the intent cannot start a second one. */
@@ -174,6 +207,8 @@ export function tvAppAcceptsRemoteStart(): boolean {
     TV_APP_START_ACTION,
     "-c",
     "android.intent.category.DEFAULT",
+    "-c",
+    TV_APP_TICKET_CATEGORY,
     "-p",
     TV_APP_PACKAGE,
   ])
@@ -247,7 +282,8 @@ export async function startInTvApp(
   // A start replaced or cancelled during the wake must not open the queue on the TV.
   if (isCancelled())
     return { ok: false, error: "the start was cancelled" }
-  const out = adb.run([
+  const ticket = issueStartTicket(setName)
+  const command = (shownTicket: string) => [
     "shell",
     "am",
     "start",
@@ -255,6 +291,8 @@ export async function startInTvApp(
     TV_APP_START_ACTION,
     "-c",
     "android.intent.category.DEFAULT",
+    "-c",
+    TV_APP_TICKET_CATEGORY,
     // The entry the capability check found, by name. `-p` would resolve the action again, and a
     // build installed while the Shield woke could answer with another activity.
     "-n",
@@ -264,15 +302,23 @@ export async function startInTvApp(
     setName,
     "--es",
     TV_APP_TICKET_EXTRA,
-    issueStartTicket(setName),
+    shownTicket,
     "--activity-clear-top",
     "--activity-single-top",
-  ])
-  if (out == null || /Error:|Exception/.test(out))
+  ]
+  // A failed command is logged; the ticket stays usable for ten minutes, so the log never shows it.
+  const out = adb.run(
+    command(ticket),
+    null,
+    command("<ticket>"),
+  )
+  if (out == null || /Error:|Exception/.test(out)) {
+    takeStartTicket(ticket)
     return {
       ok: false,
       error: "QueuePilot TV did not accept the start",
     }
+  }
   const deadline = Date.now() + 5000
   while (Date.now() < deadline) {
     if (

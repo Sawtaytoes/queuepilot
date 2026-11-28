@@ -149,6 +149,8 @@ function envForAdb(): NodeJS.ProcessEnv {
 export function run(
   args: string[],
   timeoutSec: number | null = null,
+  // What the log shows for `args`: a caller that sends a secret passes a redacted copy.
+  shownArgs: string[] = args,
 ): string | null {
   const target = adbTarget()
   if (!target || deviceOperationCancelled()) return null
@@ -169,7 +171,7 @@ export function run(
     if (spawnResult.error) {
       // spawnSync puts TimeoutExpired-style failures on .error (ETIMEDOUT) or signal.
       console.log(
-        `[adb] ${args.join(" ")}: ${spawnResult.error.message}`,
+        `[adb] ${shownArgs.join(" ")}: ${spawnResult.error.message}`,
       )
       return null
     }
@@ -178,14 +180,14 @@ export function run(
         .trim()
         .slice(0, 200)
       console.log(
-        `[adb] ${args.join(" ")}: rc=${spawnResult.status} ${err}`,
+        `[adb] ${shownArgs.join(" ")}: rc=${spawnResult.status} ${err}`,
       )
       return null
     }
     return spawnResult.stdout ?? ""
   } catch (error) {
     console.log(
-      `[adb] ${args.join(" ")}: ${errMessage(error)}`,
+      `[adb] ${shownArgs.join(" ")}: ${errMessage(error)}`,
     )
     return null
   }

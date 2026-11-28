@@ -1,4 +1,4 @@
-import { Hono } from "hono"
+import { type Context, Hono } from "hono"
 import { NativeRequestError } from "../nativeAccess.js"
 import {
   clearPin,
@@ -25,7 +25,8 @@ import {
 } from "../nativeTv.js"
 import { readPersonPhoto } from "../store/db/personPhotos.js"
 import {
-  hasStartTicket,
+  claimStartTicket,
+  releaseStartTicket,
   takeStartTicket,
 } from "../tvAppStart.js"
 import { photoResponse } from "./photoResponse.js"
@@ -153,51 +154,64 @@ export function nativeTvRoutes(): Hono {
       return context.body(null, 404)
     }
   })
-  app.post("/native/sessions", async (context) => {
-    try {
-      const body = await readBody(context),
-        proof =
-          context.req.header("X-Plex-Profile-Token") || ""
-      context.header("Cache-Control", "no-store")
-      const start = startFrom(body.start)
-      if (start === "invalid")
-        return context.json(
-          {
-            error:
-              "start needs an entryKey, a ratingKey, and a mode of continue or only",
-          },
-          400,
+  // A start from a card or the chooser comes to its own route with this server's one-time
+  // ticket (tvAppStart.ts). A server without the route answers 404, so a TV connected to
+  // another QueuePilot server, of any version, never plays that server's queue of the same id.
+  const startSession =
+    (isRemoteStart: boolean) =>
+    async (context: Context) => {
+      let ticket: string | null = null
+      try {
+        const body = await readBody(context),
+          proof =
+            context.req.header("X-Plex-Profile-Token") || ""
+        context.header("Cache-Control", "no-store")
+        const start = startFrom(body.start)
+        if (start === "invalid")
+          return context.json(
+            {
+              error:
+                "start needs an entryKey, a ratingKey, and a mode of continue or only",
+            },
+            400,
+          )
+        const setId = String(body.setId || "")
+        if (isRemoteStart) {
+          const offered =
+            typeof body.ticket === "string"
+              ? body.ticket
+              : ""
+          // Claimed before any wait, so two requests with one ticket never both start.
+          if (!claimStartTicket(offered, setId))
+            return context.json(
+              {
+                error:
+                  "This start came from another QueuePilot server, expired, or was already used. Start the queue again.",
+                isForeignStart: true,
+              },
+              409,
+            )
+          ticket = offered
+        }
+        const plan = await createNativePlan(
+          setId,
+          { ...callerOf(context), proof },
+          start,
         )
-      const setId = String(body.setId || "")
-      // A start from a card or the chooser carries this server's one-time ticket.
-      const ticket =
-        typeof body.remoteStart === "string"
-          ? body.remoteStart
-          : null
-      if (ticket != null && !hasStartTicket(ticket, setId))
-        return context.json(
-          {
-            error:
-              "This start came from another QueuePilot server, or it expired. Start the queue again.",
-            isForeignStart: true,
-          },
-          409,
+        if (ticket != null) takeStartTicket(ticket)
+        return context.json(plan)
+      } catch (error) {
+        // A refusal (the TV PIN's 423 among them) leaves the ticket for the retry.
+        if (ticket != null) releaseStartTicket(ticket)
+        const { body, status } = refusal(
+          error,
+          "Native playback could not start",
         )
-      const plan = await createNativePlan(
-        setId,
-        { ...callerOf(context), proof },
-        start,
-      )
-      if (ticket != null) takeStartTicket(ticket)
-      return context.json(plan)
-    } catch (error) {
-      const { body, status } = refusal(
-        error,
-        "Native playback could not start",
-      )
-      return context.json(body, status)
+        return context.json(body, status)
+      }
     }
-  })
+  app.post("/native/sessions", startSession(false))
+  app.post("/native/remote-starts", startSession(true))
   app.get("/native/queues/:setId/full", async (context) => {
     try {
       context.header("Cache-Control", "no-store")

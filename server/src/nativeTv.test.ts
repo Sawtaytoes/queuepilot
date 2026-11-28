@@ -1663,23 +1663,29 @@ describe("native TV PIN lock", () => {
   })
 
   test("a card's start keeps its ticket while the TV PIN is asked, so the unlocked retry plays", async () => {
-    const remoteStart = issueStartTicket("watch")
-    const locked = await app().request("/native/sessions", {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ setId: "watch", remoteStart }),
-    })
+    const ticket = issueStartTicket("watch")
+    const locked = await app().request(
+      "/native/remote-starts",
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ setId: "watch", ticket }),
+      },
+    )
     expect(locked.status).toBe(423)
     const { unlockToken } = (await (
       await unlockWith("2468")
     ).json()) as { unlockToken: string }
-    const opened = await app().request("/native/sessions", {
-      method: "POST",
-      headers: headers({
-        "X-QueuePilot-Unlock": unlockToken,
-      }),
-      body: JSON.stringify({ setId: "watch", remoteStart }),
-    })
+    const opened = await app().request(
+      "/native/remote-starts",
+      {
+        method: "POST",
+        headers: headers({
+          "X-QueuePilot-Unlock": unlockToken,
+        }),
+        body: JSON.stringify({ setId: "watch", ticket }),
+      },
+    )
     expect(opened.status).toBe(200)
   })
 
@@ -1860,7 +1866,7 @@ describe("native TV PIN lock", () => {
 
 describe("a start sent by a card or the chooser", () => {
   const start = (body: Record<string, unknown>) =>
-    nativeTvRoutes().request("/native/sessions", {
+    nativeTvRoutes().request("/native/remote-starts", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1871,37 +1877,62 @@ describe("a start sent by a card or the chooser", () => {
   test("plays with this server's ticket, once", async () => {
     const ticket = issueStartTicket("watch")
     expect(
-      (await start({ setId: "watch", remoteStart: ticket }))
-        .status,
+      (await start({ setId: "watch", ticket })).status,
     ).toBe(200)
     // The intent is used: replaying it starts nothing.
-    const again = await start({
-      setId: "watch",
-      remoteStart: ticket,
-    })
+    const again = await start({ setId: "watch", ticket })
     expect(again.status).toBe(409)
     expect(await again.json()).toMatchObject({
       isForeignStart: true,
     })
   })
-  test("refuses a ticket another QueuePilot server sent, or one for another queue", async () => {
+  test("two requests with one ticket start one session", async () => {
+    const ticket = issueStartTicket("watch")
+    const statuses = (
+      await Promise.all([
+        start({ setId: "watch", ticket }),
+        start({ setId: "watch", ticket }),
+      ])
+    ).map((response) => response.status)
+    expect(statuses.sort()).toEqual([200, 409])
+    expect(fixture.provider.buckets).toHaveBeenCalledOnce()
+  })
+  test("refuses a ticket another QueuePilot server sent, one for another queue, or none", async () => {
     // Another server's card for a queue that has the same id here.
-    const foreign = await start({
-      setId: "watch",
-      remoteStart: "6f1c8a52-0d0e-4a43-9a51-3b7c2f0e9d11",
-    })
-    expect(foreign.status).toBe(409)
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: "6f1c8a52-0d0e-4a43-9a51-3b7c2f0e9d11",
+        })
+      ).status,
+    ).toBe(409)
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: issueStartTicket("kids"),
+        })
+      ).status,
+    ).toBe(409)
+    expect((await start({ setId: "watch" })).status).toBe(
+      409,
+    )
     expect(fixture.provider.buckets).not.toHaveBeenCalled()
-    const otherQueue = await start({
-      setId: "watch",
-      remoteStart: issueStartTicket("kids"),
-    })
-    expect(otherQueue.status).toBe(409)
   })
   test("a person's own start on the TV needs no ticket", async () => {
-    expect((await start({ setId: "watch" })).status).toBe(
-      200,
+    const own = await nativeTvRoutes().request(
+      "/native/sessions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Plex-Profile-Token": "fixture-profile",
+        },
+        body: JSON.stringify({ setId: "watch" }),
+      },
     )
+    expect(own.status).toBe(200)
   })
 })
 
@@ -1921,5 +1952,31 @@ describe("a rewatch queue started twice", () => {
     expect(
       fixture.provider.buckets.mock.calls[1]?.[0],
     ).toMatchObject({ lastMovieRk: "102" })
+  })
+  test("a rewatch queue with one film plays it again rather than nothing", async () => {
+    _resetLastRewatchPicks()
+    // The picker's rule: the excluded film is never drawn, so one film excluded leaves none.
+    fixture.provider.buckets.mockImplementation(
+      async ({
+        lastMovieRk,
+      }: {
+        lastMovieRk?: string | null
+      }) => ({
+        play:
+          lastMovieRk === "102"
+            ? []
+            : [{ ratingKey: "102", title: "The signal" }],
+        led: [],
+        isRewatch: true,
+      }),
+    )
+    await createNativePlan("watch", "fixture-profile")
+    const again = await createNativePlan(
+      "watch",
+      "fixture-profile",
+    )
+    expect(
+      again.items.map((item) => item.ratingKey),
+    ).toEqual(["102"])
   })
 })

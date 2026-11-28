@@ -23,7 +23,9 @@
      `dev.queuepilot.player.RemoteStart`, which requires `android.permission.DUMP`, so only the
      ADB shell and the system can start a queue. A build with that entry also marks its Plex
      requests (item 7). An earlier preview declared the action on `MainActivity` without the
-     mark, so a Shield that resolves to `MainActivity` stays on Plex.
+     mark, so a Shield that resolves to `MainActivity` stays on Plex. The check also asks for the
+     category `dev.queuepilot.player.category.START_TICKET`, which only a build that sends the
+     start ticket back (item 3) declares, so a preview that would drop the ticket stays on Plex.
    - The native API's own check must accept the queue: `authorizeQueue(id, null)`, the same
      function `POST /api/native/sessions` runs, with no device so the TV PIN is left to the TV.
      A queue it refuses (a binding that does not match its profile, a disabled queue) stays on
@@ -32,27 +34,33 @@
      queue as, by title or username. Plex plays an ungated queue as the card's profile, and
      QueuePilot TV cannot, so that start stays on Plex.
    The checks run cheapest first: the request, then one ADB read, then the native check.
-2. **The remote start is an explicit intent with the queue id and nothing else.** The server
-   wakes the Shield if it sleeps, then sends
-   `am start -a dev.queuepilot.player.action.START_QUEUE -c android.intent.category.DEFAULT -n
+2. **The remote start is an explicit intent with the queue id and a one-time ticket, and nothing
+   else.** The server wakes the Shield if it sleeps, then sends
+   `am start -a dev.queuepilot.player.action.START_QUEUE -c android.intent.category.DEFAULT
+   -c dev.queuepilot.player.category.START_TICKET -n
    dev.queuepilot.player.prototype/dev.queuepilot.player.RemoteStart --es
    dev.queuepilot.player.extra.QUEUE_ID <id> --es dev.queuepilot.player.extra.START_TICKET <ticket>
    --activity-clear-top --activity-single-top`, and waits up to 5 seconds for the app to be in
    front. Only an id of letters, digits, `_`, and `-` is sent, because `adb shell` joins its
    arguments into one remote shell line. A start cancelled or replaced while the Shield wakes
    sends no intent. The intent names the `RemoteStart` entry itself, so it can only reach the entry
-   that the capability check found, even if the app changed while the Shield woke.
-3. **The app keeps every native check.** It starts the queue with `POST /api/native/sessions`,
-   with its own household-device Plex token, exactly as a press on a queue card does, plus the
-   start's one-time ticket as `remoteStart`. Only the server that sent the ticket accepts it, for
-   that queue, within ten minutes, and once a session exists it is used up. The TV app is
-   connected to one QueuePilot server in its Settings, which need not be the one that read the
-   card; another server with a queue of the same id refuses the ticket, and the TV says so,
-   instead of playing that server's lineup and writing that server's history. The ticket outlives
-   a TV PIN prompt, so the unlocked retry still plays. A start the person makes on the TV sends
-   no ticket. A new native sitting of a rewatch queue also leaves out the film the queue's last
-   new sitting began with, as the Plex path does with `SESSION.lastMovieRk`, so a second scan
-   does not start the film that is still playing. A queue
+   that the capability check found, even if the app changed while the Shield woke. The ticket
+   is a random UUID that grants nothing by itself; the log of a failed command shows `<ticket>`
+   in its place, and an intent Android refuses uses the ticket up.
+3. **The app keeps every native check.** It starts the queue with
+   `POST /api/native/remote-starts` `{setId, ticket}`, which creates the same native session as
+   `POST /api/native/sessions` with its own household-device Plex token, exactly as a press on a
+   queue card does. Only the server that sent the ticket accepts it, for that queue, within ten
+   minutes. A request claims the ticket before any wait, so two requests with one ticket start
+   one session; a refusal such as the TV PIN's 423 returns it for the retry, and a session uses
+   it up. The TV app is connected to one QueuePilot server in its Settings, which need not be the
+   one that read the card. Another server refuses the ticket (409, `isForeignStart`), and a server
+   without the route answers 404, so whatever its version it never plays its own queue of the
+   same id or writes its history; the TV says the start was refused. A start the person makes on
+   the TV uses `POST /api/native/sessions` with no ticket, as before. A new native sitting of a
+   rewatch queue also leaves out the film the queue's last new sitting began with, as the Plex
+   path does with `SESSION.lastMovieRk`, so a second scan does not start the film that is still
+   playing; when that film is the only one left, it plays again. A queue
    locked on the TV asks for the TV PIN on the screen. The intent carries no token or unlock, so
    a remote start can do nothing that a person with the remote cannot.
 4. **The server keeps no sitting for a QueuePilot TV start.** It clears `SESSION` completely

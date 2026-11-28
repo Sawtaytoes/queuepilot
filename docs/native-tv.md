@@ -53,12 +53,15 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   explicitly linked Plex account when unambiguous. Missing artwork returns 404. Image
   redirects are restricted to HTTPS Plex image hosts and Gravatar; credentials are not
   forwarded.
-- `POST /api/native/sessions`, body `{setId, start?, remoteStart?}`, requires `X-Plex-Profile-Token` from Plex PIN
-  authorization. `remoteStart` is the one-time ticket a card or chooser start sent the TV with
-  the queue id (`tvAppStart.ts`). It is accepted only by the server that sent it, for that queue,
-  within ten minutes, and only once a session exists; anything else is 409 with
-  `isForeignStart: true`. A TV connected to another QueuePilot server is so refused instead of
-  playing that server's queue of the same id. Plex verifies the actual account UUID belongs to the household. The session
+- `POST /api/native/remote-starts`, body `{setId, ticket, start?}`: the same session for a card
+  or chooser start. `ticket` is the one-time ticket the server sent the TV with the queue id
+  (`tvAppStart.ts`). It is accepted only by the server that sent it, for that queue, within ten
+  minutes; a request claims it before any wait, a refusal (the TV PIN's 423 among them) returns
+  it, and a session uses it up. Anything else is 409 with `isForeignStart: true`. A server
+  without this route answers 404, so a TV connected to another QueuePilot server never plays that
+  server's queue of the same id.
+- `POST /api/native/sessions`, body `{setId, start?}`, requires `X-Plex-Profile-Token` from Plex PIN
+  authorization. Plex verifies the actual account UUID belongs to the household. The session
   plays as the queue's own profile (`profileName`, `profileUuid` in the plan). The response contains ordered media identities, resume/section positions, the
   home server identity, a random `sessionKey`, and `grants: [{serverId, baseUrl, token}]` — the
   QUEUE PROFILE's server-scoped Plex grant for each server the plan's items live on, so a TV

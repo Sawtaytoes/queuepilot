@@ -457,6 +457,9 @@ async function planForQueue(
   const token = home.token
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
+  const remembered = previous
+    ? null
+    : (lastRewatchPick.get(setId) ?? null)
   let result = await selector.buckets({
     setName: setId,
     cfg,
@@ -467,8 +470,18 @@ async function planForQueue(
       ? previous.items.at(-1)?.ratingKey
         ? String(previous.items.at(-1)?.ratingKey)
         : null
-      : (lastRewatchPick.get(setId) ?? null),
+      : remembered,
   })
+  // A rewatch queue with one film left to draw plays it again rather than nothing.
+  if (remembered && result.isRewatch && !result.play.length)
+    result = await selector.buckets({
+      setName: setId,
+      cfg,
+      binding,
+      token,
+      kind: wireKindForSet(cfg),
+      lastMovieRk: null,
+    })
   if (cfg.source === "queue") {
     await finished.applyQueueWriteSide(setId, cfg, result)
     if (!result.play.length && cfg.restart_when_exhausted)
