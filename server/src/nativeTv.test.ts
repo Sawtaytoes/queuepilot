@@ -1979,4 +1979,49 @@ describe("a rewatch queue started twice", () => {
       again.items.map((item) => item.ratingKey),
     ).toEqual(["102"])
   })
+  test("a start that fails keeps the film the last new sitting began with", async () => {
+    _resetLastRewatchPicks()
+    // Two films; the picker draws the first one it is not told to leave out.
+    fixture.provider.buckets.mockImplementation(
+      async ({
+        lastMovieRk,
+      }: {
+        lastMovieRk?: string | null
+      }) => ({
+        play: [
+          ["102", "The signal"],
+          ["103", "The return"],
+        ]
+          .filter(
+            ([ratingKey]) => ratingKey !== lastMovieRk,
+          )
+          .slice(0, 1)
+          .map(([ratingKey, title]) => ({
+            ratingKey,
+            title,
+          })),
+        led: [],
+        isRewatch: true,
+      }),
+    )
+    try {
+      await createNativePlan("watch", "fixture-profile")
+      // Plex cannot read the second film for a moment, so the second start fails.
+      fixture.metadata = { "/library/metadata/103": null }
+      await expect(
+        createNativePlan("watch", "fixture-profile"),
+      ).rejects.toThrow()
+      fixture.metadata = {}
+      const third = await createNativePlan(
+        "watch",
+        "fixture-profile",
+      )
+      expect(
+        fixture.provider.buckets.mock.calls[2]?.[0],
+      ).toMatchObject({ lastMovieRk: "102" })
+      expect(third.items[0]?.ratingKey).toBe("103")
+    } finally {
+      fixture.metadata = {}
+    }
+  })
 })

@@ -10,7 +10,7 @@
  *  2. **Only on a Shield whose QueuePilot TV build accepts a remote start.** Asked of Android
  *     itself (`cmd package resolve-activity` for the start action), so an older build that would
  *     only open its Home screen is never sent one. The action must resolve to the app's
- *     `RemoteStart` entry, which only the ADB shell and the system may start. Builds with that
+ *     `TicketedRemoteStart` entry, which only the ADB shell and the system may start. Builds with that
  *     entry also mark their Plex requests (`profiles.TV_APP_REQUEST_MARK`).
  *  3. **Only when the TV would play it, as the card asks.** The answer is the native API's own
  *     `authorizeQueue()`, so routing can never disagree with what the TV is then allowed to do.
@@ -41,7 +41,7 @@ export const TV_APP_QUEUE_EXTRA =
   "dev.queuepilot.player.extra.QUEUE_ID"
 /** The activity-alias that holds the start action. It requires `android.permission.DUMP`. */
 export const TV_APP_START_ENTRY =
-  "dev.queuepilot.player.RemoteStart"
+  "dev.queuepilot.player.TicketedRemoteStart"
 
 /**
  * The only ids sent over `adb shell`, which joins its arguments into one remote shell line.

@@ -58,7 +58,7 @@ export function _resetLineRe(): void {
 
 /**
  * QueuePilot TV adds this to the query of every request it sends a Plex server
- * (`PlexCatalog.CLIENT_MARK` in queuepilot-player, in every build with the `RemoteStart`
+ * (`PlexCatalog.CLIENT_MARK` in queuepilot-player, in every build with the `TicketedRemoteStart`
  * entry that `tvAppStart` requires). The Plex server logs a request's query, and the line names the token's profile
  * but not the app, so without the mark a request from QueuePilot TV on the same Shield reads as
  * the Plex app signed into that profile. Decision:

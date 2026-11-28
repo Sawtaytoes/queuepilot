@@ -20,12 +20,14 @@
      `dev.queuepilot.player.action.START_QUEUE` in the package `dev.queuepilot.player.prototype`.
      An older build of the app does not declare the action, so it is never sent a start that it
      would treat as a plain launch. The action must resolve to the activity-alias
-     `dev.queuepilot.player.RemoteStart`, which requires `android.permission.DUMP`, so only the
-     ADB shell and the system can start a queue. A build with that entry also marks its Plex
-     requests (item 7). An earlier preview declared the action on `MainActivity` without the
-     mark, so a Shield that resolves to `MainActivity` stays on Plex. The check also asks for the
-     category `dev.queuepilot.player.category.START_TICKET`, which only a build that sends the
-     start ticket back (item 3) declares, so a preview that would drop the ticket stays on Plex.
+     `dev.queuepilot.player.TicketedRemoteStart`, which requires `android.permission.DUMP`, so
+     only the ADB shell and the system can start a queue. A build with that entry also marks its
+     Plex requests (item 7) and sends the start ticket back (item 3); the check also asks for the
+     category `dev.queuepilot.player.category.START_TICKET`, which only that build declares.
+     Earlier previews declared the action on `MainActivity` (no mark) or on an alias named
+     `RemoteStart` (no ticket), so a Shield that resolves to either stays on Plex. The launch
+     names `TicketedRemoteStart` itself (item 2), which those previews do not have, so a build
+     installed between the check and the launch refuses the intent instead of taking it.
    - The native API's own check must accept the queue: `authorizeQueue(id, null)`, the same
      function `POST /api/native/sessions` runs, with no device so the TV PIN is left to the TV.
      A queue it refuses (a binding that does not match its profile, a disabled queue) stays on
@@ -38,12 +40,12 @@
    else.** The server wakes the Shield if it sleeps, then sends
    `am start -a dev.queuepilot.player.action.START_QUEUE -c android.intent.category.DEFAULT
    -c dev.queuepilot.player.category.START_TICKET -n
-   dev.queuepilot.player.prototype/dev.queuepilot.player.RemoteStart --es
+   dev.queuepilot.player.prototype/dev.queuepilot.player.TicketedRemoteStart --es
    dev.queuepilot.player.extra.QUEUE_ID <id> --es dev.queuepilot.player.extra.START_TICKET <ticket>
    --activity-clear-top --activity-single-top`, and waits up to 5 seconds for the app to be in
    front. Only an id of letters, digits, `_`, and `-` is sent, because `adb shell` joins its
    arguments into one remote shell line. A start cancelled or replaced while the Shield wakes
-   sends no intent. The intent names the `RemoteStart` entry itself, so it can only reach the entry
+   sends no intent. The intent names the `TicketedRemoteStart` entry itself, so it can only reach the entry
    that the capability check found, even if the app changed while the Shield woke. The ticket
    is a random UUID that grants nothing by itself; the log of a failed command shows `<ticket>`
    in its place, and an intent Android refuses uses the ticket up.
@@ -81,7 +83,7 @@
    server, the Plex server logs that query, and `profiles.profileOfLine()` skips a line whose
    request target carries it as a top-level parameter. A mark inside another parameter's value,
    such as an artwork request's nested address, does not count. The builds with the
-   `RemoteStart` entry (item 1) mark their requests, so every QueuePilot TV that this server
+   `TicketedRemoteStart` entry (item 1) mark their requests, so every QueuePilot TV that this server
    starts is skipped.
    An older build that a person starts with the remote still reads as Plex. That gap existed
    before this record, and it closes as the Shields update.

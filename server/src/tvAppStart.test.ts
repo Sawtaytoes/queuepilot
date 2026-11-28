@@ -257,7 +257,14 @@ describe("routeStart asks the Shield, then the native API", () => {
       ),
     ],
     [
-      "another entry whose name only starts with RemoteStart",
+      "the preview whose alias was RemoteStart and drops the start ticket",
+      resolved.replace(
+        TV_APP_START_ENTRY,
+        "dev.queuepilot.player.RemoteStart",
+      ),
+    ],
+    [
+      "another entry whose name only starts with the entry's name",
       resolved.replace(
         TV_APP_START_ENTRY,
         `${TV_APP_START_ENTRY}Later`,
@@ -289,6 +296,15 @@ describe("routeStart asks the Shield, then the native API", () => {
     takeStartTicket(ticket)
     releaseStartTicket(ticket)
     expect(claimStartTicket(ticket, "holiday")).toBe(false)
+  })
+  test("a build installed after the check, without the entry, never takes the start", async () => {
+    // `am start -n` reaches only the named component, which an earlier preview does not have.
+    ctl.startOutput =
+      "Error: Activity class {dev.queuepilot.player.prototype/dev.queuepilot.player.TicketedRemoteStart} does not exist."
+    expect(await startInTvApp("holiday")).toEqual({
+      ok: false,
+      error: "QueuePilot TV did not accept the start",
+    })
   })
   test("an intent Android refused uses up its ticket", async () => {
     ctl.startOutput = "Error: Activity not started"

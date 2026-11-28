@@ -494,8 +494,14 @@ async function planForQueue(
       })
   }
   let lineup = result.play as PlexPlayItem[]
-  if (result.isRewatch && lineup[0]?.ratingKey != null)
-    lastRewatchPick.set(setId, String(lineup[0].ratingKey))
+  // Remembered once the new sitting exists, below: a start that fails, or a continuation, keeps
+  // the film the last new sitting began with.
+  const rewatchPick =
+    !previous &&
+    result.isRewatch &&
+    lineup[0]?.ratingKey != null
+      ? String(lineup[0].ratingKey)
+      : null
   let led = result.led || []
   let headOffset = result.offset || 0
   if (start) {
@@ -658,6 +664,7 @@ async function planForQueue(
     key_hash: hash(sessionKey),
     data: JSON.stringify(plan),
   })
+  if (rewatchPick) lastRewatchPick.set(setId, rewatchPick)
   grants.set(plan.id, { proof: credential, servers })
   const playback: NativePlaybackGrant[] = []
   for (const serverId of new Set([
