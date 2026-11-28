@@ -31,7 +31,14 @@ start plays. The response shape does not change.
    - Another TV, a start from a chosen item, a refill, and a start after 10 minutes draw
      without the seed, as before. A seed is not used up, so a second plain start within the
      10 minutes draws the same way.
-   - A new full queue replaces the seed and prunes every expired seed.
+   - A new full queue replaces the seed and prunes every expired seed. Each request takes its
+     order (`nextShownOrder()`) when it arrives, so an older request that finishes later, which
+     the TV already discarded, cannot replace the seed of the page the TV shows.
+   - Two changes between the page and the start still change the lineup. A seasonal reset that
+     is due runs at the start, not in the read-only full queue, and so does the restart of an
+     exhausted queue with `restart_when_exhausted`. A Priority lead cooldown can also end in
+     between. The start then plays the queue as it is after that change. These are rare, and
+     the full queue does not write, so it cannot run them first.
 3. **A lineup item is marked on the entry that plays it.** Lineup items that name their entry
    (`queueEntryKey`) are placed first. So an unnamed copy cannot take a slot that a later item
    names. An unnamed item then takes the first copy left that is not watched, because the
@@ -39,9 +46,12 @@ start plays. The response shape does not change.
    listed twice still marks each copy once.
 4. **Every lineup item is listed.** The full queue lists each entry through the engine in
    order, which can leave out an episode that a shuffled shared-server show picked, because its
-   play count marks it watched. A lineup item that no listed copy holds is added to the entry
-   it names, else to a `type: "lineup"` group with `entryKey: null`. It has
-   `canMarkWatched: false`, because a watched mark finds its item in the entry's listing.
+   play count marks it watched. A lineup item that no listed copy holds is added to one
+   `type: "lineup"` group with `entryKey: null`. A start from a chosen item and a watched mark
+   find the item in the entry's own listing, so they would not find it there. So the group has
+   no entry key, which makes the TV offer no start, and the item has `canMarkWatched: false`.
+   An item named for an entry that does not list it goes to the group too, never onto another
+   entry's copy.
 5. **The item cap never drops a lineup item, and the response stays bounded.** The lineup is
    listed whole. Other items fill what is left of `FULL_QUEUE_MAX_ITEMS` (2000), so a response
    still holds at most 2000 items. `isTruncated` still says when items were left out.
@@ -76,9 +86,10 @@ call without a device ID draws without a seed, as before.
 
 - `server/src/nativeQueueDetail.test.ts` covers the named entry, an unnamed copy before a named
   one, the unwatched copy, one file listed twice, and the bounded cap.
-  It also covers a lineup item that no listed copy holds, named and unnamed.
+  It also covers a lineup item that no listed copy holds, and one named for an entry that does
+  not list it.
 - `server/src/nativeLineup.test.ts` covers the window cuts and the kept seed: per TV and queue,
-  expiry, and pruning. It also covers seeded draws: they repeat, stay inside their own call
+  an older request that finishes later, expiry, and pruning. It also covers seeded draws: they repeat, stay inside their own call
   across awaits and beside another draw, and fall back to `Math.random()`.
 - `server/src/nativeTv.test.ts` covers a plain start that draws under the seed of that TV's
   full queue, and another TV and a late start that draw without it.

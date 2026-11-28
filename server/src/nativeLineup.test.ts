@@ -9,6 +9,7 @@ import { drawRandom, drawWithSeed } from "./drawRandom.js"
 import {
   clearShownSeeds,
   firstWindow,
+  nextShownOrder,
   rememberShownSeed,
   SESSION_MAX_ITEMS,
   SHOWN_LINEUP_MS,
@@ -51,7 +52,7 @@ describe("the first window a session plays", () => {
 
 describe("the seed the full queue drew under", () => {
   test("is kept for that TV and that queue only", () => {
-    const seed = rememberShownSeed("tv-a", "mix", 1000)
+    const seed = rememberShownSeed("tv-a", "mix", 1, 1000)
     expect(shownSeed("tv-a", "mix", 2000)).toBe(seed)
     // Read again, not used up: a second start in the window draws the same way.
     expect(shownSeed("tv-a", "mix", 2000)).toBe(seed)
@@ -61,15 +62,36 @@ describe("the seed the full queue drew under", () => {
     expect(shownSeed(null, "mix", 2000)).toBeNull()
   })
 
+  test("is not replaced by an older request that finishes later", () => {
+    // The TV left the first page while it loaded, opened the queue again, and shows the second.
+    const first = nextShownOrder()
+    const second = nextShownOrder()
+    const shownSecond = rememberShownSeed(
+      "tv-a",
+      "mix",
+      second,
+      10,
+    )
+    const discarded = rememberShownSeed(
+      "tv-a",
+      "mix",
+      first,
+      20,
+    )
+    expect(discarded).not.toBe(shownSecond)
+    expect(shownSeed("tv-a", "mix", 30)).toBe(shownSecond)
+  })
+
   test("expires, and a new full queue replaces it and drops expired ones", () => {
-    rememberShownSeed("tv-a", "mix", 0)
+    rememberShownSeed("tv-a", "mix", 1, 0)
     expect(
       shownSeed("tv-a", "mix", SHOWN_LINEUP_MS),
     ).toBeNull()
-    rememberShownSeed("tv-a", "old", 0)
+    rememberShownSeed("tv-a", "old", 2, 0)
     const later = rememberShownSeed(
       "tv-a",
       "mix",
+      3,
       SHOWN_LINEUP_MS,
     )
     expect(shownSeed("tv-a", "mix", SHOWN_LINEUP_MS)).toBe(

@@ -97,8 +97,8 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   isNext, canMarkWatched, artwork: {thumb, parentThumb, grandparentThumb, art}}]}]}`.
   `layout` is `grid` only when movies outnumber episodes. The lineup is the first window a
   plain start plays (2000 items, then `max_items`), and a lineup item is never dropped by the
-  2000-item cap. A lineup item that no listed copy holds is added to the entry it names, else
-  to a `type: "lineup"` group with `entryKey: null`. The lineup is drawn under a seed kept for
+  2000-item cap. A lineup item that no listed copy holds is added to one `type: "lineup"`
+  group with `entryKey: null`, which offers no start. The lineup is drawn under a seed kept for
   the TV's device ID for 10 minutes, and that TV's next plain start draws under the same seed,
   so it plays the same lineup unless the queue or its history changed (`nativeLineup.ts`).
   `endPosition` is the flattened position of the last lineup item. Artwork paths are relative to `serverId`. A Rules queue

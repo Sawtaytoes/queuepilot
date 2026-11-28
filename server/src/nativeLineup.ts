@@ -45,22 +45,40 @@ export function firstWindow<T>(
 
 const shown = new Map<
   string,
-  { at: number; seed: number }
+  { at: number; order: number; seed: number }
 >()
+
+let lastOrder = 0
+
+/**
+ * The order of a full-queue request, taken when it arrives. A slower, older request that the TV
+ * already left must not replace the seed of the page the TV shows.
+ */
+export function nextShownOrder(): number {
+  lastOrder += 1
+  return lastOrder
+}
 
 const shownKey = (deviceId: string, setId: string) =>
   `${deviceId}\n${setId}`
 
-/** A new seed for the full queue `deviceId` is shown for `setId`, kept for its next start. */
+/**
+ * A new seed for the full queue `deviceId` is shown for `setId`. It is kept for that TV's next
+ * start unless a newer request (a higher `order`) already kept one.
+ */
 export function rememberShownSeed(
   deviceId: string,
   setId: string,
+  order: number = nextShownOrder(),
   now: number = Date.now(),
 ): number {
   for (const [key, kept] of shown)
     if (now - kept.at >= SHOWN_LINEUP_MS) shown.delete(key)
   const seed = Math.floor(Math.random() * 4294967296)
-  shown.set(shownKey(deviceId, setId), { at: now, seed })
+  const key = shownKey(deviceId, setId)
+  const kept = shown.get(key)
+  if (!kept || kept.order < order)
+    shown.set(key, { at: now, order, seed })
   return seed
 }
 

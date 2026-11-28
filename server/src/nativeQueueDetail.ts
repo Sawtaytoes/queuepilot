@@ -28,6 +28,7 @@ import {
 } from "./nativeAccess.js"
 import {
   firstWindow,
+  nextShownOrder,
   rememberShownSeed,
 } from "./nativeLineup.js"
 import * as queueHistory from "./store/db/queueEntryHistory.js"
@@ -326,9 +327,10 @@ export async function expandEntry(
  * a slot a later item names. An unnamed item then takes the first copy left that is not watched,
  * which is the one the engine can have chosen, else the first copy left.
  *
- * A lineup item that no listed copy holds is listed too, on the entry it names, else on a
- * lineup group of its own. A shuffled shared-server show can pick an episode that its play count
- * keeps out of the listing, and the TV's Up next must not be short of what plays.
+ * A lineup item that no listed copy holds is listed too, in one lineup group with no entry key.
+ * A shuffled shared-server show can pick an episode that its play count keeps out of the
+ * listing, and the TV's Up next must not be short of what plays. An item named for an entry that
+ * does not list it goes there too, never onto another entry's copy.
  *
  * The item cap never drops a lineup item: the lineup is listed whole, and the other items fill
  * what is left of `FULL_QUEUE_MAX_ITEMS`, so the TV's Up next is whole when the list is cut.
@@ -399,8 +401,13 @@ export function assembleFullQueue(
               expanded[slot.entry]?.desc.key === named,
           )
         : -1
-    if (at < 0) unnamed.push(index)
-    else assign(slots, at, index)
+    if (at >= 0) assign(slots, at, index)
+    // An item named for an entry that does not list it is not another entry's copy.
+    else if (
+      typeof named !== "string" ||
+      !expanded.some((entry) => entry.desc.key === named)
+    )
+      unnamed.push(index)
   })
   for (const index of unnamed) {
     const slots = claims.get(
@@ -413,37 +420,28 @@ export function assembleFullQueue(
         index,
       )
   }
+  // The rest go in one lineup group with no entry key. A start from a chosen item re-expands
+  // the named entry and would not find them, and with no entry key the TV offers no start.
   let looseEntry = -1
   lineup.forEach((raw, index) => {
     if (placed.has(index)) return
-    const named = (raw as { queueEntryKey?: unknown })
-      .queueEntryKey
-    let target =
-      typeof named === "string"
-        ? expanded.findIndex(
-            (entry) => entry.desc.key === named,
-          )
-        : -1
-    if (target < 0) {
-      if (looseEntry < 0)
-        looseEntry =
-          expanded.push({
-            desc: {
-              key: null,
-              itemOrder: "shuffle",
-            } as resolve.EntryDescriptor,
-            title: "Also in tonight's lineup",
-            type: "show",
-            lane: null,
-            watchHistory: "provider",
-            isUnresolved: false,
-            items: [],
-          }) - 1
-      target = looseEntry
-    }
-    const entry = defined(expanded[target])
+    if (looseEntry < 0)
+      looseEntry =
+        expanded.push({
+          desc: {
+            key: null,
+            itemOrder: "shuffle",
+          } as resolve.EntryDescriptor,
+          title: "Also in tonight's lineup",
+          type: "show",
+          lane: null,
+          watchHistory: "provider",
+          isUnresolved: false,
+          items: [],
+        }) - 1
+    const entry = defined(expanded[looseEntry])
     entry.items.push(playItemFields(raw))
-    place(target, entry.items.length - 1, index)
+    place(looseEntry, entry.items.length - 1, index)
   })
   const order = expanded
     .map((_, index) => index)
@@ -666,10 +664,13 @@ export async function fullQueueFor(
   access: QueueAccess,
   title: string,
   deviceId: string | null = null,
+  order: number = nextShownOrder(),
 ): Promise<FullQueue> {
   const { setId, cfg, binding, token } = access
   const drawn = await drawWithSeed(
-    deviceId ? rememberShownSeed(deviceId, setId) : null,
+    deviceId
+      ? rememberShownSeed(deviceId, setId, order)
+      : null,
     () =>
       access.selector.buckets({
         setName: setId,

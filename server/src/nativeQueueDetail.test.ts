@@ -140,7 +140,7 @@ describe("the full queue's lineup marks", () => {
     ])
   })
 
-  test("a lineup item no listed copy holds is listed on the entry it names", () => {
+  test("a lineup item no listed copy holds is listed in a lineup group with no entry key", () => {
     // A shuffled shared-server show picked an episode its play count keeps out of the listing.
     const full = assembleFullQueue(
       "watch",
@@ -155,43 +155,51 @@ describe("the full queue's lineup marks", () => {
           duration: 1_440_000,
         },
         play("101", "garden"),
+        play("555"),
       ],
       { isLineupShuffled: true },
     )
     expect(lineupOf(full)).toEqual([
-      "garden/109",
+      "null/109",
       "garden/101",
+      "null/555",
     ])
-    const added = full.entries[0]?.items.find(
-      (listed) => listed.ratingKey === "109",
+    const group = full.entries.find(
+      (value) => value.entryKey === null,
     )
-    expect(added).toMatchObject({
+    // No entry key: the TV offers no start from these, which the server could not find.
+    expect(group).toMatchObject({
+      type: "lineup",
+      lane: null,
+    })
+    expect(group?.items[0]).toMatchObject({
+      ratingKey: "109",
       type: "episode",
       season: 1,
       episode: 9,
       isNext: true,
       canMarkWatched: false,
     })
-    expect(full.lineup.count).toBe(2)
+    expect(full.lineup.count).toBe(3)
   })
 
-  test("an unnamed lineup item no entry holds gets a lineup group of its own", () => {
+  test("an item named for an entry that does not list it never takes another entry's copy", () => {
     const full = assembleFullQueue(
       "watch",
       "home",
-      [entry("garden", [item("101")])],
-      [play("101"), play("555")],
+      [
+        entry("other", [item("101")]),
+        entry("garden", [item("102")]),
+      ],
+      [play("101", "garden")],
       { isLineupShuffled: false },
     )
-    expect(lineupOf(full)).toEqual([
-      "garden/101",
-      "null/555",
-    ])
-    expect(full.entries[1]).toMatchObject({
-      entryKey: null,
-      type: "lineup",
-      lane: null,
-    })
+    expect(lineupOf(full)).toEqual(["null/101"])
+    expect(
+      full.entries.find(
+        (value) => value.entryKey === "other",
+      )?.items[0]?.lineupIndex,
+    ).toBeNull()
   })
 
   test("the item cap never drops an item of tonight's lineup, and still bounds the list", () => {

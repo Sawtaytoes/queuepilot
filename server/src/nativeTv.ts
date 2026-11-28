@@ -33,6 +33,7 @@ import {
   type NativeHistory,
 } from "./nativeHistory.js"
 import {
+  nextShownOrder,
   SESSION_MAX_ITEMS,
   sessionWindow,
   shownSeed,
@@ -1044,6 +1045,8 @@ export async function nativeFullQueue(
   setId: string,
   caller: NativeCaller | string,
 ): Promise<FullQueue> {
+  // Taken before any await, so the request the TV made last keeps its seed.
+  const order = nextShownOrder()
   const device = await nativeDevice(caller)
   const access = await authorizeQueue(setId, device)
   const titles = await nativeQueueTitles()
@@ -1051,6 +1054,7 @@ export async function nativeFullQueue(
     access,
     titles.get(setId) ?? setId,
     device.deviceId,
+    order,
   )
 }
 
