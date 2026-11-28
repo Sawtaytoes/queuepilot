@@ -95,8 +95,9 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   title, type, show, season, episode, isSpecial, durationMs, state:
   "watched"|"in_progress"|"unwatched", offsetMs, section: {startMs, endMs}|null, lineupIndex,
   isNext, canMarkWatched, artwork: {thumb, parentThumb, grandparentThumb, art}}]}]}`.
-  `layout` is `grid` only when movies outnumber episodes. `endPosition` is the flattened
-  position of the last lineup item. Artwork paths are relative to `serverId`. A Rules queue
+  `layout` is `grid` only when movies outnumber episodes. The lineup is the first window a
+  start plays (cut to `max_items`), and a lineup item is never dropped by the 2000-item cap.
+  `endPosition` is the flattened position of the last lineup item. Artwork paths are relative to `serverId`. A Rules queue
   returns one `type: "lineup"` entry holding its lineup (`isWholeQueue: false`).
 - `GET /api/native/history?days=30` (1–365) →
   `{profile: {uuid, name}, hiddenLockedQueues, sittingGapMinutes: 75, since, queues: [{setId, title,

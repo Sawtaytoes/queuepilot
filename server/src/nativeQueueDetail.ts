@@ -310,12 +310,32 @@ export async function expandEntry(
 }
 
 /**
+ * The first window a native session plays: the engine's lineup cut to the queue's `max_items`,
+ * exactly as `planForQueue` hands it to the TV. The full queue marks the same items as tonight's
+ * lineup, so the TV's Up next shows what a start plays.
+ */
+export function sessionWindow<T>(
+  cfg: { max_items?: unknown },
+  lineup: readonly T[],
+): T[] {
+  return typeof cfg.max_items === "number" &&
+    cfg.max_items > 0
+    ? lineup.slice(0, cfg.max_items)
+    : [...lineup]
+}
+
+/**
  * Turn expanded entries plus the current lineup into the response.
  *
  * Pure, so the ordering rules are tested without Plex: entries that the lineup draws from come
  * first, in lineup order; then the rest of the Priority lane, then the rest of the pool, each in
- * file order. A lineup item is matched to the FIRST entry holding that item that has not
- * already claimed it, which is what keeps one file listed twice (an entry `id`) apart.
+ * file order. A lineup item is matched to an entry holding that item that has not already
+ * claimed it, which is what keeps one file listed twice (an entry `id`) apart. The entry the
+ * lineup item names (`queueEntryKey`) wins; otherwise the first copy that is not watched, which is
+ * the one the engine can have chosen; otherwise the first copy.
+ *
+ * The item cap never drops a lineup item: an item of tonight's lineup is listed even past
+ * `FULL_QUEUE_MAX_ITEMS`, so the TV's Up next is whole when the full list is cut.
  */
 export function assembleFullQueue(
   setId: string,
@@ -340,8 +360,27 @@ export function assembleFullQueue(
   })
   const lineupOf = new Map<string, number>()
   const firstLineupOfEntry = new Map<number, number>()
+  const isWatchedSlot = (slot: {
+    entry: number
+    item: number
+  }): boolean =>
+    expanded[slot.entry]?.items[slot.item]?.state ===
+    "watched"
   lineup.forEach((raw, index) => {
-    const slot = claims.get(itemKey(raw))?.shift()
+    const slots = claims.get(itemKey(raw))
+    if (!slots?.length) return
+    const named = (raw as { queueEntryKey?: unknown })
+      .queueEntryKey
+    let at =
+      typeof named === "string"
+        ? slots.findIndex(
+            (slot) =>
+              expanded[slot.entry]?.desc.key === named,
+          )
+        : -1
+    if (at < 0)
+      at = slots.findIndex((slot) => !isWatchedSlot(slot))
+    const [slot] = slots.splice(Math.max(0, at), 1)
     if (!slot) return
     lineupOf.set(`${slot.entry}/${slot.item}`, index)
     if (!firstLineupOfEntry.has(slot.entry))
@@ -377,12 +416,15 @@ export function assembleFullQueue(
     const entry = defined(expanded[entryIndex])
     const items: FullQueueItem[] = []
     entry.items.forEach((item, index) => {
-      if (position >= FULL_QUEUE_MAX_ITEMS) {
+      const lineupIndex =
+        lineupOf.get(`${entryIndex}/${index}`) ?? null
+      if (
+        position >= FULL_QUEUE_MAX_ITEMS &&
+        lineupIndex == null
+      ) {
         isTruncated = true
         return
       }
-      const lineupIndex =
-        lineupOf.get(`${entryIndex}/${index}`) ?? null
       const isNext =
         !isNextPlaced &&
         lineupIndex === 0 &&
@@ -552,15 +594,19 @@ export async function fullQueueFor(
   title: string,
 ): Promise<FullQueue> {
   const { setId, cfg, binding, token } = access
-  const lineup = (
-    await access.selector.buckets({
-      setName: setId,
-      cfg,
-      binding,
-      token,
-      kind: wireKindForSet(cfg),
-    })
-  ).play as PlexPlayItem[]
+  // Tonight's lineup is what a start plays first: the engine's lineup cut to `max_items`.
+  const lineup = sessionWindow(
+    cfg,
+    (
+      await access.selector.buckets({
+        setName: setId,
+        cfg,
+        binding,
+        token,
+        kind: wireKindForSet(cfg),
+      })
+    ).play as PlexPlayItem[],
+  )
   if (cfg.source !== "queue")
     return assembleRulesLineup(
       setId,

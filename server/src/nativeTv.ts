@@ -52,6 +52,7 @@ import {
   type FullQueue,
   fullQueueFor,
   type NativeStart,
+  sessionWindow,
   spliceStart,
 } from "./nativeQueueDetail.js"
 import type { PlexServerAccess } from "./plexSources.js"
@@ -524,10 +525,7 @@ async function planForQueue(
     throw new Error(
       "There is no new eligible material to continue",
     )
-  const play =
-    typeof cfg.max_items === "number" && cfg.max_items > 0
-      ? selection.slice(0, cfg.max_items)
-      : selection
+  const play = sessionWindow(cfg, selection)
   if (play.length > 2000)
     throw new Error(
       "This preview supports lineups up to 2000 items",
