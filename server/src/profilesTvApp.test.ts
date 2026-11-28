@@ -61,6 +61,14 @@ describe("profileOfLine", () => {
       "a media read",
       "GET /library/parts/9/1/file.mkv?queuepilot-client=tv",
     ],
+    [
+      "artwork, with the mark after the encoded nested address",
+      "GET /photo/:/transcode?width=360&url=%2Flibrary%2Fmetadata%2F7%2Fthumb%3Ft%3D1&queuepilot-client=tv",
+    ],
+    [
+      "a write",
+      "PUT /library/parts/9?audioStreamID=2&queuepilot-client=tv",
+    ],
   ])("skips QueuePilot TV's %s", (_name, request) => {
     expect(
       profileOfLine(line("192.0.2.30", request)),
@@ -75,6 +83,14 @@ describe("profileOfLine", () => {
     [
       "the words in a path",
       "GET /queuepilot-client=tv/hubs",
+    ],
+    [
+      "the mark inside a nested address that is not encoded",
+      "GET /photo/:/transcode?width=360&url=/library/metadata/7/thumb?queuepilot-client=tv",
+    ],
+    [
+      "the mark inside a nested address that is encoded",
+      "GET /photo/:/transcode?width=360&url=%2Flibrary%2Fmetadata%2F7%2Fthumb%3Fqueuepilot-client%3Dtv",
     ],
   ])("still reads %s as the Plex app", (_name, request) => {
     expect(profileOfLine(line("192.0.2.30", request))).toBe(

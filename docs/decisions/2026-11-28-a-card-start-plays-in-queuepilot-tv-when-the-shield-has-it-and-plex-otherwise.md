@@ -18,7 +18,11 @@
    - The Shield must answer `cmd package resolve-activity` for the action
      `dev.queuepilot.player.action.START_QUEUE` in the package `dev.queuepilot.player.prototype`.
      An older build of the app does not declare the action, so it is never sent a start that it
-     would treat as a plain launch.
+     would treat as a plain launch. The action must resolve to the activity-alias
+     `dev.queuepilot.player.RemoteStart`, which requires `android.permission.DUMP`, so only the
+     ADB shell and the system can start a queue. A build with that entry also marks its Plex
+     requests (item 7). An earlier preview declared the action on `MainActivity` without the
+     mark, so a Shield that resolves to `MainActivity` stays on Plex.
    - The native API's own check must accept the queue: `authorizeQueue(id, null)`, the same
      function `POST /api/native/sessions` runs, with no device so the TV PIN is left to the TV.
      A queue it refuses (a binding that does not match its profile, a disabled queue) stays on
@@ -54,9 +58,11 @@
    names no account) and the log-based gate (`PLAYBACK_FSM=false`) read the Plex server's log
    for requests from the Shield's address. The log line names the profile but not the app. So
    QueuePilot TV adds `queuepilot-client=tv` to the query of every request that it sends a Plex
-   server, the Plex server logs that query, and `profiles.profileOfLine()` skips a line that
-   carries it. The TV app builds that declare the start action (0.6.4 and later) are the first
-   builds that mark their requests, so every QueuePilot TV that this server starts is skipped.
+   server, the Plex server logs that query, and `profiles.profileOfLine()` skips a line whose
+   request target carries it as a top-level parameter. A mark inside another parameter's value,
+   such as an artwork request's nested address, does not count. The builds with the
+   `RemoteStart` entry (item 1) mark their requests, so every QueuePilot TV that this server
+   starts is skipped.
    An older build that a person starts with the remote still reads as Plex. That gap existed
    before this record, and it closes as the Shields update.
    Closing QueuePilot TV before the watch was tried and rejected. Android gives no moment when

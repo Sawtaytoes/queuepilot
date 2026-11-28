@@ -58,20 +58,34 @@ export function _resetLineRe(): void {
 
 /**
  * QueuePilot TV adds this to the query of every request it sends a Plex server
- * (`PlexCatalog.CLIENT_MARK` in queuepilot-player, from 0.6.4, the first build that takes a
- * remote start). The Plex server logs a request's query, and the line names the token's profile
+ * (`PlexCatalog.CLIENT_MARK` in queuepilot-player, in every build with the `RemoteStart`
+ * entry that `tvAppStart` requires). The Plex server logs a request's query, and the line names the token's profile
  * but not the app, so without the mark a request from QueuePilot TV on the same Shield reads as
  * the Plex app signed into that profile. Decision:
  * 2026-11-28-a-card-start-plays-in-queuepilot-tv-when-the-shield-has-it-and-plex-otherwise.
  */
 export const TV_APP_REQUEST_MARK = "queuepilot-client=tv"
-const TV_APP_LINE = /[?&]queuepilot-client=tv(?=[&#\s]|$)/
+// The request target the line logs: `Request: [<address> (<network>)] GET <target> (N live)`.
+const REQUEST_TARGET = /Request: \[[^\]]*\] [A-Z]+ (\S+)/
+
+/**
+ * Whether the logged request's own query has the mark. Only the target's top-level parameters
+ * count, as the Plex server reads them: a mark inside another parameter's value, such as an
+ * artwork request's nested `url=…?queuepilot-client=tv`, is not QueuePilot TV's.
+ */
+export function isTvAppRequest(line: string): boolean {
+  const target = REQUEST_TARGET.exec(line)?.[1] ?? ""
+  const query =
+    target.split("#")[0]?.split("?").slice(1).join("?") ??
+    ""
+  return query.split("&").includes(TV_APP_REQUEST_MARK)
+}
 
 /** The profile a PMS log line says the Shield's Plex app acted as, or undefined. */
 export function profileOfLine(
   line: string,
 ): string | undefined {
-  if (TV_APP_LINE.test(line)) return undefined
+  if (isTvAppRequest(line)) return undefined
   return lineRe().exec(line)?.[1]
 }
 

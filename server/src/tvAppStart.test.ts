@@ -66,6 +66,7 @@ import {
   TV_APP_PACKAGE,
   TV_APP_QUEUE_EXTRA,
   TV_APP_START_ACTION,
+  TV_APP_START_ENTRY,
 } from "./tvAppStart.js"
 import type { RoutingSetCfg } from "./types.js"
 
@@ -110,7 +111,7 @@ const request = (
   cardProfile: null,
   ...overrides,
 })
-const resolved = `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${TV_APP_PACKAGE}/dev.queuepilot.player.MainActivity\n`
+const resolved = `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${TV_APP_PACKAGE}/${TV_APP_START_ENTRY}\n`
 
 beforeEach(() => {
   ctl.connected = true
@@ -224,6 +225,20 @@ describe("routeStart asks the Shield, then the native API", () => {
   test.each([
     ["an older build", "No activity found\n"],
     ["no QueuePilot TV", null],
+    [
+      "a preview that declared the action on MainActivity and does not mark its Plex requests",
+      resolved.replace(
+        TV_APP_START_ENTRY,
+        "dev.queuepilot.player.MainActivity",
+      ),
+    ],
+    [
+      "another entry whose name only starts with RemoteStart",
+      resolved.replace(
+        TV_APP_START_ENTRY,
+        `${TV_APP_START_ENTRY}Later`,
+      ),
+    ],
   ])(
     "%s keeps Plex and never asks the native API",
     async (_name, output) => {
