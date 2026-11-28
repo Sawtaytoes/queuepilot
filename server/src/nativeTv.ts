@@ -425,7 +425,16 @@ export async function createNativePlan(
  * drawing the film that is still playing, as `SESSION.lastMovieRk` does on the Plex path.
  * In memory, like that one.
  */
-const lastRewatchPick = new Map<string, string>()
+const lastRewatchPick = new Map<
+  string,
+  { ratingKey: string; order: number }
+>()
+/**
+ * Each plan request's place in arrival order. The app plays only its newest start, so only a
+ * newer request's pick replaces the remembered one: a slow, superseded request that finishes
+ * last never overwrites the film the newer sitting is playing.
+ */
+let planOrder = 0
 export function _resetLastRewatchPicks(): void {
   lastRewatchPick.clear()
 }
@@ -437,6 +446,8 @@ async function planForQueue(
   previous?: NativePlan,
   start?: NativeStart | null,
 ): Promise<NativePlanResponse> {
+  planOrder += 1
+  const order = planOrder
   const queueAccess = await authorizeQueue(setId, device)
   const {
     cfg,
@@ -459,7 +470,7 @@ async function planForQueue(
     await watchedReset.applySeasonalReset(setId, cfg)
   const remembered = previous
     ? null
-    : (lastRewatchPick.get(setId) ?? null)
+    : (lastRewatchPick.get(setId)?.ratingKey ?? null)
   let result = await selector.buckets({
     setName: setId,
     cfg,
@@ -664,7 +675,14 @@ async function planForQueue(
     key_hash: hash(sessionKey),
     data: JSON.stringify(plan),
   })
-  if (rewatchPick) lastRewatchPick.set(setId, rewatchPick)
+  if (
+    rewatchPick &&
+    order > (lastRewatchPick.get(setId)?.order ?? 0)
+  )
+    lastRewatchPick.set(setId, {
+      ratingKey: rewatchPick,
+      order,
+    })
   grants.set(plan.id, { proof: credential, servers })
   const playback: NativePlaybackGrant[] = []
   for (const serverId of new Set([

@@ -156,6 +156,18 @@ export function run(
   if (!target || deviceOperationCancelled()) return null
   const timeoutMs =
     (timeoutSec == null ? ADB_TIMEOUT : timeoutSec) * 1000
+  const shown = shownArgs.join(" ")
+  // adb, or the shell on the device, may echo the command in its error output, so each
+  // argument the log hides is hidden there too, before the output is shortened.
+  const hidden = args.filter(
+    (arg, index) => arg && arg !== shownArgs[index],
+  )
+  const redact = (text: string): string =>
+    hidden.reduce(
+      (redacted, arg) =>
+        redacted.split(arg).join("<redacted>"),
+      text,
+    )
   try {
     const spawnResult = spawnSync(
       ADB_BIN,
@@ -171,23 +183,23 @@ export function run(
     if (spawnResult.error) {
       // spawnSync puts TimeoutExpired-style failures on .error (ETIMEDOUT) or signal.
       console.log(
-        `[adb] ${shownArgs.join(" ")}: ${spawnResult.error.message}`,
+        `[adb] ${shown}: ${redact(spawnResult.error.message)}`,
       )
       return null
     }
     if (spawnResult.status !== 0) {
-      const err = String(spawnResult.stderr || "")
-        .trim()
-        .slice(0, 200)
+      const err = redact(
+        String(spawnResult.stderr || "").trim(),
+      ).slice(0, 200)
       console.log(
-        `[adb] ${shownArgs.join(" ")}: rc=${spawnResult.status} ${err}`,
+        `[adb] ${shown}: rc=${spawnResult.status} ${err}`,
       )
       return null
     }
     return spawnResult.stdout ?? ""
   } catch (error) {
     console.log(
-      `[adb] ${shownArgs.join(" ")}: ${errMessage(error)}`,
+      `[adb] ${shown}: ${redact(errMessage(error))}`,
     )
     return null
   }

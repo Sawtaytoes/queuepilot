@@ -1979,6 +1979,54 @@ describe("a rewatch queue started twice", () => {
       again.items.map((item) => item.ratingKey),
     ).toEqual(["102"])
   })
+  test("a slow, superseded start never replaces the newer sitting's film", async () => {
+    _resetLastRewatchPicks()
+    // The first request draws 102 but waits; the second draws 103 and finishes first. The app
+    // plays only the newer start, 103.
+    let releaseFirst = (): void => {}
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    fixture.provider.buckets
+      .mockImplementationOnce(async () => {
+        await firstHeld
+        return {
+          play: [{ ratingKey: "102", title: "The signal" }],
+          led: [],
+          isRewatch: true,
+        }
+      })
+      .mockImplementationOnce(async () => ({
+        play: [{ ratingKey: "103", title: "The return" }],
+        led: [],
+        isRewatch: true,
+      }))
+      .mockImplementation(async () => ({
+        play: [{ ratingKey: "102", title: "The signal" }],
+        led: [],
+        isRewatch: true,
+      }))
+    const older = createNativePlan(
+      "watch",
+      "fixture-profile",
+    )
+    await vi.waitFor(() =>
+      expect(
+        fixture.provider.buckets,
+      ).toHaveBeenCalledTimes(1),
+    )
+    const newer = await createNativePlan(
+      "watch",
+      "fixture-profile",
+    )
+    expect(newer.items[0]?.ratingKey).toBe("103")
+    releaseFirst()
+    expect((await older).items[0]?.ratingKey).toBe("102")
+    await createNativePlan("watch", "fixture-profile")
+    expect(
+      fixture.provider.buckets.mock.calls[2]?.[0],
+    ).toMatchObject({ lastMovieRk: "103" })
+  })
   test("a start that fails keeps the film the last new sitting began with", async () => {
     _resetLastRewatchPicks()
     // Two films; the picker draws the first one it is not told to leave out.
