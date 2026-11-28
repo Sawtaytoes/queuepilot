@@ -50,23 +50,18 @@
    the queue and the reason.
 6. **Every other start opens Plex and takes the Plex path, as before.** This includes the
    profile gate and the picker walk. `TV_APP_START=false` sends every start to Plex.
-7. **A check that reads the Plex server's log first closes QueuePilot TV, after it saved.** The
-   log line for a request names the profile but not the app, and QueuePilot TV signs its own
-   requests with a profile's device token from the Shield's address. A paused player in the
-   background can still load media. So `set: "auto"` (when Plex's own session does not name the
-   account) and the log-based gate (`PLAYBACK_FSM=false`) call `closeAfterPlexOpens()` once
-   Plex is in front, before their watch starts at the log's end:
-   - The server waits up to 10 seconds for every QueuePilot TV activity to report `STOPPED` or
-     `DESTROYED` in `dumpsys activity activities`. The app saves its resume position in
-     `onStop` and waits for the save there, so it is never ended before it saved.
-   - Then it force-stops the app and checks that no process is left.
-   - A failed probe, an app that has not finished `onStop`, or a process that outlived the
-     stop means no log line is trusted. The start fails with a sentence that says QueuePilot TV
-     is still open.
-   - With no ADB to the Shield, the server can neither see nor close the app, and the log is
-     read as before. A setup that runs QueuePilot TV and a log-based check needs ADB.
-   The FSM path for a named queue reads Plex's own session, not the log, so it leaves
-   QueuePilot TV alone.
+7. **The Plex log checks are unchanged, and their known gap stays open.** `set: "auto"` (when
+   Plex's own session names no account) and the log-based gate (`PLAYBACK_FSM=false`) read the
+   Plex server's log for requests from the Shield's address. The log line names the profile but
+   not the app, so a request that QueuePilot TV makes from the same address reads the same as
+   one from Plex. That was already true before this record: QueuePilot TV ran on Shields while
+   every card start went to Plex, and this record sends fewer starts down that path. Closing
+   QueuePilot TV before the watch was tried and rejected. Android gives no moment when the app
+   has surely saved its resume position and surely makes no further request, and a failed
+   close would either kill a viewer's app or block every `auto` card. The remaining fix is for
+   QueuePilot TV to mark its own Plex requests so that the watch can skip them. It is tracked
+   as follow-up work. The 2026-08-21 profile-gate record already describes the log line's
+   missing device identity.
 
 ## Context
 
@@ -97,12 +92,9 @@ cards on Plex keeps each start's history where it went before.
 Owner direction, 2026-11-28, recorded in the private project notes. Tests, with fixture data:
 
 - `server/src/tvAppStart.test.ts`: the routing rule, the Shield check, the native check, the
-  intent, a sleeping Shield, a start cancelled during the wake, ids a shell would read, and
-  closing QueuePilot TV only after it finished `onStop`, with each failure kept untrusted.
+  intent, a sleeping Shield, a start cancelled during the wake, and ids a shell would read.
 - `server/src/sessionTvApp.test.ts`: a routed start never opens Plex, builds a lineup, or
-  leaves a sitting; a refused start is an error; each log-reading path closes QueuePilot TV
-  after Plex opens and before it watches the log, and refuses when the app may still run; and
-  the FSM path leaves the app alone.
+  leaves a sitting; a refused start is an error; and each Plex path opens Plex as before.
 - `server/src/adbAdapters.test.ts`: the Plex launcher aliases.
 - `e2e/nfc-wire-contract-test.ts`: the sensor state that the published template gives each
   kind of state payload, read by a reader that refuses a malformed template.

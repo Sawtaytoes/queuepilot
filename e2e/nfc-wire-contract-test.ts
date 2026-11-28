@@ -292,6 +292,15 @@ function sensorState(
     throw new Error(
       `not an if/elif/else/endif template: ${words}`,
     )
+  // Every tag, every branch, before any is evaluated: `else` and `endif` take nothing, and each
+  // `if` and `elif` test is `value_json` paths joined by `and`.
+  for (const { word, test } of branches) {
+    const isBare = word === "else" || word === "endif"
+    if (isBare ? test !== "" : test === "")
+      throw new Error(`malformed {% ${word} ${test} %}`)
+    if (!isBare)
+      for (const part of test.split(" and ")) read(part)
+  }
   for (const { word, test, text } of branches) {
     if (word === "endif") break
     if (
@@ -645,10 +654,23 @@ async function main(): Promise<void> {
         "an else before an elif",
         "{% if value_json.a %}a{% else %}b{% elif value_json.c %}c{% endif %}",
       ],
+      [
+        "an else with a test",
+        "{% if value_json.a %}a{% else invalid %}b{% endif %}",
+      ],
+      [
+        "an endif with a test",
+        "{% if value_json.a %}a{% else %}b{% endif invalid %}",
+      ],
+      [
+        "a bad test after the branch that matches",
+        "{% if value_json.a %}a{% elif value_json.( %}b{% endif %}",
+      ],
     ] as const) {
       let isRefused = false
       try {
-        sensorState(broken, {})
+        // `a` is set, so the first branch matches and only reading ahead finds the fault.
+        sensorState(broken, { a: 1 })
       } catch {
         isRefused = true
       }
