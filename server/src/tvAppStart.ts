@@ -208,8 +208,10 @@ export async function startInTvApp(
     TV_APP_START_ACTION,
     "-c",
     "android.intent.category.DEFAULT",
-    "-p",
-    TV_APP_PACKAGE,
+    // The entry the capability check found, by name. `-p` would resolve the action again, and a
+    // build installed while the Shield woke could answer with another activity.
+    "-n",
+    `${TV_APP_PACKAGE}/${TV_APP_START_ENTRY}`,
     "--es",
     TV_APP_QUEUE_EXTRA,
     setName,

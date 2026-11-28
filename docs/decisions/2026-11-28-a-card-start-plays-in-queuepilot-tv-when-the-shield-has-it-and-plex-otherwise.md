@@ -13,8 +13,9 @@
    Plex, `tvAppStart.routeStart()` decides the app, in this order:
    - `set: "auto"` stays on Plex: it reads the profile Plex is signed into. A web
      "play this entry" (`only`) also stays on Plex.
-   - Every provider of the queue must be of kind `plex`, as `authorizeQueue` requires. A second
-     Plex server with its own provider id qualifies. QueuePilot TV plays no other kind.
+   - Every provider of the queue must be of kind `plex`, as `authorizeQueue` requires. The kind
+     decides, not the provider id: a provider under another id that is of kind `plex` qualifies.
+     QueuePilot TV plays no other kind.
    - The Shield must answer `cmd package resolve-activity` for the action
      `dev.queuepilot.player.action.START_QUEUE` in the package `dev.queuepilot.player.prototype`.
      An older build of the app does not declare the action, so it is never sent a start that it
@@ -33,12 +34,14 @@
    The checks run cheapest first: the request, then one ADB read, then the native check.
 2. **The remote start is an explicit intent with the queue id and nothing else.** The server
    wakes the Shield if it sleeps, then sends
-   `am start -a dev.queuepilot.player.action.START_QUEUE -c android.intent.category.DEFAULT -p
-   dev.queuepilot.player.prototype --es dev.queuepilot.player.extra.QUEUE_ID <id>
+   `am start -a dev.queuepilot.player.action.START_QUEUE -c android.intent.category.DEFAULT -n
+   dev.queuepilot.player.prototype/dev.queuepilot.player.RemoteStart --es
+   dev.queuepilot.player.extra.QUEUE_ID <id>
    --activity-clear-top --activity-single-top`, and waits up to 5 seconds for the app to be in
    front. Only an id of letters, digits, `_`, and `-` is sent, because `adb shell` joins its
    arguments into one remote shell line. A start cancelled or replaced while the Shield wakes
-   sends no intent.
+   sends no intent. The intent names the `RemoteStart` entry itself, so it can only reach the entry
+   that the capability check found, even if the app changed while the Shield woke.
 3. **The app keeps every native check.** It starts the queue with `POST /api/native/sessions`,
    with its own household-device Plex token, exactly as a press on a queue card does. A queue
    locked on the TV asks for the TV PIN on the screen. The intent carries no token or unlock, so

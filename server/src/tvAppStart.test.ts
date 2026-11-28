@@ -51,7 +51,8 @@ vi.mock("./nativeAccess.js", () => ({
     return { profile: ctl.profile }
   },
 }))
-// The provider's KIND decides, as in `authorizeQueue`: `library-two` is a second Plex server.
+// The provider's KIND decides, as in `authorizeQueue`: `library-two` is another provider id of
+// kind `plex`.
 vi.mock("./providers/index.js", () => ({
   providerFor: (id: string) => ({
     kind: id === "kavita" ? "kavita" : "plex",
@@ -127,7 +128,7 @@ beforeEach(() => {
 })
 
 describe("which starts QueuePilot TV can take", () => {
-  test("a named Plex queue, including one on a Plex server with its own provider id", () => {
+  test("a named Plex queue, including one whose Plex provider has another id", () => {
     expect(queueRefusal(request({}))).toBeNull()
     expect(
       queueRefusal(request({ cfg: secondPlexServer })),
@@ -276,8 +277,8 @@ describe("startInTvApp", () => {
       TV_APP_START_ACTION,
       "-c",
       "android.intent.category.DEFAULT",
-      "-p",
-      TV_APP_PACKAGE,
+      "-n",
+      `${TV_APP_PACKAGE}/${TV_APP_START_ENTRY}`,
       "--es",
       TV_APP_QUEUE_EXTRA,
       "holiday",
