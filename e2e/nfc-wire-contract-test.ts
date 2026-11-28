@@ -263,7 +263,7 @@ function sensorState(
   // Read the whole template before any branch: one `if`, any `elif`s, at most one `else`, then
   // `endif` at the very end, with nothing between the tags but branch text.
   const tag =
-    /\{%\s*(if|elif|else|endif)\s*(.*?)\s*%\}([^{]*)/g
+    /\{%\s*(if|elif|else|endif)\b\s*(.*?)\s*%\}([^{]*)/g
   const branches: {
     word: string
     test: string
@@ -661,6 +661,13 @@ async function main(): Promise<void> {
       [
         "an endif with a test",
         "{% if value_json.a %}a{% else %}b{% endif invalid %}",
+      ],
+      [
+        "a keyword run into its test",
+        template.replace(
+          "{% if value_json",
+          "{% ifvalue_json",
+        ),
       ],
       [
         "a bad test after the branch that matches",

@@ -56,6 +56,25 @@ export function _resetLineRe(): void {
   lineRes.clear()
 }
 
+/**
+ * QueuePilot TV adds this to the query of every request it sends a Plex server
+ * (`PlexCatalog.CLIENT_MARK` in queuepilot-player, from 0.6.4, the first build that takes a
+ * remote start). The Plex server logs a request's query, and the line names the token's profile
+ * but not the app, so without the mark a request from QueuePilot TV on the same Shield reads as
+ * the Plex app signed into that profile. Decision:
+ * 2026-11-28-a-card-start-plays-in-queuepilot-tv-when-the-shield-has-it-and-plex-otherwise.
+ */
+export const TV_APP_REQUEST_MARK = "queuepilot-client=tv"
+const TV_APP_LINE = /[?&]queuepilot-client=tv(?=[&#\s]|$)/
+
+/** The profile a PMS log line says the Shield's Plex app acted as, or undefined. */
+export function profileOfLine(
+  line: string,
+): string | undefined {
+  if (TV_APP_LINE.test(line)) return undefined
+  return lineRe().exec(line)?.[1]
+}
+
 // The most recent profile the Shield was seen acting as, updated by every wait below. adb.js's
 // switch will use it as a HINT (the picker opens on the current user) — never as anything that
 // clears a profile gate; the switcher reads back after pressing.
@@ -262,8 +281,8 @@ export async function waitForProfile({
         for (const line of lines) {
           // Group 1 is mandatory in the pattern, so `!== undefined` here is exactly the
           // old `if (m)` — it is only spelled this way because the match array is
-          // index-checked under noUncheckedIndexedAccess.
-          const title = lineRe().exec(line)?.[1]
+          // index-checked under noUncheckedIndexedAccess. A QueuePilot TV line is skipped.
+          const title = profileOfLine(line)
           if (title !== undefined) {
             // An OBSERVATION: the Shield served a request under this profile. The other
             // trusted observation is `/status/sessions`; both go through the same writer.

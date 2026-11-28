@@ -50,18 +50,18 @@
    the queue and the reason.
 6. **Every other start opens Plex and takes the Plex path, as before.** This includes the
    profile gate and the picker walk. `TV_APP_START=false` sends every start to Plex.
-7. **The Plex log checks are unchanged, and their known gap stays open.** `set: "auto"` (when
-   Plex's own session names no account) and the log-based gate (`PLAYBACK_FSM=false`) read the
-   Plex server's log for requests from the Shield's address. The log line names the profile but
-   not the app, so a request that QueuePilot TV makes from the same address reads the same as
-   one from Plex. That was already true before this record: QueuePilot TV ran on Shields while
-   every card start went to Plex, and this record sends fewer starts down that path. Closing
-   QueuePilot TV before the watch was tried and rejected. Android gives no moment when the app
-   has surely saved its resume position and surely makes no further request, and a failed
-   close would either kill a viewer's app or block every `auto` card. The remaining fix is for
-   QueuePilot TV to mark its own Plex requests so that the watch can skip them. It is tracked
-   as follow-up work. The 2026-08-21 profile-gate record already describes the log line's
-   missing device identity.
+7. **The Plex log checks skip QueuePilot TV's requests.** `set: "auto"` (when Plex's own session
+   names no account) and the log-based gate (`PLAYBACK_FSM=false`) read the Plex server's log
+   for requests from the Shield's address. The log line names the profile but not the app. So
+   QueuePilot TV adds `queuepilot-client=tv` to the query of every request that it sends a Plex
+   server, the Plex server logs that query, and `profiles.profileOfLine()` skips a line that
+   carries it. The TV app builds that declare the start action (0.6.4 and later) are the first
+   builds that mark their requests, so every QueuePilot TV that this server starts is skipped.
+   An older build that a person starts with the remote still reads as Plex. That gap existed
+   before this record, and it closes as the Shields update.
+   Closing QueuePilot TV before the watch was tried and rejected. Android gives no moment when
+   the app has surely saved its resume position and surely makes no further request, and a
+   failed close either kills a viewer's app or blocks every `auto` card.
 
 ## Context
 
@@ -95,6 +95,10 @@ Owner direction, 2026-11-28, recorded in the private project notes. Tests, with 
   intent, a sleeping Shield, a start cancelled during the wake, and ids a shell would read.
 - `server/src/sessionTvApp.test.ts`: a routed start never opens Plex, builds a lineup, or
   leaves a sitting; a refused start is an error; and each Plex path opens Plex as before.
+- `server/src/profilesTvApp.test.ts`: a marked line never reads as a profile, and a watch
+  that sees a QueuePilot TV request arrive after it starts returns the Plex app's profile.
 - `server/src/adbAdapters.test.ts`: the Plex launcher aliases.
+- queuepilot-player: `PlexClientMarkTest`, and `tools/smoke.py` checks that every request the
+  fixture Plex server receives carries the mark.
 - `e2e/nfc-wire-contract-test.ts`: the sensor state that the published template gives each
   kind of state payload, read by a reader that refuses a malformed template.
