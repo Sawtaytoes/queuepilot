@@ -111,7 +111,8 @@ QueuePilot TV already plays each queue as the queue's own profile with no profil
 (2026-10-23 record), so a card that starts there needs no picker walk at all. Asking Android
 whether the installed build declares the start action detects the capability itself, rather than
 a version number that a side-loaded or rolled-back build could contradict. Sending only the id
-keeps the server out of the app's authorization: the device token and the PIN stay where the
+and a one-time ticket keeps the server out of the app's authorization (the ticket grants
+nothing; it ties the TV's session to the server that sent the start): the device token and the PIN stay where the
 2026-10-23 record put them. Keeping `auto`, single entries, other providers, and disagreeing
 cards on Plex keeps each start's history where it went before.
 

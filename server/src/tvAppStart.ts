@@ -18,8 +18,9 @@
  *     profile for a queue with no `requires_profile` asks Plex to play it as that profile, and
  *     the TV cannot, so Plex keeps it. History lands where the card says either way.
  *
- * The server sends the queue id and nothing else. The TV app starts its own native session
- * with its own household-device token, and a queue locked on the TV still asks for the PIN on
+ * The server sends the queue id and a one-time ticket, and nothing else. The ticket grants
+ * nothing: it only tells this server that the TV's session is the start it sent. The TV app
+ * starts its own native session with its own household-device token, and a queue locked on the TV still asks for the PIN on
  * the screen. A remote start cannot do anything a person with the remote cannot.
  */
 
