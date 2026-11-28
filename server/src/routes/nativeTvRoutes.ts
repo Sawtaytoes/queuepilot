@@ -24,6 +24,10 @@ import {
   readNativePlan,
 } from "../nativeTv.js"
 import { readPersonPhoto } from "../store/db/personPhotos.js"
+import {
+  hasStartTicket,
+  takeStartTicket,
+} from "../tvAppStart.js"
 import { photoResponse } from "./photoResponse.js"
 import { readBody } from "./readBody.js"
 
@@ -164,13 +168,28 @@ export function nativeTvRoutes(): Hono {
           },
           400,
         )
-      return context.json(
-        await createNativePlan(
-          String(body.setId || ""),
-          { ...callerOf(context), proof },
-          start,
-        ),
+      const setId = String(body.setId || "")
+      // A start from a card or the chooser carries this server's one-time ticket.
+      const ticket =
+        typeof body.remoteStart === "string"
+          ? body.remoteStart
+          : null
+      if (ticket != null && !hasStartTicket(ticket, setId))
+        return context.json(
+          {
+            error:
+              "This start came from another QueuePilot server, or it expired. Start the queue again.",
+            isForeignStart: true,
+          },
+          409,
+        )
+      const plan = await createNativePlan(
+        setId,
+        { ...callerOf(context), proof },
+        start,
       )
+      if (ticket != null) takeStartTicket(ticket)
+      return context.json(plan)
     } catch (error) {
       const { body, status } = refusal(
         error,

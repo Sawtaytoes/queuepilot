@@ -23,6 +23,7 @@
  * the screen. A remote start cannot do anything a person with the remote cannot.
  */
 
+import { randomUUID } from "node:crypto"
 import * as adb from "./adb.js"
 import { adbTarget } from "./deviceScope.js"
 import { ADB_ENABLED, TV_APP_START } from "./env.js"
@@ -48,6 +49,52 @@ export const TV_APP_START_ENTRY =
  * rather than being quoted.
  */
 const SAFE_QUEUE_ID = /^[A-Za-z0-9_-]{1,128}$/
+/** The one-time ticket that goes with each start. The TV sends it back to its own server. */
+export const TV_APP_TICKET_EXTRA =
+  "dev.queuepilot.player.extra.START_TICKET"
+
+/**
+ * Start tickets this server sent, by ticket, each for one queue. The TV app posts the ticket with
+ * the native session it creates for the start, and only the server that sent it accepts it. A
+ * TV connected to another QueuePilot server, which may have a queue with the same id, is then
+ * refused there instead of playing that server's queue. Ten minutes leaves time for the TV PIN.
+ * In memory: a restart drops pending starts, and the TV then says the start was not accepted.
+ */
+const START_TICKET_MS = 10 * 60 * 1000
+const startTickets = new Map<
+  string,
+  { setName: string; expiresAt: number }
+>()
+
+export function issueStartTicket(setName: string): string {
+  const now = Date.now()
+  for (const [ticket, pending] of startTickets)
+    if (pending.expiresAt <= now)
+      startTickets.delete(ticket)
+  const ticket = randomUUID()
+  startTickets.set(ticket, {
+    setName,
+    expiresAt: now + START_TICKET_MS,
+  })
+  return ticket
+}
+
+/** Whether this server sent `ticket` for `setName`, and it has not expired or been used. */
+export function hasStartTicket(
+  ticket: string,
+  setName: string,
+): boolean {
+  const pending = startTickets.get(ticket)
+  return (
+    pending?.setName === setName &&
+    pending.expiresAt > Date.now()
+  )
+}
+
+/** Uses a ticket once its native session exists, so the intent cannot start a second one. */
+export function takeStartTicket(ticket: string): void {
+  startTickets.delete(ticket)
+}
 
 export type TvAppRoute =
   | { app: "queuepilot-tv"; playsAs: string }
@@ -215,6 +262,9 @@ export async function startInTvApp(
     "--es",
     TV_APP_QUEUE_EXTRA,
     setName,
+    "--es",
+    TV_APP_TICKET_EXTRA,
+    issueStartTicket(setName),
     "--activity-clear-top",
     "--activity-single-top",
   ])

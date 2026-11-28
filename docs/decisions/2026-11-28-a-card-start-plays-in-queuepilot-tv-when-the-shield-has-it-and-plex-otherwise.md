@@ -36,14 +36,23 @@
    wakes the Shield if it sleeps, then sends
    `am start -a dev.queuepilot.player.action.START_QUEUE -c android.intent.category.DEFAULT -n
    dev.queuepilot.player.prototype/dev.queuepilot.player.RemoteStart --es
-   dev.queuepilot.player.extra.QUEUE_ID <id>
+   dev.queuepilot.player.extra.QUEUE_ID <id> --es dev.queuepilot.player.extra.START_TICKET <ticket>
    --activity-clear-top --activity-single-top`, and waits up to 5 seconds for the app to be in
    front. Only an id of letters, digits, `_`, and `-` is sent, because `adb shell` joins its
    arguments into one remote shell line. A start cancelled or replaced while the Shield wakes
    sends no intent. The intent names the `RemoteStart` entry itself, so it can only reach the entry
    that the capability check found, even if the app changed while the Shield woke.
 3. **The app keeps every native check.** It starts the queue with `POST /api/native/sessions`,
-   with its own household-device Plex token, exactly as a press on a queue card does. A queue
+   with its own household-device Plex token, exactly as a press on a queue card does, plus the
+   start's one-time ticket as `remoteStart`. Only the server that sent the ticket accepts it, for
+   that queue, within ten minutes, and once a session exists it is used up. The TV app is
+   connected to one QueuePilot server in its Settings, which need not be the one that read the
+   card; another server with a queue of the same id refuses the ticket, and the TV says so,
+   instead of playing that server's lineup and writing that server's history. The ticket outlives
+   a TV PIN prompt, so the unlocked retry still plays. A start the person makes on the TV sends
+   no ticket. A new native sitting of a rewatch queue also leaves out the film the queue's last
+   new sitting began with, as the Plex path does with `SESSION.lastMovieRk`, so a second scan
+   does not start the film that is still playing. A queue
    locked on the TV asks for the TV PIN on the screen. The intent carries no token or unlock, so
    a remote start can do nothing that a person with the remote cannot.
 4. **The server keeps no sitting for a QueuePilot TV start.** It clears `SESSION` completely

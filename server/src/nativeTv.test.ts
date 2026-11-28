@@ -297,6 +297,7 @@ vi.mock("./queueItemAdd.js", () => ({
 import { LOCKOUT_MS, resetLockState } from "./nativeLock.js"
 import { layoutFor } from "./nativeQueueDetail.js"
 import {
+  _resetLastRewatchPicks,
   continueNativePlan,
   createNativePlan,
   type NativeEvent,
@@ -313,6 +314,7 @@ import {
   nativeTvRoutes,
   tvLockRoutes,
 } from "./routes/nativeTvRoutes.js"
+import { issueStartTicket } from "./tvAppStart.js"
 
 const event = (sequence = 1): NativeEvent => ({
   id: `event-${sequence}-fixture`,
@@ -1660,6 +1662,27 @@ describe("native TV PIN lock", () => {
     ).toEqual({ hasPin: true })
   })
 
+  test("a card's start keeps its ticket while the TV PIN is asked, so the unlocked retry plays", async () => {
+    const remoteStart = issueStartTicket("watch")
+    const locked = await app().request("/native/sessions", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ setId: "watch", remoteStart }),
+    })
+    expect(locked.status).toBe(423)
+    const { unlockToken } = (await (
+      await unlockWith("2468")
+    ).json()) as { unlockToken: string }
+    const opened = await app().request("/native/sessions", {
+      method: "POST",
+      headers: headers({
+        "X-QueuePilot-Unlock": unlockToken,
+      }),
+      body: JSON.stringify({ setId: "watch", remoteStart }),
+    })
+    expect(opened.status).toBe(200)
+  })
+
   test("refuses every route of a locked queue with 423 until the device unlocks it", async () => {
     const full = await app().request(
       "/native/queues/watch/full",
@@ -1832,5 +1855,71 @@ describe("native TV PIN lock", () => {
     await expect(
       continueNativePlan(plan.id, plan.sessionKey),
     ).resolves.toBeDefined()
+  })
+})
+
+describe("a start sent by a card or the chooser", () => {
+  const start = (body: Record<string, unknown>) =>
+    nativeTvRoutes().request("/native/sessions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Plex-Profile-Token": "fixture-profile",
+      },
+      body: JSON.stringify(body),
+    })
+  test("plays with this server's ticket, once", async () => {
+    const ticket = issueStartTicket("watch")
+    expect(
+      (await start({ setId: "watch", remoteStart: ticket }))
+        .status,
+    ).toBe(200)
+    // The intent is used: replaying it starts nothing.
+    const again = await start({
+      setId: "watch",
+      remoteStart: ticket,
+    })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({
+      isForeignStart: true,
+    })
+  })
+  test("refuses a ticket another QueuePilot server sent, or one for another queue", async () => {
+    // Another server's card for a queue that has the same id here.
+    const foreign = await start({
+      setId: "watch",
+      remoteStart: "6f1c8a52-0d0e-4a43-9a51-3b7c2f0e9d11",
+    })
+    expect(foreign.status).toBe(409)
+    expect(fixture.provider.buckets).not.toHaveBeenCalled()
+    const otherQueue = await start({
+      setId: "watch",
+      remoteStart: issueStartTicket("kids"),
+    })
+    expect(otherQueue.status).toBe(409)
+  })
+  test("a person's own start on the TV needs no ticket", async () => {
+    expect((await start({ setId: "watch" })).status).toBe(
+      200,
+    )
+  })
+})
+
+describe("a rewatch queue started twice", () => {
+  test("a new sitting does not draw the film the last one began with", async () => {
+    _resetLastRewatchPicks()
+    fixture.provider.buckets.mockResolvedValue({
+      play: [{ ratingKey: "102", title: "The signal" }],
+      led: [],
+      isRewatch: true,
+    })
+    await createNativePlan("watch", "fixture-profile")
+    expect(
+      fixture.provider.buckets.mock.calls[0]?.[0],
+    ).toMatchObject({ lastMovieRk: null })
+    await createNativePlan("watch", "fixture-profile")
+    expect(
+      fixture.provider.buckets.mock.calls[1]?.[0],
+    ).toMatchObject({ lastMovieRk: "102" })
   })
 })

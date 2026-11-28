@@ -60,6 +60,7 @@ vi.mock("./providers/index.js", () => ({
 }))
 
 import {
+  hasStartTicket,
   profileRoute,
   queueRefusal,
   routeStart,
@@ -68,6 +69,8 @@ import {
   TV_APP_QUEUE_EXTRA,
   TV_APP_START_ACTION,
   TV_APP_START_ENTRY,
+  TV_APP_TICKET_EXTRA,
+  takeStartTicket,
 } from "./tvAppStart.js"
 import type { RoutingSetCfg } from "./types.js"
 
@@ -282,10 +285,30 @@ describe("startInTvApp", () => {
       "--es",
       TV_APP_QUEUE_EXTRA,
       "holiday",
+      "--es",
+      TV_APP_TICKET_EXTRA,
+      expect.stringMatching(/^[0-9a-f-]{36}$/),
       "--activity-clear-top",
       "--activity-single-top",
     ])
     expect(ctl.pressed).toEqual([])
+    // The ticket is this start's, for this queue only, until the TV's session uses it.
+    const ticket = String(ctl.calls.at(-1)?.[14])
+    expect(hasStartTicket(ticket, "holiday")).toBe(true)
+    expect(hasStartTicket(ticket, "other")).toBe(false)
+    takeStartTicket(ticket)
+    expect(hasStartTicket(ticket, "holiday")).toBe(false)
+  })
+  test("a ticket expires after ten minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      await startInTvApp("holiday")
+      const ticket = String(ctl.calls.at(-1)?.[14])
+      vi.setSystemTime(Date.now() + 10 * 60 * 1000 + 1)
+      expect(hasStartTicket(ticket, "holiday")).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
   test("wakes a sleeping Shield first", async () => {
     ctl.awake = false

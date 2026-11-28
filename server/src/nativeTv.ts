@@ -419,6 +419,17 @@ export async function createNativePlan(
     start,
   )
 }
+/**
+ * The film each rewatch queue's last new sitting began with. A new sitting has no previous plan
+ * to name its last film, so this keeps a second card scan (or a second press on the TV) from
+ * drawing the film that is still playing, as `SESSION.lastMovieRk` does on the Plex path.
+ * In memory, like that one.
+ */
+const lastRewatchPick = new Map<string, string>()
+export function _resetLastRewatchPicks(): void {
+  lastRewatchPick.clear()
+}
+
 /** `device` null: a continuation of a sitting its session key already authorized. */
 async function planForQueue(
   setId: string,
@@ -452,9 +463,11 @@ async function planForQueue(
     binding,
     token,
     kind: wireKindForSet(cfg),
-    lastMovieRk: previous?.items.at(-1)?.ratingKey
-      ? String(previous.items.at(-1)?.ratingKey)
-      : null,
+    lastMovieRk: previous
+      ? previous.items.at(-1)?.ratingKey
+        ? String(previous.items.at(-1)?.ratingKey)
+        : null
+      : (lastRewatchPick.get(setId) ?? null),
   })
   if (cfg.source === "queue") {
     await finished.applyQueueWriteSide(setId, cfg, result)
@@ -468,6 +481,8 @@ async function planForQueue(
       })
   }
   let lineup = result.play as PlexPlayItem[]
+  if (result.isRewatch && lineup[0]?.ratingKey != null)
+    lastRewatchPick.set(setId, String(lineup[0].ratingKey))
   let led = result.led || []
   let headOffset = result.offset || 0
   if (start) {
