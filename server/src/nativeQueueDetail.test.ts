@@ -3,7 +3,6 @@ import {
   assembleFullQueue,
   type ExpandedEntry,
   FULL_QUEUE_MAX_ITEMS,
-  sessionWindow,
 } from "./nativeQueueDetail.js"
 import type { PlexPlayItem } from "./types.js"
 
@@ -103,6 +102,27 @@ describe("the full queue's lineup marks", () => {
     ).toBe(true)
   })
 
+  test("an unnamed copy cannot take the entry a later lineup item names", () => {
+    // The engine plays the provider copy first, unnamed, then the queue-owned copy by name.
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [
+        entry("owned", [item("101")]),
+        entry("provider", [item("101")]),
+      ],
+      [play("101"), play("101", "owned")],
+      { isLineupShuffled: false },
+    )
+    expect(lineupOf(full)).toEqual([
+      "provider/101",
+      "owned/101",
+    ])
+    expect(
+      full.entries.map((value) => value.entryKey),
+    ).toEqual(["provider", "owned"])
+  })
+
   test("one file listed twice still marks each copy once", () => {
     const full = assembleFullQueue(
       "watch",
@@ -120,7 +140,7 @@ describe("the full queue's lineup marks", () => {
     ])
   })
 
-  test("the item cap never drops an item of tonight's lineup", () => {
+  test("the item cap never drops an item of tonight's lineup, and still bounds the list", () => {
     const long = Array.from(
       { length: FULL_QUEUE_MAX_ITEMS + 5 },
       (_, index) => item(String(1000 + index)),
@@ -139,25 +159,10 @@ describe("the full queue's lineup marks", () => {
     ])
     expect(
       full.entries.flatMap((value) => value.items).length,
-    ).toBe(FULL_QUEUE_MAX_ITEMS + 1)
+    ).toBe(FULL_QUEUE_MAX_ITEMS)
     expect(full.lineup).toEqual({
       count: 2,
-      endPosition: FULL_QUEUE_MAX_ITEMS,
+      endPosition: FULL_QUEUE_MAX_ITEMS - 1,
     })
-  })
-})
-
-describe("the first window a session plays", () => {
-  test("is the lineup cut to max_items, or the whole lineup without it", () => {
-    expect(
-      sessionWindow({ max_items: 2 }, [1, 2, 3, 4]),
-    ).toEqual([1, 2])
-    expect(sessionWindow({}, [1, 2, 3])).toEqual([1, 2, 3])
-    expect(
-      sessionWindow({ max_items: 0 }, [1, 2, 3]),
-    ).toEqual([1, 2, 3])
-    expect(
-      sessionWindow({ max_items: "2" }, [1, 2, 3]),
-    ).toEqual([1, 2, 3])
   })
 })

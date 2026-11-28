@@ -31,6 +31,12 @@ import {
   type NativeHistory,
 } from "./nativeHistory.js"
 import {
+  forgetShownLineup,
+  SESSION_MAX_ITEMS,
+  sessionWindow,
+  takeShownLineup,
+} from "./nativeLineup.js"
+import {
   isQueueLocked,
   isUnlocked,
   type NativeDevice,
@@ -52,7 +58,6 @@ import {
   type FullQueue,
   fullQueueFor,
   type NativeStart,
-  sessionWindow,
   spliceStart,
 } from "./nativeQueueDetail.js"
 import type { PlexServerAccess } from "./plexSources.js"
@@ -445,18 +450,26 @@ async function planForQueue(
   // Read while the lineup is chosen. Never fails the plan: null leaves Plex's selection alone.
   const languages = nativeLanguages(credential)
   const token = home.token
-  if (cfg.source === "queue")
-    await watchedReset.applySeasonalReset(setId, cfg)
-  let result = await selector.buckets({
-    setName: setId,
-    cfg,
-    binding,
-    token,
-    kind: wireKindForSet(cfg),
-    lastMovieRk: previous?.items.at(-1)?.ratingKey
-      ? String(previous.items.at(-1)?.ratingKey)
-      : null,
-  })
+  if (
+    cfg.source === "queue" &&
+    (await watchedReset.applySeasonalReset(setId, cfg))
+  )
+    forgetShownLineup(setId)
+  // A plain start plays the draw the full queue showed, when one is waiting (nativeLineup.ts).
+  const shown =
+    previous || start ? null : takeShownLineup(setId)
+  let result =
+    shown ??
+    (await selector.buckets({
+      setName: setId,
+      cfg,
+      binding,
+      token,
+      kind: wireKindForSet(cfg),
+      lastMovieRk: previous?.items.at(-1)?.ratingKey
+        ? String(previous.items.at(-1)?.ratingKey)
+        : null,
+    }))
   if (cfg.source === "queue") {
     await finished.applyQueueWriteSide(setId, cfg, result)
     if (!result.play.length && cfg.restart_when_exhausted)
@@ -507,7 +520,7 @@ async function planForQueue(
     : playbackLength(cfg)
   const remaining =
     !previous || target == null
-      ? 2000
+      ? SESSION_MAX_ITEMS
       : Math.max(0, target - previous.handed)
   const seen = new Set(previous?.seen || [])
   const selection = lineup
@@ -1130,6 +1143,7 @@ export async function nativeMarkWatched(
       "That item is not in this queue entry",
       404,
     )
+  forgetShownLineup(setId)
   if (mark.isWatched)
     queueHistory.markCompleted(setId, desc.key, ratingKey)
   else {
