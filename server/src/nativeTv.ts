@@ -1,4 +1,5 @@
 /** Native players consume the existing selector; they never enter the room-control path. */
+
 import {
   createHash,
   randomBytes,
@@ -13,6 +14,7 @@ import {
 import * as cache from "./cache.js"
 import { chooserPosterPath } from "./chooserPosterCache.js"
 import { defined } from "./defined.js"
+import { drawWithSeed } from "./drawRandom.js"
 import { playbackLength } from "./engine/playbackLength.js"
 import * as resolve from "./engine/resolve.js"
 import * as routing from "./engine/routing.js"
@@ -31,10 +33,9 @@ import {
   type NativeHistory,
 } from "./nativeHistory.js"
 import {
-  forgetShownLineup,
   SESSION_MAX_ITEMS,
   sessionWindow,
-  takeShownLineup,
+  shownSeed,
 } from "./nativeLineup.js"
 import {
   isQueueLocked,
@@ -450,26 +451,26 @@ async function planForQueue(
   // Read while the lineup is chosen. Never fails the plan: null leaves Plex's selection alone.
   const languages = nativeLanguages(credential)
   const token = home.token
-  if (
-    cfg.source === "queue" &&
-    (await watchedReset.applySeasonalReset(setId, cfg))
+  if (cfg.source === "queue")
+    await watchedReset.applySeasonalReset(setId, cfg)
+  // A plain start draws under the seed this TV's full queue showed, if one is fresh, so it
+  // plays what Up next showed when nothing has changed since (nativeLineup.ts).
+  let result = await drawWithSeed(
+    previous || start
+      ? null
+      : shownSeed(device?.deviceId, setId),
+    () =>
+      selector.buckets({
+        setName: setId,
+        cfg,
+        binding,
+        token,
+        kind: wireKindForSet(cfg),
+        lastMovieRk: previous?.items.at(-1)?.ratingKey
+          ? String(previous.items.at(-1)?.ratingKey)
+          : null,
+      }),
   )
-    forgetShownLineup(setId)
-  // A plain start plays the draw the full queue showed, when one is waiting (nativeLineup.ts).
-  const shown =
-    previous || start ? null : takeShownLineup(setId)
-  let result =
-    shown ??
-    (await selector.buckets({
-      setName: setId,
-      cfg,
-      binding,
-      token,
-      kind: wireKindForSet(cfg),
-      lastMovieRk: previous?.items.at(-1)?.ratingKey
-        ? String(previous.items.at(-1)?.ratingKey)
-        : null,
-    }))
   if (cfg.source === "queue") {
     await finished.applyQueueWriteSide(setId, cfg, result)
     if (!result.play.length && cfg.restart_when_exhausted)
@@ -1043,12 +1044,14 @@ export async function nativeFullQueue(
   setId: string,
   caller: NativeCaller | string,
 ): Promise<FullQueue> {
-  const access = await authorizeQueue(
-    setId,
-    await nativeDevice(caller),
-  )
+  const device = await nativeDevice(caller)
+  const access = await authorizeQueue(setId, device)
   const titles = await nativeQueueTitles()
-  return fullQueueFor(access, titles.get(setId) ?? setId)
+  return fullQueueFor(
+    access,
+    titles.get(setId) ?? setId,
+    device.deviceId,
+  )
 }
 
 /**
@@ -1143,7 +1146,6 @@ export async function nativeMarkWatched(
       "That item is not in this queue entry",
       404,
     )
-  forgetShownLineup(setId)
   if (mark.isWatched)
     queueHistory.markCompleted(setId, desc.key, ratingKey)
   else {

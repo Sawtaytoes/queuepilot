@@ -16,18 +16,33 @@ start plays. The response shape does not change.
    the way a plain start does: the first 2000 items (`SESSION_MAX_ITEMS`), then the queue's
    `max_items`. Both paths use `server/src/nativeLineup.ts`. `lineup.count`,
    `lineup.endPosition`, `lineupIndex`, and `isNext` describe that window.
-2. **A plain start plays the draw the page showed.** A random-order Picks queue and a Rules
-   queue draw a new lineup at every `buckets()` call. So `fullQueueFor` keeps the draw it
-   returned, in memory, for that queue. The next start of that queue that names no item, within
-   10 minutes, plays that draw instead of drawing again. The draw is used once. A watched mark
-   from the TV, or a seasonal reset of the queue, drops it. A start from a chosen item, a
-   refill, and an ordered queue draw as before.
+2. **A plain start on the same TV draws under the page's seed.** The engine draws a random
+   order at every `buckets()` call: for a random-order queue, a shuffled entry, the Random
+   lane, and a Rules queue. The Plex provider now reads its random numbers from
+   `drawRandom()` (`server/src/drawRandom.ts`). That is `Math.random()`, except inside
+   `drawWithSeed()`, which gives one call a seeded generator through `AsyncLocalStorage`.
+   `fullQueueFor` draws under a new seed. It keeps the seed in memory for that TV's device ID
+   (`X-QueuePilot-Device`) and that queue, for 10 minutes. The next plain start from that TV
+   (no chosen item, no previous plan) draws again under the same seed:
+   - The engine reads the queue, its history, and Plex again. So the start plays what the page
+     showed when nothing has changed. When something has changed (a queue edit, a watched
+     mark from the TV or the web, a play elsewhere), it plays the current answer.
+   - Nothing that the page read is reused, so no stale decision reaches the write side.
+   - Another TV, a start from a chosen item, a refill, and a start after 10 minutes draw
+     without the seed, as before. A seed is not used up, so a second plain start within the
+     10 minutes draws the same way.
+   - A new full queue replaces the seed and prunes every expired seed.
 3. **A lineup item is marked on the entry that plays it.** Lineup items that name their entry
    (`queueEntryKey`) are placed first. So an unnamed copy cannot take a slot that a later item
    names. An unnamed item then takes the first copy left that is not watched, because the
    engine does not choose a watched copy. Otherwise it takes the first copy left. One file
    listed twice still marks each copy once.
-4. **The item cap never drops a lineup item, and the response stays bounded.** The lineup is
+4. **Every lineup item is listed.** The full queue lists each entry through the engine in
+   order, which can leave out an episode that a shuffled shared-server show picked, because its
+   play count marks it watched. A lineup item that no listed copy holds is added to the entry
+   it names, else to a `type: "lineup"` group with `entryKey: null`. It has
+   `canMarkWatched: false`, because a watched mark finds its item in the entry's listing.
+5. **The item cap never drops a lineup item, and the response stays bounded.** The lineup is
    listed whole. Other items fill what is left of `FULL_QUEUE_MAX_ITEMS` (2000), so a response
    still holds at most 2000 items. `isTruncated` still says when items were left out.
 
@@ -45,16 +60,25 @@ start:
 - A duplicate item was marked on the wrong copy.
 - A long first entry pushed a later lineup item past the cap.
 - A shuffled queue's start drew a different lineup from the one the page showed.
+- A shuffled shared-server episode in the lineup was missing from the list.
 
-The kept draw is short-lived and used once, so a stale lineup cannot play for long. Marks from
-the TV drop it at once. Each fix keeps older TV builds working: they read the same fields, and their
-lineup line now falls where the start ends.
+The third review found that keeping the page's whole result went too far:
+- It played a removed item after a queue edit.
+- It passed old write decisions to the start.
+- One TV could use another TV's draw.
+- A Priority-default queue with a shuffled entry still drew again.
+
+A seed has none of these problems. It fixes only the random choices, and the start reads
+everything else again. Each fix keeps older TV builds working: they read the same fields. A
+call without a device ID draws without a seed, as before.
 
 ## Evidence
 
 - `server/src/nativeQueueDetail.test.ts` covers the named entry, an unnamed copy before a named
   one, the unwatched copy, one file listed twice, and the bounded cap.
-- `server/src/nativeLineup.test.ts` covers the window cuts, and a kept draw that is used once,
-  expires, is dropped, and is never used when empty.
-- `server/src/nativeTv.test.ts` covers a plain start of a random-order queue playing the shown
-  draw, and a watched mark dropping it.
+  It also covers a lineup item that no listed copy holds, named and unnamed.
+- `server/src/nativeLineup.test.ts` covers the window cuts and the kept seed: per TV and queue,
+  expiry, and pruning. It also covers seeded draws: they repeat, stay inside their own call
+  across awaits and beside another draw, and fall back to `Math.random()`.
+- `server/src/nativeTv.test.ts` covers a plain start that draws under the seed of that TV's
+  full queue, and another TV and a late start that draw without it.

@@ -13,6 +13,7 @@
  */
 
 import { defined } from "./defined.js"
+import { drawWithSeed } from "./drawRandom.js"
 import * as resolve from "./engine/resolve.js"
 import * as select from "./engine/select.js"
 import {
@@ -27,7 +28,7 @@ import {
 } from "./nativeAccess.js"
 import {
   firstWindow,
-  rememberShownLineup,
+  rememberShownSeed,
 } from "./nativeLineup.js"
 import * as queueHistory from "./store/db/queueEntryHistory.js"
 import type { PlexClient, PlexPlayItem } from "./types.js"
@@ -150,7 +151,8 @@ export interface ExpandedEntry {
   desc: resolve.EntryDescriptor
   title: string
   type: "movie" | "show" | "collection"
-  lane: "priority" | "random"
+  /** Null only for the group that lists lineup items no entry holds. */
+  lane: "priority" | "random" | null
   watchHistory: "provider" | "queue"
   isUnresolved: boolean
   items: Omit<
@@ -324,17 +326,25 @@ export async function expandEntry(
  * a slot a later item names. An unnamed item then takes the first copy left that is not watched,
  * which is the one the engine can have chosen, else the first copy left.
  *
+ * A lineup item that no listed copy holds is listed too, on the entry it names, else on a
+ * lineup group of its own. A shuffled shared-server show can pick an episode that its play count
+ * keeps out of the listing, and the TV's Up next must not be short of what plays.
+ *
  * The item cap never drops a lineup item: the lineup is listed whole, and the other items fill
  * what is left of `FULL_QUEUE_MAX_ITEMS`, so the TV's Up next is whole when the list is cut.
  */
 export function assembleFullQueue(
   setId: string,
   homeServerId: string,
-  expanded: readonly ExpandedEntry[],
+  given: readonly ExpandedEntry[],
   lineup: readonly PlexPlayItem[],
   options: { isLineupShuffled: boolean },
   artwork: ReadonlyMap<string, NativeArtwork> = new Map(),
 ): FullQueue {
+  const expanded: ExpandedEntry[] = given.map((entry) => ({
+    ...entry,
+    items: [...entry.items],
+  }))
   const claims = new Map<
     string,
     { entry: number; item: number }[]
@@ -350,6 +360,18 @@ export function assembleFullQueue(
   })
   const lineupOf = new Map<string, number>()
   const firstLineupOfEntry = new Map<number, number>()
+  const placed = new Set<number>()
+  const place = (
+    entry: number,
+    item: number,
+    index: number,
+  ): void => {
+    lineupOf.set(`${entry}/${item}`, index)
+    placed.add(index)
+    const first = firstLineupOfEntry.get(entry)
+    if (first == null || index < first)
+      firstLineupOfEntry.set(entry, index)
+  }
   const isWatchedSlot = (slot: {
     entry: number
     item: number
@@ -362,11 +384,7 @@ export function assembleFullQueue(
     index: number,
   ): void => {
     const [slot] = slots.splice(Math.max(0, at), 1)
-    if (!slot) return
-    lineupOf.set(`${slot.entry}/${slot.item}`, index)
-    const first = firstLineupOfEntry.get(slot.entry)
-    if (first == null || index < first)
-      firstLineupOfEntry.set(slot.entry, index)
+    if (slot) place(slot.entry, slot.item, index)
   }
   const unnamed: number[] = []
   lineup.forEach((raw, index) => {
@@ -395,6 +413,38 @@ export function assembleFullQueue(
         index,
       )
   }
+  let looseEntry = -1
+  lineup.forEach((raw, index) => {
+    if (placed.has(index)) return
+    const named = (raw as { queueEntryKey?: unknown })
+      .queueEntryKey
+    let target =
+      typeof named === "string"
+        ? expanded.findIndex(
+            (entry) => entry.desc.key === named,
+          )
+        : -1
+    if (target < 0) {
+      if (looseEntry < 0)
+        looseEntry =
+          expanded.push({
+            desc: {
+              key: null,
+              itemOrder: "shuffle",
+            } as resolve.EntryDescriptor,
+            title: "Also in tonight's lineup",
+            type: "show",
+            lane: null,
+            watchHistory: "provider",
+            isUnresolved: false,
+            items: [],
+          }) - 1
+      target = looseEntry
+    }
+    const entry = defined(expanded[target])
+    entry.items.push(playItemFields(raw))
+    place(target, entry.items.length - 1, index)
+  })
   const order = expanded
     .map((_, index) => index)
     .sort((left, right) => {
@@ -458,7 +508,8 @@ export function assembleFullQueue(
     entries.push({
       entryKey: entry.desc.key,
       title: entry.title,
-      type: entry.type,
+      type:
+        entryIndex === looseEntry ? "lineup" : entry.type,
       lane: entry.lane,
       watchHistory: entry.watchHistory,
       isShuffled: entry.desc.itemOrder === "shuffle",
@@ -480,6 +531,32 @@ export function assembleFullQueue(
   }
 }
 
+/** A lineup item's own fields: the engine's play item, as a listed item reads. */
+function playItemFields(
+  item: PlexPlayItem,
+): ExpandedEntry["items"][number] {
+  const type =
+    item.type || (item.season != null ? "episode" : "movie")
+  return {
+    ratingKey: String(item.ratingKey),
+    plexServer: item.plexServer || null,
+    title: item.title ?? null,
+    type,
+    show: item.show ?? null,
+    season: item.season ?? null,
+    episode: item.episode ?? null,
+    isSpecial: type === "episode" && item.season === 0,
+    durationMs: item.duration ?? null,
+    state: resolve.inProgress(item.viewOffset, 0)
+      ? "in_progress"
+      : "unwatched",
+    offsetMs: Number(item.viewOffset) || 0,
+    section: null,
+    // A watched mark finds its item in the entry's listing, which does not hold this one.
+    canMarkWatched: false,
+  }
+}
+
 /** A Rules queue has no stored order to list: its whole answer is the lineup. */
 export function assembleRulesLineup(
   setId: string,
@@ -490,34 +567,14 @@ export function assembleRulesLineup(
 ): FullQueue {
   const items: FullQueueItem[] = lineup
     .slice(0, FULL_QUEUE_MAX_ITEMS)
-    .map((item, index) => {
-      const type =
-        item.type ||
-        (item.season != null ? "episode" : "movie")
-      return {
-        position: index,
-        ratingKey: String(item.ratingKey),
-        serverId: item.plexServer || homeServerId,
-        plexServer: item.plexServer || null,
-        title: item.title ?? null,
-        type,
-        show: item.show ?? null,
-        season: item.season ?? null,
-        episode: item.episode ?? null,
-        isSpecial: type === "episode" && item.season === 0,
-        durationMs: item.duration ?? null,
-        state: resolve.inProgress(item.viewOffset, 0)
-          ? "in_progress"
-          : "unwatched",
-        offsetMs: Number(item.viewOffset) || 0,
-        section: null,
-        lineupIndex: index,
-        isNext: index === 0,
-        canMarkWatched: false,
-        artwork:
-          artwork.get(itemKey(item)) ?? emptyArtwork(),
-      }
-    })
+    .map((item, index) => ({
+      ...playItemFields(item),
+      position: index,
+      serverId: item.plexServer || homeServerId,
+      lineupIndex: index,
+      isNext: index === 0,
+      artwork: artwork.get(itemKey(item)) ?? emptyArtwork(),
+    }))
   return {
     setId,
     kind: "rules",
@@ -601,22 +658,27 @@ export async function artworkFor(
   return out
 }
 
-/** The full queue for a profile that `authorizeQueue` already accepted. */
+/**
+ * The full queue for a profile that `authorizeQueue` already accepted. With `deviceId`, the
+ * lineup is drawn under a seed kept for that TV, so its next plain start draws the same one.
+ */
 export async function fullQueueFor(
   access: QueueAccess,
   title: string,
+  deviceId: string | null = null,
 ): Promise<FullQueue> {
   const { setId, cfg, binding, token } = access
-  const drawn = await access.selector.buckets({
-    setName: setId,
-    cfg,
-    binding,
-    token,
-    kind: wireKindForSet(cfg),
-  })
-  // A random draw is kept, so the next plain start plays what this page shows.
-  if (cfg.source !== "queue" || isRandomOrder(cfg))
-    rememberShownLineup(setId, drawn)
+  const drawn = await drawWithSeed(
+    deviceId ? rememberShownSeed(deviceId, setId) : null,
+    () =>
+      access.selector.buckets({
+        setName: setId,
+        cfg,
+        binding,
+        token,
+        kind: wireKindForSet(cfg),
+      }),
+  )
   // Tonight's lineup is what a start plays first.
   const lineup = firstWindow(
     cfg,

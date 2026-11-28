@@ -5,19 +5,20 @@
  * Two parts:
  * - `firstWindow()` is the cut a plain start makes to the engine's lineup: the first
  *   `SESSION_MAX_ITEMS`, then the queue's `max_items`.
- * - The SHOWN draw. A random-order queue (and a Rules queue) draws its lineup again at every
- *   `buckets()` call, so the full queue would show one draw and Continue would play another. The
- *   full queue keeps the draw it showed; the next plain start of that queue, within
- *   `SHOWN_LINEUP_MS`, plays it instead of drawing again. A draw is used once. A watched mark or a
- *   seasonal reset on the queue drops it, because either changes what the engine would draw.
+ * - The SHOWN SEED. The engine draws a random order (a random-order queue, a shuffled entry,
+ *   the Random lane, a Rules queue) from `drawRandom()` (`drawRandom.ts`), so the full queue would show one draw
+ *   and Continue would play another. The full queue draws under a seed it keeps for that TV
+ *   and queue; that TV's next plain start, within `SHOWN_LINEUP_MS`, draws again under the same
+ *   seed. The engine reads the queue, its history, and Plex again, so the start plays the same
+ *   draw when nothing changed, and the current answer when something did (an edit, a watched
+ *   mark, a play elsewhere). Nothing the full queue read is reused, so no stale decision can
+ *   reach the write side.
  */
-
-import type { BucketsResult } from "./types.js"
 
 /** The most items a session's first window holds, before `max_items`. */
 export const SESSION_MAX_ITEMS = 2000
 
-/** How long a shown draw waits for its start. */
+/** How long a shown seed waits for its start. */
 export const SHOWN_LINEUP_MS = 10 * 60 * 1000
 
 /** The lineup cut to the queue's `max_items`, as every window a session hands the TV is. */
@@ -44,35 +45,39 @@ export function firstWindow<T>(
 
 const shown = new Map<
   string,
-  { at: number; result: BucketsResult }
+  { at: number; seed: number }
 >()
 
-/** Keep the draw the full queue showed for `setId`. */
-export function rememberShownLineup(
-  setId: string,
-  result: BucketsResult,
-  now: number = Date.now(),
-): void {
-  shown.set(setId, { at: now, result })
-}
+const shownKey = (deviceId: string, setId: string) =>
+  `${deviceId}\n${setId}`
 
-/** The shown draw for `setId`, once, while it is fresh and holds something to play. */
-export function takeShownLineup(
+/** A new seed for the full queue `deviceId` is shown for `setId`, kept for its next start. */
+export function rememberShownSeed(
+  deviceId: string,
   setId: string,
   now: number = Date.now(),
-): BucketsResult | null {
-  const kept = shown.get(setId)
-  shown.delete(setId)
-  if (!kept || now - kept.at >= SHOWN_LINEUP_MS) return null
-  return kept.result.play.length ? kept.result : null
+): number {
+  for (const [key, kept] of shown)
+    if (now - kept.at >= SHOWN_LINEUP_MS) shown.delete(key)
+  const seed = Math.floor(Math.random() * 4294967296)
+  shown.set(shownKey(deviceId, setId), { at: now, seed })
+  return seed
 }
 
-/** Drop the shown draw for `setId`, when something changed what the engine would draw. */
-export function forgetShownLineup(setId: string): void {
-  shown.delete(setId)
+/** The seed `deviceId` was last shown `setId`'s full queue under, while it is fresh. */
+export function shownSeed(
+  deviceId: string | null | undefined,
+  setId: string,
+  now: number = Date.now(),
+): number | null {
+  if (!deviceId) return null
+  const kept = shown.get(shownKey(deviceId, setId))
+  return kept && now - kept.at < SHOWN_LINEUP_MS
+    ? kept.seed
+    : null
 }
 
-/** Tests only: start from no shown draws. */
-export function clearShownLineups(): void {
+/** Tests only: start from no shown seeds. */
+export function clearShownSeeds(): void {
   shown.clear()
 }

@@ -140,6 +140,60 @@ describe("the full queue's lineup marks", () => {
     ])
   })
 
+  test("a lineup item no listed copy holds is listed on the entry it names", () => {
+    // A shuffled shared-server show picked an episode its play count keeps out of the listing.
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [entry("garden", [item("101"), item("102")])],
+      [
+        {
+          ...play("109", "garden"),
+          title: "Episode 109",
+          season: 1,
+          episode: 9,
+          duration: 1_440_000,
+        },
+        play("101", "garden"),
+      ],
+      { isLineupShuffled: true },
+    )
+    expect(lineupOf(full)).toEqual([
+      "garden/109",
+      "garden/101",
+    ])
+    const added = full.entries[0]?.items.find(
+      (listed) => listed.ratingKey === "109",
+    )
+    expect(added).toMatchObject({
+      type: "episode",
+      season: 1,
+      episode: 9,
+      isNext: true,
+      canMarkWatched: false,
+    })
+    expect(full.lineup.count).toBe(2)
+  })
+
+  test("an unnamed lineup item no entry holds gets a lineup group of its own", () => {
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [entry("garden", [item("101")])],
+      [play("101"), play("555")],
+      { isLineupShuffled: false },
+    )
+    expect(lineupOf(full)).toEqual([
+      "garden/101",
+      "null/555",
+    ])
+    expect(full.entries[1]).toMatchObject({
+      entryKey: null,
+      type: "lineup",
+      lane: null,
+    })
+  })
+
   test("the item cap never drops an item of tonight's lineup, and still bounds the list", () => {
     const long = Array.from(
       { length: FULL_QUEUE_MAX_ITEMS + 5 },

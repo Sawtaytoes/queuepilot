@@ -294,7 +294,11 @@ vi.mock("./queueItemAdd.js", () => ({
   },
 }))
 
-import { clearShownLineups } from "./nativeLineup.js"
+import { drawRandom } from "./drawRandom.js"
+import {
+  clearShownSeeds,
+  SHOWN_LINEUP_MS,
+} from "./nativeLineup.js"
 import { LOCKOUT_MS, resetLockState } from "./nativeLock.js"
 import { layoutFor } from "./nativeQueueDetail.js"
 import {
@@ -999,7 +1003,7 @@ describe("native TV full queue, item start, and watched marks", () => {
     fixture.routing = originalRouting
     fixture.entries = []
     fixture.ledger = new Map()
-    clearShownLineups()
+    clearShownSeeds()
   })
 
   test("lists every item with its state, the next item, and where the lineup ends", async () => {
@@ -1091,45 +1095,40 @@ describe("native TV full queue, item start, and watched marks", () => {
     ).toBe(true)
   })
 
-  test("a plain start of a random-order queue plays the draw its full queue showed", async () => {
-    fixture.routing = {
-      ...fixture.routing,
-      watch: { ...fixture.routing.watch, add_as: "random" },
-    }
-    const second = {
-      play: [
-        {
+  // The engine reads its random order from drawRandom(); this fake engine does the same, so
+  // the draw shows which seed (or Math.random) a call ran under.
+  const drawnLineup = () => {
+    const draws: number[] = []
+    fixture.provider.buckets.mockImplementation(
+      async () => {
+        const draw = drawRandom()
+        draws.push(draw)
+        const harbor = {
           ratingKey: "301",
           queueEntryKey: "harbor-lights",
-        },
-        {
+        }
+        const signal = {
           ratingKey: "203",
           queueEntryKey: "signal-garden",
           queueOwnHistory: true,
-        },
-      ],
-      led: [],
-    }
-    fixture.provider.buckets.mockResolvedValueOnce({
-      play: [
-        {
-          ratingKey: "203",
-          queueEntryKey: "signal-garden",
-          queueOwnHistory: true,
-        },
-        {
-          ratingKey: "301",
-          queueEntryKey: "harbor-lights",
-        },
-      ],
-      led: [],
-    })
-    fixture.provider.buckets.mockResolvedValueOnce(second)
-    const full = await nativeFullQueue(
-      "watch",
-      "fixture-profile",
+        }
+        return {
+          play:
+            draw < 0.5
+              ? [signal, harbor]
+              : [harbor, signal],
+          led: [],
+        }
+      },
     )
-    expect(full.isLineupShuffled).toBe(true)
+    return draws
+  }
+  const tvA = { proof: "fixture-profile", deviceId: "tv-a" }
+  const tvB = { proof: "fixture-profile", deviceId: "tv-b" }
+
+  test("a plain start on the TV draws under the seed its full queue showed", async () => {
+    const draws = drawnLineup()
+    const full = await nativeFullQueue("watch", tvA)
     const shown = full.entries
       .flatMap((entry) => entry.items)
       .filter((item) => item.lineupIndex != null)
@@ -1139,52 +1138,37 @@ describe("native TV full queue, item start, and watched marks", () => {
           Number(right.lineupIndex),
       )
       .map((item) => item.ratingKey)
-    expect(shown).toEqual(["203", "301"])
-    const plan = await createNativePlan(
-      "watch",
-      "fixture-profile",
-    )
+    const plan = await createNativePlan("watch", tvA)
+    expect(draws[1]).toBe(draws[0])
     expect(
       plan.items.map((item) => item.ratingKey),
     ).toEqual(shown)
-    // Used once: the next start draws again.
-    fixture.provider.buckets.mockResolvedValueOnce(second)
-    const again = await createNativePlan(
-      "watch",
-      "fixture-profile",
-    )
-    expect(
-      again.items.map((item) => item.ratingKey),
-    ).toEqual(["301", "203"])
+    // Not used up: another plain start in the window draws the same way.
+    await createNativePlan("watch", tvA)
+    expect(draws[2]).toBe(draws[0])
   })
 
-  test("a watched mark drops the shown draw, so the start draws again", async () => {
-    fixture.routing = {
-      ...fixture.routing,
-      watch: { ...fixture.routing.watch, add_as: "random" },
+  test("another TV and a late start draw without the seed", async () => {
+    const random = vi
+      .spyOn(Math, "random")
+      .mockReturnValue(0.75)
+    const realNow = Date.now()
+    const now = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(realNow)
+    try {
+      const draws = drawnLineup()
+      await nativeFullQueue("watch", tvA)
+      await createNativePlan("watch", tvB)
+      expect(draws[1]).toBe(0.75)
+      now.mockReturnValue(realNow + SHOWN_LINEUP_MS)
+      await createNativePlan("watch", tvA)
+      expect(draws[2]).toBe(0.75)
+      expect(draws[0]).not.toBe(0.75)
+    } finally {
+      random.mockRestore()
+      now.mockRestore()
     }
-    await nativeFullQueue("watch", "fixture-profile")
-    await nativeMarkWatched("watch", "fixture-profile", {
-      entryKey: "signal-garden",
-      ratingKey: "202",
-      isWatched: true,
-    })
-    fixture.provider.buckets.mockResolvedValueOnce({
-      play: [
-        {
-          ratingKey: "301",
-          queueEntryKey: "harbor-lights",
-        },
-      ],
-      led: [],
-    })
-    const plan = await createNativePlan(
-      "watch",
-      "fixture-profile",
-    )
-    expect(
-      plan.items.map((item) => item.ratingKey),
-    ).toEqual(["301"])
   })
 
   test("lays a queue out as a grid only when movies outnumber episodes", () => {
