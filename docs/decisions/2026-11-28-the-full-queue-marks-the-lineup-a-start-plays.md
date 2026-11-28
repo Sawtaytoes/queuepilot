@@ -25,6 +25,12 @@ not change.
    even past `FULL_QUEUE_MAX_ITEMS` (2000). `isTruncated` still says when the cap left items
    out. So a response can hold 2000 items plus the lineup items after them.
 
+## Context
+
+Until now, the TV's queue page listed the whole ordered queue, and the lineup marks only drew
+the "tonight's lineup ends here" line. Up next makes those marks the list itself, so a wrong
+mark now hides an item, or shows one that a start does not play.
+
 ## Why
 
 An independent review of the TV change found three ways that Up next could disagree with the
