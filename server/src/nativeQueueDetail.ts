@@ -680,6 +680,7 @@ export async function artworkFor(
     ratingKey: string | number
     plexServer?: string | null
   }[],
+  durations: Map<string, number> | null = null,
 ): Promise<Map<string, NativeArtwork>> {
   const out = new Map<string, NativeArtwork>()
   const byServer = new Map<string, string[]>()
@@ -712,6 +713,16 @@ export async function artworkFor(
             typeof md[field] === "string"
               ? (md[field] as string)
               : null
+          // The same read carries each item's length, which a film's listing lacks.
+          if (
+            durations &&
+            typeof md.duration === "number" &&
+            md.duration > 0
+          )
+            durations.set(
+              `${server}:${String(md.ratingKey)}`,
+              md.duration,
+            )
           out.set(`${server}:${String(md.ratingKey)}`, {
             thumb: text("thumb"),
             parentThumb: text("parentThumb"),
@@ -781,14 +792,18 @@ export async function fullQueueFor(
     cfg,
     drawn.play as PlexPlayItem[],
   )
-  if (cfg.source !== "queue")
-    return assembleRulesLineup(
+  if (cfg.source !== "queue") {
+    const durations = new Map<string, number>()
+    const rules = assembleRulesLineup(
       setId,
       access.homeServerId,
       title,
       lineup,
-      await artworkFor(access, lineup),
+      await artworkFor(access, lineup, durations),
     )
+    fillDurations(rules, durations)
+    return rules
+  }
   const watched = await select.watchedForSet(
     access.client,
     cfg,
@@ -810,14 +825,37 @@ export async function fullQueueFor(
         (await isExhaustedAfterStart(setId, cfg, drawn)),
     },
   )
+  const durations = new Map<string, number>()
   const art = await artworkFor(
     access,
     shaped.entries.flatMap((entry) => entry.items),
+    durations,
   )
   for (const entry of shaped.entries)
     for (const item of entry.items)
       item.artwork = art.get(itemKey(item)) ?? item.artwork
+  fillDurations(shaped, durations)
   return shaped
+}
+
+/**
+ * Give an item without a length the one Plex's metadata read returned. A film's listing has
+ * none, and the TV's time estimates would count it as zero.
+ */
+export function fillDurations(
+  full: FullQueue,
+  durations: ReadonlyMap<string, number>,
+): void {
+  for (const entry of full.entries)
+    for (const item of entry.items)
+      if (item.durationMs == null)
+        item.durationMs =
+          durations.get(
+            itemKey({
+              ratingKey: item.ratingKey,
+              plexServer: item.plexServer,
+            }),
+          ) ?? null
 }
 
 /**

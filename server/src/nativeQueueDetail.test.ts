@@ -3,6 +3,7 @@ import {
   assembleFullQueue,
   type ExpandedEntry,
   FULL_QUEUE_MAX_ITEMS,
+  fillDurations,
   spliceStart,
 } from "./nativeQueueDetail.js"
 import type { PlexPlayItem } from "./types.js"
@@ -319,6 +320,37 @@ describe("the full queue's lineup marks", () => {
             .sectionStartMs,
       ),
     ).toEqual([10_000, 30_000])
+  })
+
+  test("a film without a length takes the one Plex's metadata read returned", () => {
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [
+        entry("film", [
+          {
+            ...item("301"),
+            type: "movie",
+            durationMs: null,
+          },
+        ]),
+        entry("show", [item("101")]),
+      ],
+      [play("301"), play("101")],
+      { isLineupShuffled: false },
+    )
+    fillDurations(
+      full,
+      new Map([
+        [":301", 7_200_000],
+        [":101", 9],
+      ]),
+    )
+    const lengths = full.entries.flatMap((value) =>
+      value.items.map((listed) => listed.durationMs),
+    )
+    // The episode keeps its own length; only the missing one is filled.
+    expect(lengths).toEqual([7_200_000, 1_440_000])
   })
 
   test("the layout follows the whole content, not only what fits under the cap", () => {

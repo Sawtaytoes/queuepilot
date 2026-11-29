@@ -76,7 +76,9 @@ start plays. The response shape does not change.
 5. **The item cap never drops a lineup item, and the response stays bounded.** The lineup is
    listed whole. Other items fill what is left of `FULL_QUEUE_MAX_ITEMS` (2000), so a response
    still holds at most 2000 items. `isTruncated` still says when items were left out. The layout
-   is chosen from every item, not only the items under the cap.
+   is chosen from every item, not only the items under the cap. An item without a length (a film's listing
+   has none) takes the `duration` from the same Plex metadata read that gives its artwork, so
+   the TV's time estimates count it.
 
 ## Context
 
