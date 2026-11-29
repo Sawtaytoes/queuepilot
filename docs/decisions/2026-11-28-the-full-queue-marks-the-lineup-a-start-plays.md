@@ -34,16 +34,27 @@ start plays. The response shape does not change.
    - A new full queue replaces the seed and prunes every expired seed. Each request takes its
      order (`nextShownOrder()`) when it arrives, so an older request that finishes later, which
      the TV already discarded, cannot replace the seed of the page the TV shows.
-   - Two changes between the page and the start still change the lineup. A seasonal reset that
-     is due runs at the start, not in the read-only full queue, and so does the restart of an
-     exhausted queue with `restart_when_exhausted`. A Priority lead cooldown can also end in
-     between. The start then plays the queue as it is after that change. These are rare, and
-     the full queue does not write, so it cannot run them first.
-3. **A lineup item is marked on the entry that plays it.** Lineup items that name their entry
-   (`queueEntryKey`) are placed first. So an unnamed copy cannot take a slot that a later item
+   - A seasonal reset that is due now runs when the TV opens the full queue
+     (`nativeFullQueue`), before the draw, as it does at a start. It is due either way, and the
+     first read settles it, so the start then finds nothing to reset and draws from the same
+     state. This is the one write the full queue route makes.
+   - An exhausted queue with `restart_when_exhausted` restarts at the start, in the write side.
+     The full queue cannot draw the new round without that write, so it reports
+     `isRestartPending: true` (an added field) when its lineup is empty and the queue restarts.
+     The TV then says that Continue starts the queue over.
+   - A Priority lead cooldown that ends between the page and the start changes the lineup, as
+     any change of state does.
+3. **A lineup item is marked on the entry that plays it, with the window it plays.** The
+   engine now stamps every pick with `lineupEntryKey`, the entry it came from, whatever that
+   entry's history source. Only the full queue reads it. Plans and sessions copy their fields
+   by name, so it is not stored. Lineup items that name their entry (`lineupEntryKey`, else
+   `queueEntryKey`) are placed first. So an unnamed copy cannot take a slot that a later item
    names. An unnamed item then takes the first copy left that is not watched, because the
    engine does not choose a watched copy. Otherwise it takes the first copy left. One file
-   listed twice still marks each copy once.
+   listed twice still marks each copy once. A lineup item's `section` is the window the engine
+   stamped on it (`sectionStartMs`, `sectionEndMs`). The other items of an entry that the
+   lineup draws from have none, because the engine stamps only the first unit an entry
+   contributes, and the listing could only guess which unit that is.
 4. **Every lineup item is listed.** The full queue lists each entry through the engine in
    order, which can leave out an episode that a shuffled shared-server show picked, because its
    play count marks it watched. A lineup item that no listed copy holds is added to one
@@ -54,7 +65,8 @@ start plays. The response shape does not change.
    entry's copy.
 5. **The item cap never drops a lineup item, and the response stays bounded.** The lineup is
    listed whole. Other items fill what is left of `FULL_QUEUE_MAX_ITEMS` (2000), so a response
-   still holds at most 2000 items. `isTruncated` still says when items were left out.
+   still holds at most 2000 items. `isTruncated` still says when items were left out. The layout
+   is chosen from every item, not only the items under the cap.
 
 ## Context
 
@@ -87,9 +99,11 @@ call without a device ID draws without a seed, as before.
 - `server/src/nativeQueueDetail.test.ts` covers the named entry, an unnamed copy before a named
   one, the unwatched copy, one file listed twice, and the bounded cap.
   It also covers a lineup item that no listed copy holds, and one named for an entry that does
-  not list it.
+  not list it. It covers a provider-history pick marked on the entry the engine
+  stamped, the engine's window on a shuffled pick, and a layout chosen from every item.
 - `server/src/nativeLineup.test.ts` covers the window cuts and the kept seed: per TV and queue,
   an older request that finishes later, expiry, and pruning. It also covers seeded draws: they repeat, stay inside their own call
   across awaits and beside another draw, and fall back to `Math.random()`.
 - `server/src/nativeTv.test.ts` covers a plain start that draws under the seed of that TV's
-  full queue, and another TV and a late start that draw without it.
+  full queue, and another TV and a late start that draw without it. It also covers the seasonal reset
+  that runs before the full queue's draw, and `isRestartPending`.

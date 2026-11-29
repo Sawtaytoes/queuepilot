@@ -202,6 +202,89 @@ describe("the full queue's lineup marks", () => {
     ).toBeNull()
   })
 
+  test("a provider-history pick is marked on the entry the engine stamped, with its window", () => {
+    // Two copies of one film: the Random copy is listed first, the Priority copy leads.
+    const random = entry("random-copy", [item("101")])
+    const priority = entry("priority-copy", [
+      { ...item("101"), section: { startMs: 1, endMs: 2 } },
+    ])
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [random, priority],
+      [
+        {
+          ...play("101"),
+          lineupEntryKey: "priority-copy",
+          sectionStartMs: 600_000,
+          sectionEndMs: 900_000,
+        } as never,
+      ],
+      { isLineupShuffled: false },
+    )
+    expect(lineupOf(full)).toEqual(["priority-copy/101"])
+    expect(
+      full.entries.find(
+        (value) => value.entryKey === "priority-copy",
+      )?.items[0]?.section,
+    ).toEqual({ startMs: 600_000, endMs: 900_000 })
+  })
+
+  test("a lineup item takes the engine's window, and its entry's other items take none", () => {
+    // A shuffled show: the engine drew E2 first and stamped the window there.
+    const show = entry("garden", [
+      { ...item("101"), section: { startMs: 5, endMs: 6 } },
+      item("102"),
+    ])
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [show],
+      [
+        {
+          ...play("102", "garden"),
+          sectionStartMs: 60_000,
+          sectionEndMs: null,
+        } as never,
+      ],
+      { isLineupShuffled: true },
+    )
+    const [first, second] = full.entries[0]?.items ?? []
+    expect(first?.section).toBeNull()
+    expect(second?.section).toEqual({
+      startMs: 60_000,
+      endMs: null,
+    })
+  })
+
+  test("the layout follows the whole content, not only what fits under the cap", () => {
+    const films = Array.from(
+      { length: 1_050 },
+      (_, index) => ({
+        ...item(String(5000 + index)),
+        type: "movie",
+      }),
+    )
+    const episodes = Array.from(
+      { length: 1_001 },
+      (_, index) => item(String(10_000 + index)),
+    )
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [entry("films", films), entry("show", episodes)],
+      [
+        play("5000"),
+        ...episodes.map((episode) =>
+          play(episode.ratingKey),
+        ),
+      ],
+      { isLineupShuffled: false },
+    )
+    expect(full.isTruncated).toBe(true)
+    expect(full.layout).toBe("grid")
+  })
+
   test("the item cap never drops an item of tonight's lineup, and still bounds the list", () => {
     const long = Array.from(
       { length: FULL_QUEUE_MAX_ITEMS + 5 },

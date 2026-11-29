@@ -114,6 +114,11 @@ export interface FullQueue {
   isWholeQueue: boolean
   /** The random lane is reshuffled every sitting, so a later session can pick another lineup. */
   isLineupShuffled: boolean
+  /**
+   * Nothing is lined up and the queue restarts when it runs out (`restart_when_exhausted`), so
+   * the next start begins a new round. A start does that write; this read only reports it.
+   */
+  isRestartPending: boolean
   lineup: { count: number; endPosition: number | null }
   isTruncated: boolean
   entries: FullQueueEntry[]
@@ -340,7 +345,10 @@ export function assembleFullQueue(
   homeServerId: string,
   given: readonly ExpandedEntry[],
   lineup: readonly PlexPlayItem[],
-  options: { isLineupShuffled: boolean },
+  options: {
+    isLineupShuffled: boolean
+    isRestartPending?: boolean
+  },
   artwork: ReadonlyMap<string, NativeArtwork> = new Map(),
 ): FullQueue {
   const expanded: ExpandedEntry[] = given.map((entry) => ({
@@ -392,8 +400,7 @@ export function assembleFullQueue(
   lineup.forEach((raw, index) => {
     const slots = claims.get(itemKey(raw))
     if (!slots?.length) return
-    const named = (raw as { queueEntryKey?: unknown })
-      .queueEntryKey
+    const named = namedEntryOf(raw)
     const at =
       typeof named === "string"
         ? slots.findIndex(
@@ -494,6 +501,14 @@ export function assembleFullQueue(
       if (lineupIndex != null) endPosition = position
       items.push({
         ...item,
+        // The engine stamps the window on the first unit an entry contributes; the listing can
+        // only guess which one that is, so a lineup item takes the engine's own stamp.
+        section:
+          lineupIndex != null
+            ? sectionOfPlay(defined(lineup[lineupIndex]))
+            : firstLineupOfEntry.has(entryIndex)
+              ? null
+              : item.section,
         position,
         serverId: item.plexServer || homeServerId,
         lineupIndex,
@@ -518,15 +533,44 @@ export function assembleFullQueue(
   return {
     setId,
     kind: "picks",
+    // The whole content picks the layout, not only what fits under the cap.
     layout: layoutFor(
-      entries.flatMap((entry) => entry.items),
+      expanded.flatMap((entry) => entry.items),
     ),
     isWholeQueue: true,
     isLineupShuffled: options.isLineupShuffled,
+    isRestartPending: options.isRestartPending ?? false,
     lineup: { count: lineup.length, endPosition },
     isTruncated,
     entries,
   }
+}
+
+/** The entry a lineup item came from: the engine's stamp, else its queue-history key. */
+function namedEntryOf(item: PlexPlayItem): string | null {
+  const { lineupEntryKey, queueEntryKey } = item as {
+    lineupEntryKey?: unknown
+    queueEntryKey?: unknown
+  }
+  if (typeof lineupEntryKey === "string")
+    return lineupEntryKey
+  return typeof queueEntryKey === "string"
+    ? queueEntryKey
+    : null
+}
+
+/** The window the engine stamped on a lineup item, or null. */
+function sectionOfPlay(
+  item: PlexPlayItem,
+): FullQueueItem["section"] {
+  const { sectionStartMs = null, sectionEndMs = null } =
+    item as {
+      sectionStartMs?: number | null
+      sectionEndMs?: number | null
+    }
+  return sectionStartMs == null && sectionEndMs == null
+    ? null
+    : { startMs: sectionStartMs, endMs: sectionEndMs }
 }
 
 /** A lineup item's own fields: the engine's play item, as a listed item reads. */
@@ -549,7 +593,7 @@ function playItemFields(
       ? "in_progress"
       : "unwatched",
     offsetMs: Number(item.viewOffset) || 0,
-    section: null,
+    section: sectionOfPlay(item),
     // A watched mark finds its item in the entry's listing, which does not hold this one.
     canMarkWatched: false,
   }
@@ -579,6 +623,7 @@ export function assembleRulesLineup(
     layout: layoutFor(items),
     isWholeQueue: false,
     isLineupShuffled: true,
+    isRestartPending: false,
     lineup: {
       count: items.length,
       endPosition: items.length ? items.length - 1 : null,
@@ -708,6 +753,9 @@ export async function fullQueueFor(
     lineup,
     {
       isLineupShuffled: isRandomOrder(cfg),
+      isRestartPending:
+        Boolean(cfg.restart_when_exhausted) &&
+        !lineup.length,
     },
   )
   const art = await artworkFor(

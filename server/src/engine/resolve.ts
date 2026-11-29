@@ -269,6 +269,11 @@ export interface ResolvedItem {
   member_key?: string
   /** Internal attribution for queue-owned progress. Never sent to Plex. */
   queueEntryKey?: string
+  /**
+   * The entry this pick came from, whatever its history source. Only the native TV's full queue
+   * reads it, to mark the copy the lineup plays (`nativeQueueDetail.assembleFullQueue`).
+   */
+  lineupEntryKey?: string
   /** True when completion belongs to QueuePilot's private ledger, not provider history. */
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches `queueOwnHistory` in the stored native plan, which other types share by name
   queueOwnHistory?: boolean
@@ -1842,6 +1847,13 @@ export async function nextQueue(
       res.items = res.items.map((item, index) =>
         index === 0 ? { ...item, ...section } : item,
       )
+    }
+    if (res && desc.key) {
+      const lineupEntryKey = desc.key
+      res.items = res.items.map((item) => ({
+        ...item,
+        lineupEntryKey,
+      }))
     }
     if (res && isOwnHistory && desc.key) {
       res.items = res.items.map((item) => ({

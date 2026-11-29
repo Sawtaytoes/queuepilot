@@ -1049,6 +1049,10 @@ export async function nativeFullQueue(
   const order = nextShownOrder()
   const device = await nativeDevice(caller)
   const access = await authorizeQueue(setId, device)
+  // A due seasonal reset runs here, as at a start, so Up next shows what Continue plays. It is
+  // due either way; the first read of the queue settles it, which is what a start would do.
+  if (access.cfg.source === "queue")
+    await watchedReset.applySeasonalReset(setId, access.cfg)
   const titles = await nativeQueueTitles()
   return fullQueueFor(
     access,

@@ -38,6 +38,7 @@ const fixture = vi.hoisted(() => ({
   finalize: vi.fn(),
   reconcile: vi.fn(),
   timeline: vi.fn(),
+  seasonalReset: vi.fn(async (..._args: unknown[]) => null),
   viewCount: 1,
   entries: [] as {
     key: string
@@ -255,7 +256,8 @@ vi.mock("./finished.js", () => ({
   reconcileQueue: fixture.reconcile,
 }))
 vi.mock("./watchedReset.js", () => ({
-  applySeasonalReset: async () => {},
+  applySeasonalReset: (...args: unknown[]) =>
+    fixture.seasonalReset(...args),
 }))
 vi.mock("./promote.js", () => ({
   recordLead: async () => {},
@@ -1146,6 +1148,57 @@ describe("native TV full queue, item start, and watched marks", () => {
     // Not used up: another plain start in the window draws the same way.
     await createNativePlan("watch", tvA)
     expect(draws[2]).toBe(draws[0])
+  })
+
+  test("the full queue runs a due seasonal reset before it draws, as a start does", async () => {
+    const order: string[] = []
+    fixture.seasonalReset.mockImplementationOnce(
+      async () => {
+        order.push("reset")
+        return null
+      },
+    )
+    fixture.provider.buckets.mockImplementationOnce(
+      async () => {
+        order.push("draw")
+        return { play: [], led: [] }
+      },
+    )
+    await nativeFullQueue("watch", tvA)
+    expect(
+      fixture.seasonalReset.mock.calls.at(-1)?.[0],
+    ).toBe("watch")
+    expect(order).toEqual(["reset", "draw"])
+  })
+
+  test("an exhausted queue that restarts says its next start begins a new round", async () => {
+    fixture.provider.buckets.mockResolvedValueOnce({
+      play: [],
+      led: [],
+    })
+    expect(
+      (await nativeFullQueue("watch", tvA))
+        .isRestartPending,
+    ).toBe(false)
+    fixture.routing = {
+      ...fixture.routing,
+      watch: {
+        ...fixture.routing.watch,
+        restart_when_exhausted: true,
+      },
+    }
+    fixture.provider.buckets.mockResolvedValueOnce({
+      play: [],
+      led: [],
+    })
+    expect(
+      (await nativeFullQueue("watch", tvA))
+        .isRestartPending,
+    ).toBe(true)
+    expect(
+      (await nativeFullQueue("watch", tvA))
+        .isRestartPending,
+    ).toBe(false)
   })
 
   test("another TV and a late start draw without the seed", async () => {
