@@ -438,8 +438,30 @@ export async function createNativePlan(
  * arrived in. In memory, like `SESSION.lastMovieRk`.
  */
 const lastRewatchPick = new Map<string, string>()
+/**
+ * When each sitting's item (`<session id>:<index>`) first reported "playing". The plan's
+ * `startedPositions` is saved only after the Plex calls succeed, so a retry of a "playing" whose
+ * Plex call failed would otherwise count as a first play again and replace a newer sitting's film.
+ * Kept a day past a session's longest life, then dropped.
+ */
+const firstPlaying = new Map<string, number>()
+const FIRST_PLAYING_KEPT_MS = 48 * 60 * 60 * 1000
+function isFirstPlaying(
+  sessionId: string,
+  index: number,
+): boolean {
+  const now = Date.now()
+  for (const [key, at] of firstPlaying)
+    if (now - at > FIRST_PLAYING_KEPT_MS)
+      firstPlaying.delete(key)
+  const key = `${sessionId}:${index}`
+  if (firstPlaying.has(key)) return false
+  firstPlaying.set(key, now)
+  return true
+}
 export function _resetLastRewatchPicks(): void {
   lastRewatchPick.clear()
+  firstPlaying.clear()
 }
 
 /**
@@ -796,11 +818,13 @@ export async function nativeEvent(
       validateNativeEvent(plan, event)
       const item = defined(plan.items[event.index])
       // Remembered before any Plex call, so the film counts as playing whatever Plex answers;
-      // the item that reports playing, so a film skipped before it played never counts.
+      // the item that reports playing, so a film skipped before it played never counts; and
+      // only at its first report, so a retried report never replaces a newer sitting's film.
       if (
         plan.isRewatch &&
         event.state === "playing" &&
-        !plan.startedPositions.includes(event.index)
+        !plan.startedPositions.includes(event.index) &&
+        isFirstPlaying(id, event.index)
       )
         lastRewatchPick.set(
           plan.setId,

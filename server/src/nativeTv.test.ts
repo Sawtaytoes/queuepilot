@@ -2029,6 +2029,24 @@ describe("a rewatch queue started twice", () => {
       fixture.provider.buckets.mock.calls.at(-1)?.[0],
     ).toMatchObject({ lastMovieRk: "102" })
   })
+  test("a retried report of an older sitting never replaces the newer sitting's film", async () => {
+    // TV A plays 102, but Plex cannot take the timeline, so A keeps the report to send again.
+    const older = await card()
+    fixture.timeline.mockImplementationOnce(() => {
+      throw new Error("Plex timed out")
+    })
+    await expect(plays(older)).rejects.toThrow()
+    // TV B's scan leaves out 102 and plays 103.
+    const newer = await card()
+    expect(newer.items[0]?.ratingKey).toBe("103")
+    await plays(newer)
+    // A's report arrives again, and the next scan still leaves out what B plays.
+    await plays(older)
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "103" })
+  })
   test("a start the person makes on the TV draws as before", async () => {
     await plays(await card())
     // The Resume card on the TV's Home starts the queue with POST /api/native/sessions.
