@@ -96,8 +96,8 @@ export interface NativeItem extends PlexPlayItem {
 }
 export interface NativePlan {
   id: string
-  /** A new rewatch sitting's first film, remembered when the sitting first plays. */
-  rewatchPick?: string
+  /** A rewatch sitting: each film it starts playing is remembered (`lastRewatchPick`). */
+  isRewatch?: boolean
   /** Epoch ms. Absent on a plan written before 2026-10-22; read `expiresAt - 24h` then. */
   createdAt?: number
   setId: string
@@ -430,12 +430,12 @@ export async function createNativePlan(
   )
 }
 /**
- * The film each rewatch queue's last new sitting that played began with. A new sitting has no
- * previous plan to name its last film, so this keeps a second card scan from drawing the film
- * that is still playing, as `SESSION.lastMovieRk` does on the Plex path. It is remembered when
- * the sitting's first "playing" arrives (`nativeEvent`), not when its plan is made: the TV plays
- * only its newest start, so a superseded or failed start, which never plays, never replaces it,
- * whatever order the requests arrived in. In memory, like `SESSION.lastMovieRk`.
+ * The film each rewatch queue last started playing. A new sitting has no previous plan to name
+ * its last film, so this keeps a second card scan from drawing the film that is still playing,
+ * as `SESSION.lastMovieRk` does on the Plex path. It is remembered when a film first reports
+ * "playing" (`nativeEvent`), not when a plan is made: the TV plays only its newest start, so a
+ * superseded or failed start, which never plays, never replaces it, whatever order the requests
+ * arrived in. In memory, like `SESSION.lastMovieRk`.
  */
 const lastRewatchPick = new Map<string, string>()
 export function _resetLastRewatchPicks(): void {
@@ -511,14 +511,6 @@ async function planForQueue(
       })
   }
   let lineup = result.play as PlexPlayItem[]
-  // Kept with the new sitting and remembered when it first plays: a start that fails or never
-  // plays, or a continuation, keeps the film the last sitting that played began with.
-  const rewatchPick =
-    !previous &&
-    result.isRewatch &&
-    lineup[0]?.ratingKey != null
-      ? String(lineup[0].ratingKey)
-      : null
   let led = result.led || []
   let headOffset = result.offset || 0
   if (start) {
@@ -645,7 +637,9 @@ async function planForQueue(
     sequence: 0,
     started: false,
     startedPositions: [],
-    ...(rewatchPick ? { rewatchPick } : {}),
+    // Its films are remembered as they start playing (nativeEvent): a start that fails or never
+    // plays keeps the film that last played.
+    ...(result.isRewatch ? { isRewatch: true } : {}),
     binding: {
       ...binding,
       allowed_ratings: binding.allowed_ratings
@@ -801,6 +795,17 @@ export async function nativeEvent(
         }
       validateNativeEvent(plan, event)
       const item = defined(plan.items[event.index])
+      // Remembered before any Plex call, so the film counts as playing whatever Plex answers;
+      // the item that reports playing, so a film skipped before it played never counts.
+      if (
+        plan.isRewatch &&
+        event.state === "playing" &&
+        !plan.startedPositions.includes(event.index)
+      )
+        lastRewatchPick.set(
+          plan.setId,
+          String(item.ratingKey),
+        )
       const access = await grantForPlan(
         plan,
         item.plexServer || plan.homeServerId || "",
@@ -840,8 +845,6 @@ export async function nativeEvent(
       }
       await nativeTimeline(access, query)
       if (!plan.started && event.state === "playing") {
-        if (plan.rewatchPick)
-          lastRewatchPick.set(plan.setId, plan.rewatchPick)
         for (const entryKey of plan.led)
           await promote.recordLead(plan.setId, entryKey)
         plan.started = true

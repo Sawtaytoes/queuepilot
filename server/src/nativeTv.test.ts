@@ -1993,6 +1993,42 @@ describe("a rewatch queue started twice", () => {
       fixture.provider.buckets.mock.calls.at(-1)?.[0],
     ).toMatchObject({ lastMovieRk: "102" })
   })
+  test("a film skipped before it played is not the one remembered", async () => {
+    fixture.provider.buckets.mockImplementation(
+      async () => ({
+        play: [
+          { ratingKey: "102", title: "The signal" },
+          { ratingKey: "103", title: "The return" },
+        ],
+        led: [],
+        isRewatch: true,
+      }),
+    )
+    const plan = await card()
+    await nativeEvent(plan.id, plan.sessionKey, {
+      ...event(1),
+      state: "skip",
+    })
+    await nativeEvent(plan.id, plan.sessionKey, {
+      ...event(2),
+      index: 1,
+    })
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "103" })
+  })
+  test("the film counts as playing when Plex cannot take its timeline", async () => {
+    const plan = await card()
+    fixture.timeline.mockImplementationOnce(() => {
+      throw new Error("Plex timed out")
+    })
+    await expect(plays(plan)).rejects.toThrow()
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "102" })
+  })
   test("a start the person makes on the TV draws as before", async () => {
     await plays(await card())
     // The Resume card on the TV's Home starts the queue with POST /api/native/sessions.

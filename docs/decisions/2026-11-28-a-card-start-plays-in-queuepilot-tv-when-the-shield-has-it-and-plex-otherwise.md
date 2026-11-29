@@ -60,9 +60,9 @@
    without the route answers 404, so whatever its version it never plays its own queue of the
    same id or writes its history; the TV says the start was refused. A start the person makes on
    the TV uses `POST /api/native/sessions` with no ticket, as before. A remote start of a rewatch
-   queue also leaves out the film that the queue's last sitting to play began with (remembered
-   when the TV reports it playing, so a start the TV discarded never counts), as the Plex path
-   does with `SESSION.lastMovieRk`, so a second scan does not start the film that is still playing;
+   queue also leaves out the film the queue last started playing (remembered when the TV first
+   reports it playing, so a start the TV discarded and a film skipped before it played never
+   count), as the Plex path does with `SESSION.lastMovieRk`, so a second scan does not start the film that is still playing;
    when that film is the only one left, it plays again. A start the person makes on the TV, such
    as its Resume card, draws as before. A queue
    locked on the TV asks for the TV PIN on the screen. The intent carries no token or unlock, so
