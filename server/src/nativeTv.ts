@@ -96,6 +96,8 @@ export interface NativeItem extends PlexPlayItem {
 }
 export interface NativePlan {
   id: string
+  /** A new rewatch sitting's first film, remembered when the sitting first plays. */
+  rewatchPick?: string
   /** Epoch ms. Absent on a plan written before 2026-10-22; read `expiresAt - 24h` then. */
   createdAt?: number
   setId: string
@@ -419,53 +421,38 @@ export async function createNativePlan(
   start?: NativeStart | null,
   isRemoteStart = false,
 ): Promise<NativePlanResponse> {
-  // Taken on arrival, before any wait, so a request that waits longer on the device check is
-  // still the older one.
-  planOrder += 1
-  const order = planOrder
   return planForQueue(
     setId,
     await nativeDevice(caller),
     undefined,
     start,
-    { order, isRemoteStart },
+    isRemoteStart,
   )
 }
 /**
- * The film each rewatch queue's last new sitting began with. A new sitting has no previous plan
- * to name its last film, so this keeps a second card scan from drawing the film that is still
- * playing, as `SESSION.lastMovieRk` does on the Plex path.
- * In memory, like that one.
+ * The film each rewatch queue's last new sitting that played began with. A new sitting has no
+ * previous plan to name its last film, so this keeps a second card scan from drawing the film
+ * that is still playing, as `SESSION.lastMovieRk` does on the Plex path. It is remembered when
+ * the sitting's first "playing" arrives (`nativeEvent`), not when its plan is made: the TV plays
+ * only its newest start, so a superseded or failed start, which never plays, never replaces it,
+ * whatever order the requests arrived in. In memory, like `SESSION.lastMovieRk`.
  */
-const lastRewatchPick = new Map<
-  string,
-  { ratingKey: string; order: number }
->()
-/**
- * Each plan request's place in arrival order. The app plays only its newest start, so only a
- * newer request's pick replaces the remembered one: a slow, superseded request that finishes
- * last never overwrites the film the newer sitting is playing.
- */
-let planOrder = 0
+const lastRewatchPick = new Map<string, string>()
 export function _resetLastRewatchPicks(): void {
   lastRewatchPick.clear()
 }
 
 /**
- * `device` null: a continuation of a sitting its session key already authorized. `arrival` is a
- * new sitting's place in arrival order and whether it is a remote start (`createNativePlan`).
+ * `device` null: a continuation of a sitting its session key already authorized.
+ * `isRemoteStart`: see `createNativePlan`.
  */
 async function planForQueue(
   setId: string,
   device: NativeDevice | null,
   previous?: NativePlan,
   start?: NativeStart | null,
-  arrival: { order: number; isRemoteStart: boolean } = {
-    order: 0,
-    isRemoteStart: false,
-  },
+  isRemoteStart = false,
 ): Promise<NativePlanResponse> {
-  const { order } = arrival
   const queueAccess = await authorizeQueue(setId, device)
   const {
     cfg,
@@ -487,9 +474,9 @@ async function planForQueue(
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
   const remembered =
-    previous || !arrival.isRemoteStart
+    previous || !isRemoteStart
       ? null
-      : (lastRewatchPick.get(setId)?.ratingKey ?? null)
+      : (lastRewatchPick.get(setId) ?? null)
   let result = await selector.buckets({
     setName: setId,
     cfg,
@@ -524,8 +511,8 @@ async function planForQueue(
       })
   }
   let lineup = result.play as PlexPlayItem[]
-  // Remembered once the new sitting exists, below: a start that fails, or a continuation, keeps
-  // the film the last new sitting began with.
+  // Kept with the new sitting and remembered when it first plays: a start that fails or never
+  // plays, or a continuation, keeps the film the last sitting that played began with.
   const rewatchPick =
     !previous &&
     result.isRewatch &&
@@ -658,6 +645,7 @@ async function planForQueue(
     sequence: 0,
     started: false,
     startedPositions: [],
+    ...(rewatchPick ? { rewatchPick } : {}),
     binding: {
       ...binding,
       allowed_ratings: binding.allowed_ratings
@@ -694,15 +682,6 @@ async function planForQueue(
     key_hash: hash(sessionKey),
     data: JSON.stringify(plan),
   })
-  if (
-    rewatchPick &&
-    order > 0 &&
-    order > (lastRewatchPick.get(setId)?.order ?? 0)
-  )
-    lastRewatchPick.set(setId, {
-      ratingKey: rewatchPick,
-      order,
-    })
   grants.set(plan.id, { proof: credential, servers })
   const playback: NativePlaybackGrant[] = []
   for (const serverId of new Set([
@@ -861,6 +840,8 @@ export async function nativeEvent(
       }
       await nativeTimeline(access, query)
       if (!plan.started && event.state === "playing") {
+        if (plan.rewatchPick)
+          lastRewatchPick.set(plan.setId, plan.rewatchPick)
         for (const entryKey of plan.led)
           await promote.recordLead(plan.setId, entryKey)
         plan.started = true

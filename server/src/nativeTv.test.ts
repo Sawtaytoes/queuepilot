@@ -12,8 +12,6 @@ import { SCHEMA_SQL } from "./store/schema.generated.js"
 
 const fixture = vi.hoisted(() => ({
   db: null as unknown as DatabaseSync,
-  // The device check of a caller with the proof "fixture-slow" waits for this.
-  slowVerify: Promise.resolve() as Promise<void>,
   queues: [
     {
       id: "watch",
@@ -192,7 +190,6 @@ vi.mock("./nativePlex.js", () => ({
   ],
   nativeVerifiedProfile: async (proof: string) => {
     if (!proof) throw new Error("Plex sign-in is required")
-    if (proof === "fixture-slow") await fixture.slowVerify
     // A Plex account outside the owner's Home, exactly as `nativeVerifiedProfile` refuses it.
     if (proof === "fixture-stranger")
       throw new Error(
@@ -1943,6 +1940,11 @@ describe("a rewatch queue started twice", () => {
   // A card, chooser, or remote start (POST /api/native/remote-starts).
   const card = () =>
     createNativePlan("watch", "fixture-profile", null, true)
+  // The TV reports that the sitting's first item plays.
+  const plays = (plan: {
+    id: string
+    sessionKey: string
+  }) => nativeEvent(plan.id, plan.sessionKey, event())
   const twoFilms = async ({
     lastMovieRk,
   }: {
@@ -1958,62 +1960,48 @@ describe("a rewatch queue started twice", () => {
     led: [],
     isRewatch: true,
   })
-  test("a start the person makes on the TV draws as before", async () => {
+  beforeEach(() => {
     _resetLastRewatchPicks()
     fixture.provider.buckets.mockImplementation(twoFilms)
+  })
+  test("a second card scan does not draw the film that is playing", async () => {
+    await plays(await card())
+    expect(
+      fixture.provider.buckets.mock.calls[0]?.[0],
+    ).toMatchObject({ lastMovieRk: null })
+    expect((await card()).items[0]?.ratingKey).toBe("103")
+    expect(
+      fixture.provider.buckets.mock.calls[1]?.[0],
+    ).toMatchObject({ lastMovieRk: "102" })
+  })
+  test("a sitting that never played is not remembered", async () => {
     await card()
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls[1]?.[0],
+    ).toMatchObject({ lastMovieRk: null })
+  })
+  test("a start that arrives after the newer one, and never plays, never replaces its film", async () => {
+    // The TV numbered the starts A then B and plays only B, but B's request arrived first.
+    const newer = await card()
+    expect(newer.items[0]?.ratingKey).toBe("102")
+    await plays(newer)
+    // A arrives late, draws 103, and the TV discards it.
+    expect((await card()).items[0]?.ratingKey).toBe("103")
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "102" })
+  })
+  test("a start the person makes on the TV draws as before", async () => {
+    await plays(await card())
     // The Resume card on the TV's Home starts the queue with POST /api/native/sessions.
     await createNativePlan("watch", "fixture-profile")
     expect(
       fixture.provider.buckets.mock.calls[1]?.[0],
     ).toMatchObject({ lastMovieRk: null })
   })
-  test("a request that waits longer on the device check is still the older one", async () => {
-    _resetLastRewatchPicks()
-    fixture.provider.buckets.mockImplementation(twoFilms)
-    let releaseFirst = (): void => {}
-    fixture.slowVerify = new Promise<void>((resolve) => {
-      releaseFirst = resolve
-    })
-    try {
-      // The older scan arrives first but waits on its device check.
-      const older = createNativePlan(
-        "watch",
-        "fixture-slow",
-        null,
-        true,
-      )
-      // The newer scan verifies first and plays 102.
-      expect((await card()).items[0]?.ratingKey).toBe("102")
-      releaseFirst()
-      await older
-      await card()
-      expect(
-        fixture.provider.buckets.mock.calls.at(-1)?.[0],
-      ).toMatchObject({ lastMovieRk: "102" })
-    } finally {
-      fixture.slowVerify = Promise.resolve()
-    }
-  })
-
-  test("a new sitting does not draw the film the last one began with", async () => {
-    _resetLastRewatchPicks()
-    fixture.provider.buckets.mockResolvedValue({
-      play: [{ ratingKey: "102", title: "The signal" }],
-      led: [],
-      isRewatch: true,
-    })
-    await card()
-    expect(
-      fixture.provider.buckets.mock.calls[0]?.[0],
-    ).toMatchObject({ lastMovieRk: null })
-    await card()
-    expect(
-      fixture.provider.buckets.mock.calls[1]?.[0],
-    ).toMatchObject({ lastMovieRk: "102" })
-  })
   test("a rewatch queue with one film plays it again rather than nothing", async () => {
-    _resetLastRewatchPicks()
     // The picker's rule: the excluded film is never drawn, so one film excluded leaves none.
     fixture.provider.buckets.mockImplementation(
       async ({
@@ -2029,81 +2017,14 @@ describe("a rewatch queue started twice", () => {
         isRewatch: true,
       }),
     )
-    await card()
-    const again = await card()
+    await plays(await card())
     expect(
-      again.items.map((item) => item.ratingKey),
+      (await card()).items.map((item) => item.ratingKey),
     ).toEqual(["102"])
   })
-  test("a slow, superseded start never replaces the newer sitting's film", async () => {
-    _resetLastRewatchPicks()
-    // The first request draws 102 but waits; the second draws 103 and finishes first. The app
-    // plays only the newer start, 103.
-    let releaseFirst = (): void => {}
-    const firstHeld = new Promise<void>((resolve) => {
-      releaseFirst = resolve
-    })
-    fixture.provider.buckets
-      .mockImplementationOnce(async () => {
-        await firstHeld
-        return {
-          play: [{ ratingKey: "102", title: "The signal" }],
-          led: [],
-          isRewatch: true,
-        }
-      })
-      .mockImplementationOnce(async () => ({
-        play: [{ ratingKey: "103", title: "The return" }],
-        led: [],
-        isRewatch: true,
-      }))
-      .mockImplementation(async () => ({
-        play: [{ ratingKey: "102", title: "The signal" }],
-        led: [],
-        isRewatch: true,
-      }))
-    const older = card()
-    await vi.waitFor(() =>
-      expect(
-        fixture.provider.buckets,
-      ).toHaveBeenCalledTimes(1),
-    )
-    const newer = await card()
-    expect(newer.items[0]?.ratingKey).toBe("103")
-    releaseFirst()
-    expect((await older).items[0]?.ratingKey).toBe("102")
-    await card()
-    expect(
-      fixture.provider.buckets.mock.calls[2]?.[0],
-    ).toMatchObject({ lastMovieRk: "103" })
-  })
-  test("a start that fails keeps the film the last new sitting began with", async () => {
-    _resetLastRewatchPicks()
-    // Two films; the picker draws the first one it is not told to leave out.
-    fixture.provider.buckets.mockImplementation(
-      async ({
-        lastMovieRk,
-      }: {
-        lastMovieRk?: string | null
-      }) => ({
-        play: [
-          ["102", "The signal"],
-          ["103", "The return"],
-        ]
-          .filter(
-            ([ratingKey]) => ratingKey !== lastMovieRk,
-          )
-          .slice(0, 1)
-          .map(([ratingKey, title]) => ({
-            ratingKey,
-            title,
-          })),
-        led: [],
-        isRewatch: true,
-      }),
-    )
+  test("a start that fails keeps the film the last sitting that played began with", async () => {
     try {
-      await card()
+      await plays(await card())
       // Plex cannot read the second film for a moment, so the second start fails.
       fixture.metadata = { "/library/metadata/103": null }
       await expect(card()).rejects.toThrow()
