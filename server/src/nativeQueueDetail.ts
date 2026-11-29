@@ -211,6 +211,13 @@ export async function expandEntry(
     watchHistory,
     title: desc.title || desc.collection || desc.key || "",
   } as const
+  // A queue-owned entry's ledger goes to the engine, as `nextQueue()` passes it. Without it a
+  // shared-server listing drops an episode by its Plex play count that the queue has not
+  // played, and that the lineup can pick.
+  const own =
+    watchHistory === "queue" && desc.key
+      ? queueHistory.progressFor(access.setId, desc.key)
+      : null
   let client: PlexClient | null = access.client
   if (desc.plexServer)
     client = await access
@@ -226,7 +233,7 @@ export async function expandEntry(
         null,
         true,
         null,
-        null,
+        own,
       )
     : null
   if (!res)
@@ -249,10 +256,6 @@ export async function expandEntry(
         viewCount: 1,
       },
     ]
-  const own =
-    watchHistory === "queue" && desc.key
-      ? queueHistory.progressFor(access.setId, desc.key)
-      : null
   const section = resolve.sectionOf(desc)
   let isSectionPlaced = false
   const items = raw.map((item) => {
@@ -880,6 +883,8 @@ export function spliceStart(
   if (start.mode === "only") return picked
   // The engine's lineup may open with this entry's EARLIER items. They are left for a later
   // sitting rather than played straight after the pick, which would undo the choice.
+  // Only this entry's own copies: another entry holding the same file (its own window, its own
+  // place in the lineup) still plays.
   const taken = new Set(
     [...picked, ...entry.items.slice(0, index)].map(
       itemKey,
@@ -887,6 +892,11 @@ export function spliceStart(
   )
   return [
     ...picked,
-    ...lineup.filter((item) => !taken.has(itemKey(item))),
+    ...lineup.filter(
+      (item) =>
+        !taken.has(itemKey(item)) ||
+        (namedEntryOf(item) ?? entry.desc.key) !==
+          entry.desc.key,
+    ),
   ]
 }

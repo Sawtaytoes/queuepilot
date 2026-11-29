@@ -68,7 +68,11 @@ start plays. The response shape does not change.
    find the item in the entry's own listing, so they would not find it there. So the group has
    no entry key, which makes the TV offer no start, and the item has `canMarkWatched: false`.
    An item named for an entry that does not list it goes to the group too, never onto another
-   entry's copy.
+   entry's copy. A queue-owned entry is listed with its own ledger, as `nextQueue()`
+   reads it. Without the ledger, a shared-server listing dropped an episode by its Plex play
+   count that the queue had not played, so that episode lost its entry and its actions. A start
+   from a chosen item (`continue`) leaves out only that entry's own copies from the rest of the
+   lineup, so another entry's copy of the same file still plays.
 5. **The item cap never drops a lineup item, and the response stays bounded.** The lineup is
    listed whole. Other items fill what is left of `FULL_QUEUE_MAX_ITEMS` (2000), so a response
    still holds at most 2000 items. `isTruncated` still says when items were left out. The layout

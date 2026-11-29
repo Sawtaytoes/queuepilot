@@ -291,6 +291,36 @@ describe("the full queue's lineup marks", () => {
     }
   })
 
+  test("starting one copy of a file keeps another entry's copy in the lineup", () => {
+    const first = entry("clip-a", [item("101")])
+    const lineup = [
+      {
+        ...play("101", "clip-a"),
+        sectionStartMs: 10_000,
+      } as never,
+      {
+        ...play("101", "clip-b"),
+        sectionStartMs: 30_000,
+      } as never,
+    ]
+    const started = spliceStart(
+      first,
+      {
+        entryKey: "clip-a",
+        ratingKey: "101",
+        mode: "continue",
+      },
+      lineup,
+    )
+    expect(
+      started.map(
+        (value) =>
+          (value as { sectionStartMs?: number })
+            .sectionStartMs,
+      ),
+    ).toEqual([10_000, 30_000])
+  })
+
   test("the layout follows the whole content, not only what fits under the cap", () => {
     const films = Array.from(
       { length: 1_050 },

@@ -1215,6 +1215,17 @@ describe("native TV full queue, item start, and watched marks", () => {
     fixture.listSet.mockResolvedValue([])
   })
 
+  test("a queue-owned entry is listed with its ledger, as the engine reads it", async () => {
+    // Without the ledger, a shared-server listing drops an episode by its Plex play count.
+    await nativeFullQueue("watch", tvA)
+    const ledgerFor = (key: string) =>
+      fixture.resolveMember.mock.calls.find(
+        (call) => (call[1] as { key?: string }).key === key,
+      )?.[8]
+    expect(ledgerFor("signal-garden")).toBe(fixture.ledger)
+    expect(ledgerFor("harbor-lights")).toBeNull()
+  })
+
   test("a start from a chosen item draws under the seed too", async () => {
     const draws = drawnLineup()
     await nativeFullQueue("watch", tvA)
