@@ -1,4 +1,5 @@
 /** Native players consume the existing selector; they never enter the room-control path. */
+
 import {
   createHash,
   randomBytes,
@@ -13,6 +14,7 @@ import {
 import * as cache from "./cache.js"
 import { chooserPosterPath } from "./chooserPosterCache.js"
 import { defined } from "./defined.js"
+import { drawWithSeed } from "./drawRandom.js"
 import { playbackLength } from "./engine/playbackLength.js"
 import * as resolve from "./engine/resolve.js"
 import * as routing from "./engine/routing.js"
@@ -30,6 +32,13 @@ import {
   historyFor,
   type NativeHistory,
 } from "./nativeHistory.js"
+import {
+  firstWindow,
+  nextShownOrder,
+  SESSION_MAX_ITEMS,
+  sessionWindow,
+  shownSeed,
+} from "./nativeLineup.js"
 import {
   isQueueLocked,
   isUnlocked,
@@ -446,16 +455,24 @@ async function planForQueue(
   const token = home.token
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
-  let result = await selector.buckets({
-    setName: setId,
-    cfg,
-    binding,
-    token,
-    kind: wireKindForSet(cfg),
-    lastMovieRk: previous?.items.at(-1)?.ratingKey
-      ? String(previous.items.at(-1)?.ratingKey)
-      : null,
-  })
+  // A first start draws under the seed this TV's full queue showed, if one is fresh, so it
+  // plays what the page showed when nothing has changed since: Continue plays Up next, and a
+  // start from a chosen item plays the window and the rest of the lineup the row showed
+  // (nativeLineup.ts). A refill draws afresh.
+  let result = await drawWithSeed(
+    previous ? null : shownSeed(device?.deviceId, setId),
+    () =>
+      selector.buckets({
+        setName: setId,
+        cfg,
+        binding,
+        token,
+        kind: wireKindForSet(cfg),
+        lastMovieRk: previous?.items.at(-1)?.ratingKey
+          ? String(previous.items.at(-1)?.ratingKey)
+          : null,
+      }),
+  )
   if (cfg.source === "queue") {
     await finished.applyQueueWriteSide(setId, cfg, result)
     if (!result.play.length && cfg.restart_when_exhausted)
@@ -494,6 +511,7 @@ async function planForQueue(
       await expandEntry(queueAccess, desc, watched),
       start,
       lineup,
+      firstWindow(cfg, lineup),
     )
     // The queue did not LEAD this sitting, the viewer chose. No lead window is spent.
     led = []
@@ -506,7 +524,7 @@ async function planForQueue(
     : playbackLength(cfg)
   const remaining =
     !previous || target == null
-      ? 2000
+      ? SESSION_MAX_ITEMS
       : Math.max(0, target - previous.handed)
   const seen = new Set(previous?.seen || [])
   const selection = lineup
@@ -524,10 +542,7 @@ async function planForQueue(
     throw new Error(
       "There is no new eligible material to continue",
     )
-  const play =
-    typeof cfg.max_items === "number" && cfg.max_items > 0
-      ? selection.slice(0, cfg.max_items)
-      : selection
+  const play = sessionWindow(cfg, selection)
   if (play.length > 2000)
     throw new Error(
       "This preview supports lineups up to 2000 items",
@@ -1032,12 +1047,21 @@ export async function nativeFullQueue(
   setId: string,
   caller: NativeCaller | string,
 ): Promise<FullQueue> {
-  const access = await authorizeQueue(
-    setId,
-    await nativeDevice(caller),
-  )
+  // Taken before any await, so the request the TV made last keeps its seed.
+  const order = nextShownOrder()
+  const device = await nativeDevice(caller)
+  const access = await authorizeQueue(setId, device)
+  // A due seasonal reset runs here, as at a start, so Up next shows what Continue plays. It is
+  // due either way; the first read of the queue settles it, which is what a start would do.
+  if (access.cfg.source === "queue")
+    await watchedReset.applySeasonalReset(setId, access.cfg)
   const titles = await nativeQueueTitles()
-  return fullQueueFor(access, titles.get(setId) ?? setId)
+  return fullQueueFor(
+    access,
+    titles.get(setId) ?? setId,
+    device.deviceId,
+    order,
+  )
 }
 
 /**

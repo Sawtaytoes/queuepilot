@@ -38,6 +38,12 @@ const fixture = vi.hoisted(() => ({
   finalize: vi.fn(),
   reconcile: vi.fn(),
   timeline: vi.fn(),
+  seasonalReset: vi.fn(async (..._args: unknown[]) => null),
+  listSet: vi.fn(
+    async (
+      ..._args: unknown[]
+    ): Promise<Record<string, unknown>[]> => [],
+  ),
   viewCount: 1,
   entries: [] as {
     key: string
@@ -255,7 +261,8 @@ vi.mock("./finished.js", () => ({
   reconcileQueue: fixture.reconcile,
 }))
 vi.mock("./watchedReset.js", () => ({
-  applySeasonalReset: async () => {},
+  applySeasonalReset: (...args: unknown[]) =>
+    fixture.seasonalReset(...args),
 }))
 vi.mock("./promote.js", () => ({
   recordLead: async () => {},
@@ -278,6 +285,7 @@ vi.mock("./engine/select.js", () => ({
 }))
 vi.mock("./queues.js", () => ({
   clearDone: fixture.clearDone,
+  listSet: (...args: unknown[]) => fixture.listSet(...args),
 }))
 vi.mock("./cache.js", () => ({
   bumpGeneration: fixture.bumpGeneration,
@@ -294,6 +302,11 @@ vi.mock("./queueItemAdd.js", () => ({
   },
 }))
 
+import { drawRandom } from "./drawRandom.js"
+import {
+  clearShownSeeds,
+  SHOWN_LINEUP_MS,
+} from "./nativeLineup.js"
 import { LOCKOUT_MS, resetLockState } from "./nativeLock.js"
 import { layoutFor } from "./nativeQueueDetail.js"
 import {
@@ -998,6 +1011,7 @@ describe("native TV full queue, item start, and watched marks", () => {
     fixture.routing = originalRouting
     fixture.entries = []
     fixture.ledger = new Map()
+    clearShownSeeds()
   })
 
   test("lists every item with its state, the next item, and where the lineup ends", async () => {
@@ -1087,6 +1101,163 @@ describe("native TV full queue, item start, and watched marks", () => {
         (item) => item.serverId === "fixture-home-server",
       ),
     ).toBe(true)
+  })
+
+  // The engine reads its random order from drawRandom(); this fake engine does the same, so
+  // the draw shows which seed (or Math.random) a call ran under.
+  const drawnLineup = () => {
+    const draws: number[] = []
+    fixture.provider.buckets.mockImplementation(
+      async () => {
+        const draw = drawRandom()
+        draws.push(draw)
+        const harbor = {
+          ratingKey: "301",
+          queueEntryKey: "harbor-lights",
+        }
+        const signal = {
+          ratingKey: "203",
+          queueEntryKey: "signal-garden",
+          queueOwnHistory: true,
+        }
+        return {
+          play:
+            draw < 0.5
+              ? [signal, harbor]
+              : [harbor, signal],
+          led: [],
+        }
+      },
+    )
+    return draws
+  }
+  const tvA = { proof: "fixture-profile", deviceId: "tv-a" }
+  const tvB = { proof: "fixture-profile", deviceId: "tv-b" }
+
+  test("a plain start on the TV draws under the seed its full queue showed", async () => {
+    const draws = drawnLineup()
+    const full = await nativeFullQueue("watch", tvA)
+    const shown = full.entries
+      .flatMap((entry) => entry.items)
+      .filter((item) => item.lineupIndex != null)
+      .sort(
+        (left, right) =>
+          Number(left.lineupIndex) -
+          Number(right.lineupIndex),
+      )
+      .map((item) => item.ratingKey)
+    const plan = await createNativePlan("watch", tvA)
+    expect(draws[1]).toBe(draws[0])
+    expect(
+      plan.items.map((item) => item.ratingKey),
+    ).toEqual(shown)
+    // Not used up: another plain start in the window draws the same way.
+    await createNativePlan("watch", tvA)
+    expect(draws[2]).toBe(draws[0])
+  })
+
+  test("the full queue runs a due seasonal reset before it draws, as a start does", async () => {
+    const order: string[] = []
+    fixture.seasonalReset.mockImplementationOnce(
+      async () => {
+        order.push("reset")
+        return null
+      },
+    )
+    fixture.provider.buckets.mockImplementationOnce(
+      async () => {
+        order.push("draw")
+        return { play: [], led: [] }
+      },
+    )
+    await nativeFullQueue("watch", tvA)
+    expect(
+      fixture.seasonalReset.mock.calls.at(-1)?.[0],
+    ).toBe("watch")
+    expect(order).toEqual(["reset", "draw"])
+  })
+
+  test("an exhausted queue that restarts says its next start begins a new round", async () => {
+    const empty = { play: [], led: [] }
+    fixture.listSet.mockResolvedValue([
+      { key: "signal-garden", done: true },
+      { key: "harbor-lights", done: false },
+    ])
+    fixture.provider.buckets.mockResolvedValueOnce({
+      ...empty,
+      newlyDone: ["harbor-lights"],
+    })
+    expect(
+      (await nativeFullQueue("watch", tvA))
+        .isRestartPending,
+    ).toBe(false)
+    fixture.routing = {
+      ...fixture.routing,
+      watch: {
+        ...fixture.routing.watch,
+        restart_when_exhausted: true,
+      },
+    }
+    fixture.provider.buckets.mockResolvedValueOnce({
+      ...empty,
+      newlyDone: ["harbor-lights"],
+    })
+    expect(
+      (await nativeFullQueue("watch", tvA))
+        .isRestartPending,
+    ).toBe(true)
+    // An entry that is not done and that the start would not mark done keeps the queue going.
+    fixture.provider.buckets.mockResolvedValueOnce(empty)
+    expect(
+      (await nativeFullQueue("watch", tvA))
+        .isRestartPending,
+    ).toBe(false)
+    fixture.listSet.mockResolvedValue([])
+  })
+
+  test("a queue-owned entry is listed with its ledger, as the engine reads it", async () => {
+    // Without the ledger, a shared-server listing drops an episode by its Plex play count.
+    await nativeFullQueue("watch", tvA)
+    const ledgerFor = (key: string) =>
+      fixture.resolveMember.mock.calls.find(
+        (call) => (call[1] as { key?: string }).key === key,
+      )?.[8]
+    expect(ledgerFor("signal-garden")).toBe(fixture.ledger)
+    expect(ledgerFor("harbor-lights")).toBeNull()
+  })
+
+  test("a start from a chosen item draws under the seed too", async () => {
+    const draws = drawnLineup()
+    await nativeFullQueue("watch", tvA)
+    await createNativePlan("watch", tvA, {
+      entryKey: "signal-garden",
+      ratingKey: "203",
+      mode: "only",
+    })
+    expect(draws[1]).toBe(draws[0])
+  })
+
+  test("another TV and a late start draw without the seed", async () => {
+    const random = vi
+      .spyOn(Math, "random")
+      .mockReturnValue(0.75)
+    const realNow = Date.now()
+    const now = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(realNow)
+    try {
+      const draws = drawnLineup()
+      await nativeFullQueue("watch", tvA)
+      await createNativePlan("watch", tvB)
+      expect(draws[1]).toBe(0.75)
+      now.mockReturnValue(realNow + SHOWN_LINEUP_MS)
+      await createNativePlan("watch", tvA)
+      expect(draws[2]).toBe(0.75)
+      expect(draws[0]).not.toBe(0.75)
+    } finally {
+      random.mockRestore()
+      now.mockRestore()
+    }
   })
 
   test("lays a queue out as a grid only when movies outnumber episodes", () => {

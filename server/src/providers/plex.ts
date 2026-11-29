@@ -13,6 +13,7 @@
 // the whole point of the widening — the engine above this line no longer knows what a
 // MediaContainer is.
 
+import { drawRandom } from "../drawRandom.js"
 import * as driver from "../driver.js"
 import {
   initialQueueSize,
@@ -122,7 +123,7 @@ function pickRewatch(
   )
   let total = 0
   for (const odd of odds) total += odd
-  let remaining = Math.random() * total
+  let remaining = drawRandom() * total
   for (
     let index = 0;
     index < candidates.length;
@@ -155,7 +156,7 @@ function defaultShuffle(arr: unknown[]): void {
     iteration -= 1
   ) {
     const swapIndex = Math.floor(
-      Math.random() * (iteration + 1),
+      drawRandom() * (iteration + 1),
     )
     const held = arr[iteration]
     arr[iteration] = arr[swapIndex]
@@ -167,7 +168,7 @@ function defaultShuffle(arr: unknown[]): void {
 // a seeded test injects its own object with both members.
 const defaultRng: Rng = {
   shuffle: defaultShuffle,
-  random: () => Math.random(),
+  random: () => drawRandom(),
 }
 
 /**
