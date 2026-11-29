@@ -31,6 +31,7 @@ import {
   nextShownOrder,
   rememberShownSeed,
 } from "./nativeLineup.js"
+import * as queues from "./queues.js"
 import * as queueHistory from "./store/db/queueEntryHistory.js"
 import type { PlexClient, PlexPlayItem } from "./types.js"
 import { normalizeWatchHistory } from "./watchHistory.js"
@@ -559,6 +560,28 @@ function namedEntryOf(item: PlexPlayItem): string | null {
     : null
 }
 
+/**
+ * The window the full queue shows on `item` of `entry` for the lineup `shown`: the engine's
+ * stamp on the item's own pick; none for the entry's other items when the lineup draws from the
+ * entry; otherwise the listing's own (the entry's next unit).
+ */
+export function shownSection(
+  entry: ExpandedEntry,
+  item: ExpandedEntry["items"][number],
+  shown: readonly PlexPlayItem[],
+): FullQueueItem["section"] {
+  const picks = shown.filter(
+    (raw) =>
+      entry.desc.key != null &&
+      namedEntryOf(raw) === entry.desc.key,
+  )
+  if (!picks.length) return item.section
+  const own = picks.find(
+    (raw) => itemKey(raw) === itemKey(item),
+  )
+  return own ? sectionOfPlay(own) : null
+}
+
 /** The window the engine stamped on a lineup item, or null. */
 function sectionOfPlay(
   item: PlexPlayItem,
@@ -702,6 +725,31 @@ export async function artworkFor(
 }
 
 /**
+ * True when a start's write side would leave every stored entry done, which is when
+ * `exhaustion.restartIfExhausted` starts a new round. It reads the same decisions the start
+ * writes: the entries the draw revives, and the entries it finds newly done.
+ */
+async function isExhaustedAfterStart(
+  setId: string,
+  cfg: { keep_completed?: unknown },
+  drawn: { revived?: string[]; newlyDone?: string[] },
+): Promise<boolean> {
+  const entries = await queues.listSet(setId)
+  const revived = new Set(drawn.revived ?? [])
+  const newlyDone = new Set(
+    cfg.keep_completed ? [] : (drawn.newlyDone ?? []),
+  )
+  return (
+    entries.length > 0 &&
+    entries.every(
+      (entry) =>
+        (entry.done && !revived.has(entry.key)) ||
+        newlyDone.has(entry.key),
+    )
+  )
+}
+
+/**
  * The full queue for a profile that `authorizeQueue` already accepted. With `deviceId`, the
  * lineup is drawn under a seed kept for that TV, so its next plain start draws the same one.
  */
@@ -755,7 +803,8 @@ export async function fullQueueFor(
       isLineupShuffled: isRandomOrder(cfg),
       isRestartPending:
         Boolean(cfg.restart_when_exhausted) &&
-        !lineup.length,
+        !lineup.length &&
+        (await isExhaustedAfterStart(setId, cfg, drawn)),
     },
   )
   const art = await artworkFor(
@@ -781,6 +830,7 @@ export function spliceStart(
   entry: ExpandedEntry,
   start: NativeStart,
   lineup: readonly PlexPlayItem[],
+  shown: readonly PlexPlayItem[] = lineup,
 ): PlexPlayItem[] {
   const index = entry.items.findIndex(
     (item) =>
@@ -815,9 +865,11 @@ export function spliceStart(
         ? { plexServer: item.plexServer }
         : {}),
     }
-    if (item.section) {
-      play.sectionStartMs = item.section.startMs
-      play.sectionEndMs = item.section.endMs
+    // The window the full queue showed on this item, so the start plays what the row said.
+    const section = shownSection(entry, item, shown)
+    if (section) {
+      play.sectionStartMs = section.startMs
+      play.sectionEndMs = section.endMs
     }
     if (entry.watchHistory === "queue" && entry.desc.key) {
       play.queueEntryKey = entry.desc.key

@@ -290,6 +290,20 @@ export interface ResolvedItem {
   sectionEndMs?: number | null
 }
 
+/** Name `desc` as the entry of every item it pushed from `from` on (`lineupEntryKey`). */
+function stampLineupEntry(
+  play: ResolvedItem[],
+  from: number,
+  desc: EntryDescriptor,
+): void {
+  if (!desc.key) return
+  for (let index = from; index < play.length; index += 1)
+    play[index] = {
+      ...(play[index] as ResolvedItem),
+      lineupEntryKey: desc.key,
+    }
+}
+
 /** Select the Plex server client named by one stored entry. */
 export type EntryClientResolver = (
   entry: EntryDescriptor,
@@ -1589,6 +1603,7 @@ export async function buildReel(
           ...collectionFirst,
           ...collectionSection,
         }
+      stampLineupEntry(play, mine, desc)
       continue
     }
     const [rk, typ, title] = await resolveQueueEntry(
@@ -1643,6 +1658,7 @@ export async function buildReel(
     const first = play[mine]
     if (section && first)
       play[mine] = { ...first, ...section }
+    stampLineupEntry(play, mine, desc)
   }
   const last = play.length
     ? {

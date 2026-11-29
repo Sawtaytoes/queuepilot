@@ -134,16 +134,47 @@ export async function resetQueueWatchedState(
  * are gone — so the two settings are mutually exclusive in practice and the Set editor says so
  * where they sit. A log line here is the only other warning anybody gets.
  */
+type SeasonalResetCfg =
+  | {
+      reset_watched_on?: unknown
+      remove_completed_after?: unknown
+    }
+  | null
+  | undefined
+
+/** The reset each queue is running now, so two callers never both find it due. */
+const resetsRunning = new Map<
+  string,
+  Promise<WatchedResetResult | null>
+>()
+
+/**
+ * Run the queue's seasonal reset if it is due. Calls for one queue run one at a time: a start
+ * and the TV's full queue can arrive together, and the due check comes before the clear and its
+ * settlement, so a second caller that checked in between would clear fresh progress again.
+ */
 export async function applySeasonalReset(
   setId: string,
-  cfg:
-    | {
-        reset_watched_on?: unknown
-        remove_completed_after?: unknown
-      }
-    | null
-    | undefined,
+  cfg: SeasonalResetCfg,
   now: Date = new Date(),
+): Promise<WatchedResetResult | null> {
+  const before = resetsRunning.get(setId)
+  const run = (before ?? Promise.resolve(null))
+    .catch(() => null)
+    .then(() => applySeasonalResetNow(setId, cfg, now))
+  resetsRunning.set(setId, run)
+  try {
+    return await run
+  } finally {
+    if (resetsRunning.get(setId) === run)
+      resetsRunning.delete(setId)
+  }
+}
+
+async function applySeasonalResetNow(
+  setId: string,
+  cfg: SeasonalResetCfg,
+  now: Date,
 ): Promise<WatchedResetResult | null> {
   const resetWatchedOn = cfg?.reset_watched_on
   // The cheap guard, before anything opens the book of record.

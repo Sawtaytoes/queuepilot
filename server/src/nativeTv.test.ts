@@ -39,6 +39,11 @@ const fixture = vi.hoisted(() => ({
   reconcile: vi.fn(),
   timeline: vi.fn(),
   seasonalReset: vi.fn(async (..._args: unknown[]) => null),
+  listSet: vi.fn(
+    async (
+      ..._args: unknown[]
+    ): Promise<Record<string, unknown>[]> => [],
+  ),
   viewCount: 1,
   entries: [] as {
     key: string
@@ -280,6 +285,7 @@ vi.mock("./engine/select.js", () => ({
 }))
 vi.mock("./queues.js", () => ({
   clearDone: fixture.clearDone,
+  listSet: (...args: unknown[]) => fixture.listSet(...args),
 }))
 vi.mock("./cache.js", () => ({
   bumpGeneration: fixture.bumpGeneration,
@@ -1172,9 +1178,14 @@ describe("native TV full queue, item start, and watched marks", () => {
   })
 
   test("an exhausted queue that restarts says its next start begins a new round", async () => {
+    const empty = { play: [], led: [] }
+    fixture.listSet.mockResolvedValue([
+      { key: "signal-garden", done: true },
+      { key: "harbor-lights", done: false },
+    ])
     fixture.provider.buckets.mockResolvedValueOnce({
-      play: [],
-      led: [],
+      ...empty,
+      newlyDone: ["harbor-lights"],
     })
     expect(
       (await nativeFullQueue("watch", tvA))
@@ -1188,17 +1199,31 @@ describe("native TV full queue, item start, and watched marks", () => {
       },
     }
     fixture.provider.buckets.mockResolvedValueOnce({
-      play: [],
-      led: [],
+      ...empty,
+      newlyDone: ["harbor-lights"],
     })
     expect(
       (await nativeFullQueue("watch", tvA))
         .isRestartPending,
     ).toBe(true)
+    // An entry that is not done and that the start would not mark done keeps the queue going.
+    fixture.provider.buckets.mockResolvedValueOnce(empty)
     expect(
       (await nativeFullQueue("watch", tvA))
         .isRestartPending,
     ).toBe(false)
+    fixture.listSet.mockResolvedValue([])
+  })
+
+  test("a start from a chosen item draws under the seed too", async () => {
+    const draws = drawnLineup()
+    await nativeFullQueue("watch", tvA)
+    await createNativePlan("watch", tvA, {
+      entryKey: "signal-garden",
+      ratingKey: "203",
+      mode: "only",
+    })
+    expect(draws[1]).toBe(draws[0])
   })
 
   test("another TV and a late start draw without the seed", async () => {

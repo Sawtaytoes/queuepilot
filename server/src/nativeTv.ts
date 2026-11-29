@@ -33,6 +33,7 @@ import {
   type NativeHistory,
 } from "./nativeHistory.js"
 import {
+  firstWindow,
   nextShownOrder,
   SESSION_MAX_ITEMS,
   sessionWindow,
@@ -454,12 +455,12 @@ async function planForQueue(
   const token = home.token
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
-  // A plain start draws under the seed this TV's full queue showed, if one is fresh, so it
-  // plays what Up next showed when nothing has changed since (nativeLineup.ts).
+  // A first start draws under the seed this TV's full queue showed, if one is fresh, so it
+  // plays what the page showed when nothing has changed since: Continue plays Up next, and a
+  // start from a chosen item plays the window and the rest of the lineup the row showed
+  // (nativeLineup.ts). A refill draws afresh.
   let result = await drawWithSeed(
-    previous || start
-      ? null
-      : shownSeed(device?.deviceId, setId),
+    previous ? null : shownSeed(device?.deviceId, setId),
     () =>
       selector.buckets({
         setName: setId,
@@ -510,6 +511,7 @@ async function planForQueue(
       await expandEntry(queueAccess, desc, watched),
       start,
       lineup,
+      firstWindow(cfg, lineup),
     )
     // The queue did not LEAD this sitting, the viewer chose. No lead window is spent.
     led = []

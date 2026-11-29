@@ -22,14 +22,14 @@ start plays. The response shape does not change.
    `drawRandom()` (`server/src/drawRandom.ts`). That is `Math.random()`, except inside
    `drawWithSeed()`, which gives one call a seeded generator through `AsyncLocalStorage`.
    `fullQueueFor` draws under a new seed. It keeps the seed in memory for that TV's device ID
-   (`X-QueuePilot-Device`) and that queue, for 10 minutes. The next plain start from that TV
-   (no chosen item, no previous plan) draws again under the same seed:
+   (`X-QueuePilot-Device`) and that queue, for 10 minutes. The next start from that TV that is
+   not a refill draws again under the same seed. That covers Continue and a start from a chosen
+   item, whose `continue` mode plays the rest of the lineup after the pick:
    - The engine reads the queue, its history, and Plex again. So the start plays what the page
      showed when nothing has changed. When something has changed (a queue edit, a watched
      mark from the TV or the web, a play elsewhere), it plays the current answer.
    - Nothing that the page read is reused, so no stale decision reaches the write side.
-   - Another TV, a start from a chosen item, a refill, and a start after 10 minutes draw
-     without the seed, as before. A seed is not used up, so a second plain start within the
+   - Another TV, a refill, and a start after 10 minutes draw without the seed, as before. A seed is not used up, so a second plain start within the
      10 minutes draws the same way.
    - A new full queue replaces the seed and prunes every expired seed. Each request takes its
      order (`nextShownOrder()`) when it arrives, so an older request that finishes later, which
@@ -37,10 +37,14 @@ start plays. The response shape does not change.
    - A seasonal reset that is due now runs when the TV opens the full queue
      (`nativeFullQueue`), before the draw, as it does at a start. It is due either way, and the
      first read settles it, so the start then finds nothing to reset and draws from the same
-     state. This is the one write the full queue route makes.
+     state. This is the one write the full queue route makes. Calls for one queue now run one
+     at a time (`applySeasonalReset`), because the due check comes before the clear and its
+     settlement. Without that, a page and a start that arrive together could both clear.
    - An exhausted queue with `restart_when_exhausted` restarts at the start, in the write side.
      The full queue cannot draw the new round without that write, so it reports
-     `isRestartPending: true` (an added field) when its lineup is empty and the queue restarts.
+     `isRestartPending: true` (an added field) when its lineup is empty, the queue restarts,
+     and the start's write side would leave every stored entry done. It checks that from the
+     draw's own `revived` and `newlyDone` decisions.
      The TV then says that Continue starts the queue over.
    - A Priority lead cooldown that ends between the page and the start changes the lineup, as
      any change of state does.
@@ -54,7 +58,9 @@ start plays. The response shape does not change.
    listed twice still marks each copy once. A lineup item's `section` is the window the engine
    stamped on it (`sectionStartMs`, `sectionEndMs`). The other items of an entry that the
    lineup draws from have none, because the engine stamps only the first unit an entry
-   contributes, and the listing could only guess which unit that is.
+   contributes, and the listing could only guess which unit that is. A start from a chosen item
+   (`spliceStart`) applies the window that the row showed (`shownSection`), using the start's
+   seeded lineup. Demo reels (`buildReel`) stamp `lineupEntryKey` too.
 4. **Every lineup item is listed.** The full queue lists each entry through the engine in
    order, which can leave out an episode that a shuffled shared-server show picked, because its
    play count marks it watched. A lineup item that no listed copy holds is added to one

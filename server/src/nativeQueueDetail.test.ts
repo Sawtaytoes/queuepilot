@@ -3,6 +3,7 @@ import {
   assembleFullQueue,
   type ExpandedEntry,
   FULL_QUEUE_MAX_ITEMS,
+  spliceStart,
 } from "./nativeQueueDetail.js"
 import type { PlexPlayItem } from "./types.js"
 
@@ -255,6 +256,39 @@ describe("the full queue's lineup marks", () => {
       startMs: 60_000,
       endMs: null,
     })
+  })
+
+  test("a start from a chosen item plays the window its row showed", () => {
+    // The listing guessed E1 for the window; the engine drew E2 first and stamped it there.
+    const show = entry("garden", [
+      { ...item("101"), section: { startMs: 5, endMs: 6 } },
+      item("102"),
+    ])
+    const shown = [
+      {
+        ...play("102", "garden"),
+        sectionStartMs: 60_000,
+        sectionEndMs: 120_000,
+      } as never,
+    ]
+    for (const mode of ["only", "continue"] as const) {
+      const [head] = spliceStart(
+        show,
+        { entryKey: "garden", ratingKey: "102", mode },
+        shown,
+      )
+      expect(head).toMatchObject({
+        ratingKey: "102",
+        sectionStartMs: 60_000,
+        sectionEndMs: 120_000,
+      })
+      const [other] = spliceStart(
+        show,
+        { entryKey: "garden", ratingKey: "101", mode },
+        shown,
+      )
+      expect(other).not.toHaveProperty("sectionStartMs")
+    }
   })
 
   test("the layout follows the whole content, not only what fits under the cap", () => {
