@@ -59,10 +59,11 @@
    one that read the card. Another server refuses the ticket (409, `isForeignStart`), and a server
    without the route answers 404, so whatever its version it never plays its own queue of the
    same id or writes its history; the TV says the start was refused. A start the person makes on
-   the TV uses `POST /api/native/sessions` with no ticket, as before. A new native sitting of a
-   rewatch queue also leaves out the film the queue's last new sitting began with, as the Plex
-   path does with `SESSION.lastMovieRk`, so a second scan does not start the film that is still
-   playing; when that film is the only one left, it plays again. A queue
+   the TV uses `POST /api/native/sessions` with no ticket, as before. A remote start of a rewatch
+   queue also leaves out the film the queue's last new sitting began with, as the Plex path does
+   with `SESSION.lastMovieRk`, so a second scan does not start the film that is still playing;
+   when that film is the only one left, it plays again. A start the person makes on the TV, such
+   as its Resume card, draws as before. A queue
    locked on the TV asks for the TV PIN on the screen. The intent carries no token or unlock, so
    a remote start can do nothing that a person with the remote cannot.
 4. **The server keeps no sitting for a QueuePilot TV start.** It clears `SESSION` completely

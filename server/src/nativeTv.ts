@@ -407,22 +407,34 @@ async function grantForPlan(
   return server
 }
 
+/**
+ * `isRemoteStart`: a card, chooser, or remote start (`POST /api/native/remote-starts`). Only such a
+ * start leaves out the rewatch film the queue's last new sitting began with: a second scan should
+ * not start the film that is still playing, but a person who chooses the queue on the TV, such as
+ * its Resume card, gets the draw they had before this rule.
+ */
 export async function createNativePlan(
   setId: string,
   caller: NativeCaller | string,
   start?: NativeStart | null,
+  isRemoteStart = false,
 ): Promise<NativePlanResponse> {
+  // Taken on arrival, before any wait, so a request that waits longer on the device check is
+  // still the older one.
+  planOrder += 1
+  const order = planOrder
   return planForQueue(
     setId,
     await nativeDevice(caller),
     undefined,
     start,
+    { order, isRemoteStart },
   )
 }
 /**
  * The film each rewatch queue's last new sitting began with. A new sitting has no previous plan
- * to name its last film, so this keeps a second card scan (or a second press on the TV) from
- * drawing the film that is still playing, as `SESSION.lastMovieRk` does on the Plex path.
+ * to name its last film, so this keeps a second card scan from drawing the film that is still
+ * playing, as `SESSION.lastMovieRk` does on the Plex path.
  * In memory, like that one.
  */
 const lastRewatchPick = new Map<
@@ -439,15 +451,21 @@ export function _resetLastRewatchPicks(): void {
   lastRewatchPick.clear()
 }
 
-/** `device` null: a continuation of a sitting its session key already authorized. */
+/**
+ * `device` null: a continuation of a sitting its session key already authorized. `arrival` is a
+ * new sitting's place in arrival order and whether it is a remote start (`createNativePlan`).
+ */
 async function planForQueue(
   setId: string,
   device: NativeDevice | null,
   previous?: NativePlan,
   start?: NativeStart | null,
+  arrival: { order: number; isRemoteStart: boolean } = {
+    order: 0,
+    isRemoteStart: false,
+  },
 ): Promise<NativePlanResponse> {
-  planOrder += 1
-  const order = planOrder
+  const { order } = arrival
   const queueAccess = await authorizeQueue(setId, device)
   const {
     cfg,
@@ -468,9 +486,10 @@ async function planForQueue(
   const token = home.token
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
-  const remembered = previous
-    ? null
-    : (lastRewatchPick.get(setId)?.ratingKey ?? null)
+  const remembered =
+    previous || !arrival.isRemoteStart
+      ? null
+      : (lastRewatchPick.get(setId)?.ratingKey ?? null)
   let result = await selector.buckets({
     setName: setId,
     cfg,
@@ -677,6 +696,7 @@ async function planForQueue(
   })
   if (
     rewatchPick &&
+    order > 0 &&
     order > (lastRewatchPick.get(setId)?.order ?? 0)
   )
     lastRewatchPick.set(setId, {

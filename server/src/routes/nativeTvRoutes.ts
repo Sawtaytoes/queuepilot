@@ -197,6 +197,7 @@ export function nativeTvRoutes(): Hono {
           setId,
           { ...callerOf(context), proof },
           start,
+          isRemoteStart,
         )
         if (ticket != null) takeStartTicket(ticket)
         return context.json(plan)
