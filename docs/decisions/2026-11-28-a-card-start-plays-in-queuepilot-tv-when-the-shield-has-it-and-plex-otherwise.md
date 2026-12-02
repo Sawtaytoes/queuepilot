@@ -99,8 +99,10 @@
    player owns the media buttons; at its Home or PIN prompt they are refused, because the key
    would reach the app played before. With Cast as the default playback mode, an untargeted
    command is for the Cast receiver and never goes to QueuePilot TV. Stop and Power Off also stop
-   a start still waking the Shield or waiting for the app to come to the front: it sends no
-   intent, and its ticket is withdrawn unless the TV already posted it. Next is refused, because
+   a start on the Shield they reach that began before the press, from its routing check on: it
+   sends no intent, the server refuses its ticket from then on (a TV PIN retry among them), and
+   a session being made for it is not handed to the TV. A press for another player stops no
+   start on this Shield. Next is refused, because
    the app moves to its next item from its own controls. Only these buttons go to QueuePilot TV. The
    server's own commands are about a Plex sitting and stay on Plex: the stop after a
    wrong-account check and the stop-at advance. `SESSION.device` keeps the player the start was

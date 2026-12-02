@@ -146,6 +146,10 @@ test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause d
     tvAppStart.stopPendingStarts,
   ).not.toHaveBeenCalled()
   await request("/control", { action: "stop" })
+  // For the player the control is for: a start on another TV goes on.
+  expect(tvAppStart.stopPendingStarts).toHaveBeenCalledWith(
+    device,
+  )
   expect(
     tvAppStart.stopPendingStarts,
   ).toHaveBeenCalledTimes(1)

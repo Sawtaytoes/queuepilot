@@ -48,6 +48,17 @@ vi.mock("./adb.js", () => ({
     ctl.pressed.push(key)
     return true
   },
+  // The ADB target a web-app command for `device` reaches (adb.ts has the rule).
+  tvAppPlayerTarget: (
+    device: { mode?: string; adbTarget?: string } | null,
+  ) =>
+    device
+      ? device.mode === "client"
+        ? (device.adbTarget ?? null)
+        : null
+      : ctl.playbackMode === "client"
+        ? "192.0.2.30:5555"
+        : null,
   foregroundActivity: (timeoutSec: number | null) => {
     ctl.readTimeouts.push({ timeoutSec, at: Date.now() })
     // A read that takes this long, as a slow `dumpsys` does.
@@ -104,6 +115,7 @@ import {
   releaseStartTicket,
   routeStart,
   startInTvApp,
+  stopMark,
   stopPendingStarts,
   TV_APP_PACKAGE,
   TV_APP_QUEUE_EXTRA,
@@ -156,6 +168,13 @@ const otherShield = {
   name: "Den",
   mode: "client",
   uri: "http://192.0.2.40:32500",
+} as unknown as Device
+const otherShieldWithAdb = {
+  id: "den",
+  name: "Den",
+  mode: "client",
+  uri: "http://192.0.2.41:32500",
+  adbTarget: "192.0.2.41:5555",
 } as unknown as Device
 const request = (
   overrides: Partial<Parameters<typeof queueRefusal>[0]>,
@@ -584,7 +603,7 @@ describe("startInTvApp", () => {
   test("Stop during the wake sends no intent", async () => {
     ctl.awake = false
     const pending = startInTvApp("holiday")
-    stopPendingStarts()
+    stopPendingStarts(null)
     expect(await pending).toEqual({
       ok: false,
       error: "the start was stopped",
@@ -600,7 +619,7 @@ describe("startInTvApp", () => {
       const pending = startInTvApp("holiday")
       await vi.advanceTimersByTimeAsync(500)
       const ticket = String(ctl.calls.at(-1)?.[16])
-      stopPendingStarts()
+      stopPendingStarts(null)
       // The slow TV posts after Stop: refused, so the queue never starts after the stop.
       expect(claimStartTicket(ticket, "holiday")).toBe(
         false,
@@ -614,7 +633,31 @@ describe("startInTvApp", () => {
       vi.useRealTimers()
     }
   })
-  test("Stop after the TV posted its ticket leaves the start to the app, where Stop is Home", async () => {
+  test("Stop after the TV posted its ticket refuses the TV PIN retry and a session being made", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(500)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      // The TV posted it and the queue asked for the PIN (423).
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      releaseStartTicket(ticket)
+      // The PIN is entered; the retry holds the ticket while its session is made.
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      stopPendingStarts(null)
+      // The session made meanwhile is not handed to the TV.
+      expect(takeStartTicket(ticket)).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await pending).toEqual({
+        ok: false,
+        error: "the start was stopped",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  test("Stop after a TV PIN refusal refuses the retry", async () => {
     ctl.staysBehind = true
     vi.useFakeTimers()
     try {
@@ -623,15 +666,58 @@ describe("startInTvApp", () => {
       const ticket = String(ctl.calls.at(-1)?.[16])
       expect(claimStartTicket(ticket, "holiday")).toBe(true)
       releaseStartTicket(ticket)
-      stopPendingStarts()
-      await vi.advanceTimersByTimeAsync(1000)
-      expect(await pending).toEqual({ ok: true })
+      stopPendingStarts(null)
+      expect(claimStartTicket(ticket, "holiday")).toBe(
+        false,
+      )
+      await vi.advanceTimersByTimeAsync(6000)
+      await pending
     } finally {
       vi.useRealTimers()
     }
   })
+  test("Stop during the routing check stops the start", async () => {
+    // The session takes the mark before routeStart, which can wait on Plex.
+    const mark = stopMark()
+    stopPendingStarts(null)
+    expect(
+      await startInTvApp("holiday", () => false, mark),
+    ).toEqual({ ok: false, error: "the start was stopped" })
+    expect(
+      ctl.calls.some((args) => args.includes("am")),
+    ).toBe(false)
+  })
+  test("Stop for another TV leaves this start alone", async () => {
+    ctl.awake = false
+    const pending = startInTvApp("holiday")
+    withDevice(otherShieldWithAdb, () =>
+      stopPendingStarts(otherShieldWithAdb),
+    )
+    expect(await pending).toEqual({ ok: true })
+  })
+  test("an untargeted Stop in Cast mode leaves a start sent to a Shield alone", async () => {
+    ctl.playbackMode = "cast"
+    ctl.awake = false
+    const pending = withDevice(otherShieldWithAdb, () =>
+      startInTvApp("holiday"),
+    )
+    stopPendingStarts(null)
+    expect(await pending).toEqual({ ok: true })
+    // A Stop for that Shield does stop the next one.
+    ctl.foreground = ""
+    const next = withDevice(otherShieldWithAdb, () =>
+      startInTvApp("holiday"),
+    )
+    withDevice(otherShieldWithAdb, () =>
+      stopPendingStarts(otherShieldWithAdb),
+    )
+    expect(await next).toEqual({
+      ok: false,
+      error: "the start was stopped",
+    })
+  })
   test("Stop pressed before a start does not stop it", async () => {
-    stopPendingStarts()
+    stopPendingStarts(null)
     expect(await startInTvApp("holiday")).toEqual({
       ok: true,
     })

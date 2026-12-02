@@ -197,7 +197,9 @@ export function playbackRoutes(): Hono {
       // A start still on its way to QueuePilot TV is stopped first, so it never opens the queue
       // after the person stopped it or the room went dark.
       if (act === "stop" || act === "power_off")
-        tvAppStart.stopPendingStarts()
+        withDevice(dev, () =>
+          tvAppStart.stopPendingStarts(dev),
+        )
       if (act === "power_off") {
         return withDevice(dev, async () => {
           const st = mqttc.lastState()

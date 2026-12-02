@@ -10,6 +10,8 @@ const ctl = vi.hoisted(() => ({
   starts: [] as string[],
   // The `isSuperseded` callback each start handed the TV app.
   supersededChecks: [] as (() => boolean)[],
+  stopMarks: [] as number[],
+  routing: [] as string[],
   plexOpened: 0,
   buckets: 0,
   states: [] as Record<string, unknown>[],
@@ -71,15 +73,22 @@ vi.mock("./profiles.js", async (importOriginal) => ({
   },
 }))
 vi.mock("./tvAppStart.js", () => ({
+  stopMark: () => {
+    ctl.routing.push("stop mark")
+    return 7
+  },
   routeStart: async (request: unknown) => {
     ctl.requests.push(request)
+    ctl.routing.push("route")
     return ctl.route
   },
   startInTvApp: async (
     setName: string,
     isSuperseded: () => boolean,
+    stopMark: number,
   ) => {
     ctl.starts.push(setName)
+    ctl.stopMarks.push(stopMark)
     ctl.supersededChecks.push(isSuperseded)
     return ctl.started
   },
@@ -112,6 +121,8 @@ beforeEach(() => {
   ctl.requests = []
   ctl.starts = []
   ctl.supersededChecks = []
+  ctl.stopMarks = []
+  ctl.routing = []
   ctl.plexOpened = 0
   ctl.buckets = 0
   ctl.states = []
@@ -158,8 +169,12 @@ test("a card for a queue QueuePilot TV plays starts there, and never opens Plex"
     },
   ])
   expect(ctl.starts).toEqual(["holiday"])
+  // The Stop mark is taken before the routing check, which can wait on Plex, and goes with
+  // the start, so a Stop during that wait stops it.
+  expect(ctl.stopMarks).toEqual([7])
   expect(ctl.plexOpened).toBe(0)
   expect(ctl.buckets).toBe(0)
+  expect(ctl.routing).toEqual(["stop mark", "route"])
   expect(ctl.steps).toEqual([])
   // The app owns the sitting. No Plex sitting is left for advance or top-up to extend, or for
   // the Plex completion watcher to announce or reconcile.

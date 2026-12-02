@@ -84,6 +84,24 @@ function isAdbPlayer(
 }
 
 /**
+ * The ADB target a web-app command for `device` reaches, in the caller's device scope, or null
+ * when the command is for another player. With Cast as the default, an untargeted command is
+ * for the Cast receiver, which can be another TV than the Shield ADB reaches.
+ */
+export function tvAppPlayerTarget(
+  device: Device | null,
+): string | null {
+  const target = ADB_ENABLED ? adbTarget() : null
+  if (
+    !target ||
+    (!device && PLAYBACK_MODE !== "client") ||
+    !isAdbPlayer(target, device)
+  )
+    return null
+  return target
+}
+
+/**
  * The web app's transport for a queue that QueuePilot TV plays: a card start hands the queue to
  * the TV app, so Plex is not playing it and Companion cannot stop it. Null when QueuePilot TV
  * is not in front on this player, so the caller controls Plex as before. Stop presses Home: the
@@ -96,15 +114,7 @@ export function tvAppPlayerCommand(
   device: Device | null = null,
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result that test mocks build without types
 ): { ok: boolean; error?: string } | null {
-  const target = ADB_ENABLED ? adbTarget() : null
-  if (
-    !target ||
-    // With Cast as the default, an untargeted command is for the Cast receiver, which can be
-    // another TV than the Shield ADB reaches.
-    (!device && PLAYBACK_MODE !== "client") ||
-    !isAdbPlayer(target, device) ||
-    !legacy.connect()
-  )
+  if (!tvAppPlayerTarget(device) || !legacy.connect())
     return null
   if (
     !(legacy.foregroundActivity() || "").startsWith(

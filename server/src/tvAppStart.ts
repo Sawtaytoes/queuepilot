@@ -86,12 +86,15 @@ const startTickets = new Map<
     hasReachedTv: boolean
     // Whether a newer start replaced this one: a ticket the TV has not posted is then refused.
     isSuperseded: () => boolean
+    // Whether Stop was pressed for this start's Shield: the ticket is then refused always.
+    isStopped: () => boolean
   }
 >()
 
 export function issueStartTicket(
   setName: string,
   isSuperseded: () => boolean = () => false,
+  isStopped: () => boolean = () => false,
 ): string {
   const now = Date.now()
   for (const [ticket, pending] of startTickets)
@@ -104,21 +107,47 @@ export function issueStartTicket(
     isClaimed: false,
     hasReachedTv: false,
     isSuperseded,
+    isStopped,
   })
   return ticket
 }
 
 /**
- * Counts the web app's Stop and Power Off presses. A start still waking the Shield or waiting
- * for QueuePilot TV to come to the front when one arrives is stopped: it sends no intent, and
- * its ticket is withdrawn unless the TV already posted it (that start is in the app, in front,
- * and the press reaches it there as Home).
+ * The web app's Stop and Power Off, by the Shield they reach (its ADB host): the sequence number
+ * of the last press. A start that began before a press on its own Shield is stopped, from the
+ * routing check on: it sends no intent, and the server refuses its ticket from then on, also
+ * one the TV already posted (a PIN retry) or one whose session is being made.
  */
-let stopCount = 0
+let stopSequence = 0
+const lastStops = new Map<string, number>()
+const shieldOf = (target: string): string =>
+  target.split(":")[0] ?? target
 
-/** Stops every start not yet in QueuePilot TV, for the web app's Stop and Power Off. */
-export function stopPendingStarts(): void {
-  stopCount += 1
+/** A mark taken when a start begins; a later Stop on the start's Shield stops it. */
+export function stopMark(): number {
+  return stopSequence
+}
+
+/**
+ * Stops the starts on the Shield a web-app Stop or Power Off for `device` reaches. Called in that
+ * device's scope. A command for a Cast receiver or another player stops nothing here.
+ */
+export function stopPendingStarts(
+  device: Device | null,
+): void {
+  const target = adb.tvAppPlayerTarget(device)
+  if (target)
+    lastStops.set(shieldOf(target), ++stopSequence)
+}
+
+function isStoppedSince(
+  target: string | null,
+  mark: number,
+): boolean {
+  return (
+    target != null &&
+    (lastStops.get(shieldOf(target)) ?? 0) > mark
+  )
 }
 
 /** Whether this server sent `ticket` for `setName`, and it has not expired or been used. */
@@ -151,7 +180,10 @@ export function claimStartTicket(
     return false
   // Kept, not deleted: the start's own poll withdraws it, and a missing ticket there means the
   // TV took it.
-  if (!pending.hasReachedTv && pending.isSuperseded())
+  if (
+    pending.isStopped() ||
+    (!pending.hasReachedTv && pending.isSuperseded())
+  )
     return false
   pending.isClaimed = true
   pending.hasReachedTv = true
@@ -164,9 +196,14 @@ export function releaseStartTicket(ticket: string): void {
   if (pending) pending.isClaimed = false
 }
 
-/** Uses a ticket once its native session exists, so the intent cannot start a second one. */
-export function takeStartTicket(ticket: string): void {
+/**
+ * Uses a ticket once its native session exists, so the intent cannot start a second one. False
+ * when Stop was pressed for its Shield meanwhile: the session is then not handed to the TV.
+ */
+export function takeStartTicket(ticket: string): boolean {
+  const pending = startTickets.get(ticket)
   startTickets.delete(ticket)
+  return pending != null && !pending.isStopped()
 }
 
 /**
@@ -328,6 +365,8 @@ const sleep = (ms: number): Promise<void> =>
 export async function startInTvApp(
   setName: string,
   isCancelled: () => boolean = () => false,
+  // `stopMark()` when the start began, before its routing check.
+  startMark: number = stopSequence,
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
 ): Promise<{ ok: boolean; error?: string }> {
   if (!SAFE_QUEUE_ID.test(setName))
@@ -335,8 +374,9 @@ export async function startInTvApp(
       ok: false,
       error: "the queue id cannot be sent",
     }
-  const stopsBefore = stopCount
-  const isStopped = (): boolean => stopCount !== stopsBefore
+  const target = adbTarget()
+  const isStopped = (): boolean =>
+    isStoppedSince(target, startMark)
   const isCancelledOrStopped = (): boolean =>
     isCancelled() || isStopped()
   if (!adb.connect())
@@ -358,7 +398,8 @@ export async function startInTvApp(
     }
   const ticket = issueStartTicket(
     setName,
-    isCancelledOrStopped,
+    isCancelled,
+    isStopped,
   )
   const command = (shownTicket: string) => [
     "shell",
@@ -402,12 +443,10 @@ export async function startInTvApp(
     left > 0;
     left = deadline - Date.now()
   ) {
-    // A newer start replaced this one, or Stop was pressed: its ticket is refused already
-    // (claimStartTicket) unless the TV posted it.
+    // A newer start replaced this one (its ticket is refused unless the TV posted it), or Stop
+    // was pressed (its ticket is refused, and a session being made is not handed over).
     if (isCancelledOrStopped()) {
-      if (!withdrawStartTicket(ticket) && isStopped())
-        // The TV took the start before Stop: it is in the app, where Stop reaches it as Home.
-        return { ok: true }
+      withdrawStartTicket(ticket)
       return {
         ok: false,
         error: isStopped()

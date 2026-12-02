@@ -278,8 +278,8 @@ async function openPlex(): Promise<void> {
 
 /**
  * Hand a named queue to QueuePilot TV (`tvAppStart.ts`). The app starts its own native session,
- * so this server keeps NO Plex sitting for it: no set, device, playQueue, lineup, resume plan or
- * section plan. Advance and top-up have nothing to extend, and the Plex completion watcher
+ * so this server keeps NO Plex sitting for it: no set, playQueue, lineup, resume plan or section
+ * plan. It keeps only the player the start was sent to, so the web app's controls reach it. Advance and top-up have nothing to extend, and the Plex completion watcher
  * (`finished.ts`) has no sitting to announce or reconcile; the app continues the queue itself.
  *
  * The result says the start was DISPATCHED, never that it played: the app can still ask for the
@@ -292,6 +292,8 @@ async function startInQueuePilotTv(
   isSuperseded: () => boolean,
   // The player the start was sent to (null: the default one).
   target: Device | null,
+  // `tvAppStart.stopMark()` from before the routing check.
+  stopMark: number,
 ): Promise<SessionResult> {
   const label = cfg.label || setName
   console.log(
@@ -304,6 +306,7 @@ async function startInQueuePilotTv(
   const started = await tvAppStart.startInTvApp(
     setName,
     isSuperseded,
+    stopMark,
   )
   if (isSuperseded()) return { cancelled: true }
   if (!started.ok) {
@@ -480,6 +483,8 @@ async function startSessionOnDevice(
       typeof payload.target === "object"
         ? (payload.target ?? null)
         : null
+    // Before the routing check, which can wait on Plex: a Stop meanwhile stops this start.
+    const stopMark = tvAppStart.stopMark()
     const route = await tvAppStart.routeStart({
       setName,
       cfg,
@@ -496,6 +501,7 @@ async function startSessionOnDevice(
         route.playsAs,
         isSuperseded,
         target,
+        stopMark,
       )
     console.log(
       `[session] ${setName}: playing in Plex (${route.reason})`,

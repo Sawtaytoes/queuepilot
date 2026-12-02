@@ -2110,6 +2110,38 @@ describe("a start sent by a card or the chooser", () => {
       ).toMatchObject({ lastMovieRk })
     }
   })
+  test("Stop for this TV refuses its start, also while the session is being made", async () => {
+    let isStopped = false
+    const ticket = issueStartTicket(
+      "watch",
+      () => false,
+      () => isStopped,
+    )
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    fixture.provider.buckets.mockImplementationOnce(
+      async (...args: unknown[]) => {
+        // Stop is pressed in the web app while the server makes the TV's session.
+        isStopped = true
+        return draw?.(...args)
+      },
+    )
+    const stopped = await start({ setId: "watch", ticket })
+    expect(stopped.status).toBe(409)
+    expect(await stopped.json()).not.toHaveProperty(
+      "isForeignStart",
+    )
+    // A ticket from before a Stop is refused outright, a TV PIN retry among them.
+    const later = issueStartTicket(
+      "watch",
+      () => false,
+      () => true,
+    )
+    expect(
+      (await start({ setId: "watch", ticket: later }))
+        .status,
+    ).toBe(409)
+  })
   test("two requests with one ticket start one session", async () => {
     const ticket = issueStartTicket("watch")
     const statuses = (
