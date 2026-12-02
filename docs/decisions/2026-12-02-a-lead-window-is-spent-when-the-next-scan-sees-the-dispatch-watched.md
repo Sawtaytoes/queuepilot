@@ -10,6 +10,7 @@
   gate now WRITES, though: it settles a pending lead on every scan that asks it, a preview
   included. That is safe because settling only records a delivery the scan can already see,
   and it never spends a window for a dispatch nobody watched.
+- **Superseded by:** —
 - **Completes:** [a-ranked-movie-leads-until-it-is-watched](2026-09-23-a-ranked-movie-leads-until-it-is-watched.md),
   which fixed the 2026-09-23 failure for a film by never asking the gate, and left a ranked
   SHOW, a collection, and a film told `lead: once` spending their window at the handoff.
