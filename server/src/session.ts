@@ -448,43 +448,61 @@ async function startSessionOnDevice(
     profileTitle = cardProfile
   }
 
-  const cfg = defined(reg, "the sets registry").sets[
-    setName
-  ]
-  // AVAILABLE, which is `enabled` AND in season — one predicate, shared with the five other
-  // places that used to ask `cfg.enabled === false` on its own. The season half is evaluated
-  // HERE, on this read, because a card tapped in June must be refused in June
-  // (decision `2026-09-08-a-season-window-gates-the-existing-enabled-flag`).
-  if (!cfg || !isSetAvailable(cfg)) {
-    // The two refusals are said apart on purpose. A card that stops working is the one thing
-    // in this app with no screen attached to it — the theater simply does not start — so the
-    // one line anybody ever reads has to name which of the two it was, and when the queue
-    // comes back.
-    const returns = cfg ? seasonReturnLabel(cfg) : null
+  const queueName = setName
+  // The queue's settings, its availability, and the profile it requires. Read again after Plex
+  // comes forward on a named start that plays in Plex, since that waits on the Shield.
+  const readQueue = (
+    registry: typeof reg,
+  ):
+    | { cfg: RoutingSetCfg; required: string | null }
+    | { refused: SessionResult } => {
+    const cfg = defined(registry, "the sets registry").sets[
+      queueName
+    ]
+    // AVAILABLE, which is `enabled` AND in season — one predicate, shared with the five other
+    // places that used to ask `cfg.enabled === false` on its own. The season half is evaluated
+    // HERE, on this read, because a card tapped in June must be refused in June
+    // (decision `2026-09-08-a-season-window-gates-the-existing-enabled-flag`).
+    if (!cfg || !isSetAvailable(cfg)) {
+      // The two refusals are said apart on purpose. A card that stops working is the one thing
+      // in this app with no screen attached to it — the theater simply does not start — so the
+      // one line anybody ever reads has to name which of the two it was, and when the queue
+      // comes back.
+      const returns = cfg ? seasonReturnLabel(cfg) : null
 
-    _publishState({
-      error: returns
-        ? `set '${setName}' is out of season — it returns ${returns}`
-        : `set '${setName}' not enabled`,
-      ...SESSION.asDict(),
-    })
-    return { error: returns ? "out of season" : "disabled" }
-  }
+      _publishState({
+        error: returns
+          ? `set '${queueName}' is out of season — it returns ${returns}`
+          : `set '${queueName}' not enabled`,
+        ...SESSION.asDict(),
+      })
+      return {
+        refused: {
+          error: returns ? "out of season" : "disabled",
+        },
+      }
+    }
 
-  let required: string | null = cfg.requires_profile || null
-  if (
-    required &&
-    cardProfile &&
-    cardProfile !== required &&
-    !isAuto
-  ) {
-    _publishState({
-      error: `card asks for profile '${cardProfile}' but set '${cfg.label || setName}' requires '${required}'`,
-      ...SESSION.asDict(),
-    })
-    return { error: "profile mismatch" }
+    let required: string | null =
+      cfg.requires_profile || null
+    if (
+      required &&
+      cardProfile &&
+      cardProfile !== required &&
+      !isAuto
+    ) {
+      _publishState({
+        error: `card asks for profile '${cardProfile}' but set '${cfg.label || queueName}' requires '${required}'`,
+        ...SESSION.asDict(),
+      })
+      return { refused: { error: "profile mismatch" } }
+    }
+    if (!required && !isAuto) required = cardProfile
+    return { cfg, required }
   }
-  if (!required && !isAuto) required = cardProfile
+  const queue = readQueue(reg)
+  if ("refused" in queue) return queue.refused
+  let { cfg, required } = queue
 
   if (!isAuto) {
     const target =
@@ -516,6 +534,10 @@ async function startSessionOnDevice(
     )
     await openPlex()
     if (isSuperseded()) return { cancelled: true }
+    // The queue as saved now: it may have been disabled or given another profile meanwhile.
+    const current = readQueue(routing.loadSets())
+    if ("refused" in current) return current.refused
+    ;({ cfg, required } = current)
   }
 
   if (PLAYBACK_FSM) {

@@ -23,6 +23,9 @@ const ctl = vi.hoisted(() => ({
   deviceDuringDispatch: [] as unknown[],
   routing: [] as string[],
   plexOpened: 0,
+  // Runs while Plex comes forward: an edit saved during that wait.
+  onPlexOpen: null as (() => void) | null,
+  holiday: {} as Record<string, unknown>,
   buckets: 0,
   states: [] as Record<string, unknown>[],
   // The order of the steps that touch the Shield and the Plex server's log.
@@ -43,16 +46,9 @@ vi.mock("./mqttc.js", () => ({
   offNowPlaying: vi.fn(),
 }))
 vi.mock("./engine/routing.js", () => ({
+  // Read afresh each call, as the real loader parses the file each call.
   loadSets: () => ({
-    sets: {
-      holiday: {
-        id: "holiday",
-        label: "Holiday",
-        source: "queue",
-        enabled: true,
-        requires_profile: "Older Kids",
-      },
-    },
+    sets: { holiday: { ...ctl.holiday } },
   }),
   bindingFor: () => ({}),
   channelFor: () => null,
@@ -62,6 +58,7 @@ vi.mock("./adb.js", () => ({
   ensurePlexOpen: async () => {
     ctl.plexOpened += 1
     ctl.steps.push("open Plex")
+    ctl.onPlexOpen?.()
     return true
   },
   switchTo: async () => [false, "no picker in this test"],
@@ -143,6 +140,14 @@ beforeEach(() => {
   ctl.deviceDuringDispatch = []
   ctl.routing = []
   ctl.plexOpened = 0
+  ctl.onPlexOpen = null
+  ctl.holiday = {
+    id: "holiday",
+    label: "Holiday",
+    source: "queue",
+    enabled: true,
+    requires_profile: "Older Kids",
+  }
   ctl.buckets = 0
   ctl.states = []
   ctl.steps = []
@@ -306,6 +311,36 @@ test("a start routed to Plex opens Plex and takes the Plex path", async () => {
   expect(ctl.plexOpened).toBe(1)
   expect(ctl.buckets).toBe(1)
   expect(ctl.steps).toEqual(["open Plex"])
+})
+
+test("a start routed to Plex reads the queue again after Plex comes forward", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  // Disabled while the Shield woke and Plex came forward.
+  ctl.onPlexOpen = () => {
+    ctl.holiday = { ...ctl.holiday, enabled: false }
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+    }),
+  ).toEqual({ error: "disabled" })
+  // Given another required profile meanwhile: the card's profile no longer agrees.
+  ctl.holiday = { ...ctl.holiday, enabled: true }
+  ctl.onPlexOpen = () => {
+    ctl.holiday = {
+      ...ctl.holiday,
+      requires_profile: "Younger Kids",
+    }
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+    }),
+  ).toEqual({ error: "profile mismatch" })
+  expect(ctl.plexOpened).toBe(2)
+  expect(ctl.buckets).toBe(0)
 })
 
 // The paths that read the Plex server's log are as they were: Plex opens, then the watch starts.
