@@ -65,7 +65,9 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   start that would play as another profile than it was approved for (the queue was rebound
   meanwhile, including while the server waits on Plex, or another Plex account now holds that
   profile's title), one whose queue now has a setting only Plex carries out, or one stopped
-  before its session is made, is refused with 409 and only `error`. A queue deleted, disabled,
+  before its session is made, is refused with 409 and only `error`; so is one whose queue's
+  settings changed in any other way (its provider, a profile binding, its rules) since the
+  server read them for this request. A queue deleted, disabled,
   or out of season meanwhile is unavailable (403 with `error`), and one locked on the TV
   meanwhile, or whose unlock ended with a new PIN, asks for the TV PIN (423). The server asks
   before the seasonal reset (after authorization's Plex calls), after the draw before the queue's

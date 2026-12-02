@@ -2503,6 +2503,79 @@ describe("a start sent by a card or the chooser", () => {
       fixture.queues = savedQueues
     }
   })
+  test("a queue whose settings change while its TV start is made plays nothing", async () => {
+    const saved = fixture.routing
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    const writes = () => ({
+      resets: fixture.seasonalReset.mock.calls.length,
+      history: fixture.writeSide.mock.calls.length,
+    })
+    try {
+      // A later profile binding row now names another account, while authorization waits on
+      // Plex: the play-as stays the first row's, so only the whole settings tell.
+      const rebinding = {
+        ...saved,
+        watch: {
+          ...saved.watch,
+          profiles: [
+            { plex_user: "Ada", account_id: 1 },
+            { plex_user: "ada", account_id: 7 },
+          ],
+        },
+      }
+      let before = writes()
+      fixture.duringAuthorization = () => {
+        fixture.routing = rebinding
+      }
+      const rebound = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.duringAuthorization = null
+      fixture.routing = saved
+      expect(rebound.status).toBe(409)
+      expect(await rebound.json()).toEqual({
+        error:
+          "This queue's settings changed while it started. Start it again.",
+      })
+      expect(writes()).toEqual(before)
+      // The queue moves to another provider while the draw waits on Plex.
+      before = writes()
+      fixture.provider.buckets.mockImplementationOnce(
+        async (...args: unknown[]) => {
+          fixture.routing = {
+            ...saved,
+            watch: { ...saved.watch, provider: "kavita" },
+          }
+          return draw?.(...args)
+        },
+      )
+      const moved = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.routing = saved
+      expect(moved.status).toBe(409)
+      expect(writes()).toEqual({
+        ...before,
+        resets: before.resets + 1,
+      })
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.routing = saved
+      fixture.duringAuthorization = null
+    }
+  })
   test("a queue set to play only in Plex while its TV start waited is not made in the TV", async () => {
     const saved = fixture.routing
     const sessions = () =>

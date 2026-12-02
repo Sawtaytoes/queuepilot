@@ -554,19 +554,27 @@ async function planForQueue(
   // calls: before the seasonal reset, after the draw before the queue's history is written, and
   // before the session is written. A queue deleted meanwhile is unavailable. A queue rebound to another profile meanwhile
   // is asked with no profile, so its start is withheld.
+  const authorizedSettings = JSON.stringify(queueAccess.cfg)
   const recheck = () => {
     const saved = routing.loadSets()?.sets
     if (saved && !saved[setId])
       throw new Error("This queue is unavailable")
-    if (!withhold) return
     const current = saved?.[setId] ?? queueAccess.cfg
-    const withheld = withhold(
+    const withheld = withhold?.(
       playsAsKey(current) === playsAsKey(queueAccess.cfg)
         ? profileKeyOf(queueAccess.profile)
         : null,
       current,
     )
     if (withheld) throw new StartWithheldError(withheld)
+    // Any other change since authorization read the settings (its provider, a profile binding,
+    // its rules): the access and the draw used the old ones. `loadSets` parses afresh, so the
+    // authorized object kept what authorization read.
+    if (JSON.stringify(current) !== authorizedSettings)
+      throw new NativeRequestError(
+        "This queue's settings changed while it started. Start it again.",
+        409,
+      )
   }
   // A queue disabled or out of season since its access was read plays nothing more, and one
   // locked on the TV since then, or whose unlock ended with a new PIN, asks for the PIN (423).

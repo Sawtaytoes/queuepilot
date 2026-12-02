@@ -65,7 +65,9 @@
    it up. The ticket is bound to the profile routing approved, by its Plex account and its name:
    if the queue is rebound to another profile before the TV posts it or while the server waits
    on Plex for it, if another account now holds that profile's title, or if the queue is set to
-   a Plex-only setting (power off when done, an audio language), the start is refused. A queue
+   a Plex-only setting (power off when done, an audio language), the start is refused. So is a
+   start whose queue's settings changed in any other way while it was made (its provider, a
+   profile binding, its rules), since its access and draw used the old ones. A queue
    deleted, disabled, or out of season meanwhile is unavailable, and one locked on the TV
    meanwhile, or whose unlock ended with a new PIN, asks for the TV PIN. The server asks before the
    seasonal reset (after authorization's Plex calls), again after the draw before the queue's

@@ -105,8 +105,10 @@ export function issueStartTicket(
   profileKey: string | null = null,
 ): string {
   const now = Date.now()
+  // A claimed ticket's request is still being answered: it was claimed in time, so it ends with
+  // that request (used, or returned and then expired), not with another start's cleanup.
   for (const [ticket, pending] of startTickets)
-    if (pending.expiresAt <= now)
+    if (pending.expiresAt <= now && !pending.isClaimed)
       startTickets.delete(ticket)
   const ticket = randomUUID()
   startTickets.set(ticket, {

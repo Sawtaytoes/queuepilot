@@ -521,6 +521,21 @@ describe("startInTvApp", () => {
       vi.useRealTimers()
     }
   })
+  test("a ticket claimed in time is not dropped by another start's cleanup", () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const claimed = issueStartTicket("holiday")
+      expect(claimStartTicket(claimed, "holiday")).toBe(
+        true,
+      )
+      // The request waits on Plex past the ten minutes, and another card issues a ticket.
+      vi.setSystemTime(Date.now() + 10 * 60 * 1000 + 1)
+      issueStartTicket("holiday")
+      expect(takeStartTicket(claimed)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   test("wakes a sleeping Shield first", async () => {
     ctl.awake = false
     expect((await startInTvApp("holiday")).ok).toBe(true)
