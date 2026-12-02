@@ -168,6 +168,30 @@ test("a card for a queue QueuePilot TV plays starts there, and never opens Plex"
   expect(last?.playback).not.toHaveProperty("played")
 })
 
+test("the handoff keeps the player it was sent to, so the web app's controls reach that TV", async () => {
+  const den = {
+    id: "den",
+    name: "Den TV",
+    machineIdentifier: "den-player",
+    uri: "http://192.0.2.31:32500",
+    mode: "client",
+    default: false,
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+      target: den,
+    }),
+  ).toMatchObject({ ok: true })
+  expect(SESSION.device).toEqual(den)
+  expect(ctl.states.at(-1)).toMatchObject({
+    deviceId: "den",
+    playback: { app: "queuepilot-tv" },
+    set: null,
+  })
+})
+
 test("a start the TV app refused is a stated error, not a silent Plex play", async () => {
   ctl.started = {
     ok: false,

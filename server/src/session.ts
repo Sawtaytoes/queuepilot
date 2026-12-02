@@ -290,6 +290,8 @@ async function startInQueuePilotTv(
   cfg: RoutingSetCfg,
   playsAs: string,
   isSuperseded: () => boolean,
+  // The player the start was sent to (null: the default one).
+  target: Device | null,
 ): Promise<SessionResult> {
   const label = cfg.label || setName
   console.log(
@@ -315,7 +317,9 @@ async function startInQueuePilotTv(
   section.disarm()
   section.forgetBoundaries()
   Object.assign(SESSION, {
-    device: null,
+    // Kept: the state names the player, so the web app's controls and a power-off reach the
+    // TV that plays the queue, also when it is not the default one.
+    device: target,
     kind: null,
     set: null,
     profile: null,
@@ -486,6 +490,9 @@ async function startSessionOnDevice(
         cfg,
         route.playsAs,
         isSuperseded,
+        typeof payload.target === "object"
+          ? (payload.target ?? null)
+          : null,
       )
     console.log(
       `[session] ${setName}: playing in Plex (${route.reason})`,

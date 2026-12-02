@@ -12,7 +12,9 @@
    An NFC card, the chooser, and the remote all publish `session/start`. Before the server opens
    Plex, `tvAppStart.routeStart()` decides the app, in this order:
    - `set: "auto"` stays on Plex: it reads the profile Plex is signed into. A web
-     "play this entry" (`only`) also stays on Plex.
+     "play this entry" (`only`) also stays on Plex, and so does a queue set to power the room
+     off when done: that announcement comes from the Plex sitting (`finished.ts`), which a
+     QueuePilot TV start does not have.
    - Every provider of the queue must be of kind `plex`, as `authorizeQueue` requires. The kind
      decides, not the provider id: a provider under another id that is of kind `plex` qualifies.
      QueuePilot TV plays no other kind.
@@ -84,9 +86,11 @@
    still ask for the TV PIN. The web app shows "Sent to QueuePilot TV", and
    `sensor.queuepilot_status` reads `sent`. The web app's Stop, Pause, and Play, and the stop
    before a power-off, still reach the queue: while QueuePilot TV is in front on the ADB player,
-   they go to it as remote media keys instead of to Plex. Stop pauses, so the app keeps the
-   sitting to resume and nothing plays behind a dark TV; Next is refused, because the app
-   moves to its next item from its own controls.
+   they go to it as remote keys instead of to Plex: Pause and Play as media keys, and Stop as
+   Home, which pauses a sitting the app keeps to resume and cancels a start still preparing or
+   asking for the TV PIN, so nothing starts behind a dark TV. Next is refused, because the app
+   moves to its next item from its own controls. The state keeps the player the start was sent
+   to (`deviceId`), so these reach that TV, also when it is not the default player.
 5. **A refused QueuePilot TV start is a stated error, never a quiet switch to Plex.** It names
    the queue and the reason.
 6. **Every other start opens Plex and takes the Plex path, as before.** This includes the

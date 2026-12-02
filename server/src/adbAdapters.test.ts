@@ -195,9 +195,9 @@ describe("Plex UI adapter routing", () => {
   test("sends the web app's transport to QueuePilot TV when it plays the queue", () => {
     ctl.activity =
       "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
-    // Stop pauses: the app keeps the sitting, and nothing plays behind a dark TV.
+    // Stop leaves the app: it pauses a sitting and cancels a start still preparing.
     for (const [verb, key] of [
-      ["stop", "KEYCODE_MEDIA_PAUSE"],
+      ["stop", "KEYCODE_HOME"],
       ["pause", "KEYCODE_MEDIA_PAUSE"],
       ["play", "KEYCODE_MEDIA_PLAY"],
     ] as const) {

@@ -189,6 +189,15 @@ describe("which starts QueuePilot TV can take", () => {
         } as unknown as RoutingSetCfg,
       },
     ],
+    [
+      "a queue that powers the room off when done",
+      {
+        cfg: {
+          ...gated,
+          power_off_when_done: true,
+        } as unknown as RoutingSetCfg,
+      },
+    ],
     ["an id a shell would read", { setName: "a;reboot" }],
     ["an id with a space", { setName: "a b" }],
   ])("%s stays on Plex", (_name, overrides) => {

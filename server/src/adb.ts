@@ -71,9 +71,10 @@ function isAdbPlayer(
 /**
  * The web app's transport for a queue that QueuePilot TV plays: a card start hands the queue to
  * the TV app, so Plex is not playing it and Companion cannot stop it. Null when QueuePilot TV
- * is not in front on this player, so the caller controls Plex as before. Stop pauses: the app
- * keeps the sitting to resume, as when the person leaves it, and nothing plays behind a dark TV.
- * The app moves to its next item from its own controls only.
+ * is not in front on this player, so the caller controls Plex as before. Stop presses Home: the
+ * app pauses a sitting and keeps it to resume, and cancels a start still preparing or asking for
+ * the TV PIN, so nothing starts behind a dark TV (a media key could reach no player then). The
+ * app moves to its next item from its own controls only.
  */
 export function tvAppPlayerCommand(
   verb: "stop" | "pause" | "play" | "skipNext",
@@ -101,7 +102,7 @@ export function tvAppPlayerCommand(
     }
   const output = legacy.run([
     "shell",
-    `input keyevent ${verb === "play" ? "KEYCODE_MEDIA_PLAY" : "KEYCODE_MEDIA_PAUSE"}`,
+    `input keyevent ${{ stop: "KEYCODE_HOME", pause: "KEYCODE_MEDIA_PAUSE", play: "KEYCODE_MEDIA_PLAY" }[verb]}`,
   ])
   return output != null && !/Error:|Exception/.test(output)
     ? { ok: true }
