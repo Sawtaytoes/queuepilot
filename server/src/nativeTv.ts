@@ -438,6 +438,29 @@ export interface NativeOnScreen {
   index: number
 }
 
+/**
+ * A queue's saved settings as one comparable string. The routing loader keeps rating limits as
+ * Sets, which `JSON.stringify` alone writes as `{}`, so Sets and Maps are written as their sorted
+ * contents.
+ */
+export function settingsFingerprint(
+  cfg: RoutingSetCfg,
+): string {
+  return JSON.stringify(cfg, (_key, value: unknown) =>
+    value instanceof Set
+      ? { set: [...value].map(String).sort() }
+      : value instanceof Map
+        ? {
+            map: [...value.entries()]
+              .map(([key, entry]) => [String(key), entry])
+              .sort(([a], [b]) =>
+                String(a).localeCompare(String(b)),
+              ),
+          }
+        : value,
+  )
+}
+
 /** A start the server withholds before it writes its session (`tvAppStart.startTicketRefusal`). */
 export class StartWithheldError extends Error {}
 
@@ -554,7 +577,9 @@ async function planForQueue(
   // calls: before the seasonal reset, after the draw before the queue's history is written, and
   // before the session is written. A queue deleted meanwhile is unavailable. A queue rebound to another profile meanwhile
   // is asked with no profile, so its start is withheld.
-  const authorizedSettings = JSON.stringify(queueAccess.cfg)
+  const authorizedSettings = settingsFingerprint(
+    queueAccess.cfg,
+  )
   const recheck = () => {
     const saved = routing.loadSets()?.sets
     if (saved && !saved[setId])
@@ -570,7 +595,7 @@ async function planForQueue(
     // Any other change since authorization read the settings (its provider, a profile binding,
     // its rules): the access and the draw used the old ones. `loadSets` parses afresh, so the
     // authorized object kept what authorization read.
-    if (JSON.stringify(current) !== authorizedSettings)
+    if (settingsFingerprint(current) !== authorizedSettings)
       throw new NativeRequestError(
         "This queue's settings changed while it started. Start it again.",
         409,

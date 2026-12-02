@@ -2549,6 +2549,35 @@ describe("a start sent by a card or the chooser", () => {
           "This queue's settings changed while it started. Start it again.",
       })
       expect(writes()).toEqual(before)
+      // A rating limit narrows while the draw waits on Plex: the loader keeps it as a Set.
+      fixture.routing = {
+        ...saved,
+        watch: {
+          ...saved.watch,
+          allowed_ratings: new Set(["TV-PG"]),
+        },
+      }
+      const limited = fixture.routing
+      before = writes()
+      fixture.provider.buckets.mockImplementationOnce(
+        async (...args: unknown[]) => {
+          fixture.routing = {
+            ...limited,
+            watch: {
+              ...limited.watch,
+              allowed_ratings: new Set(["TV-Y"]),
+            },
+          }
+          return draw?.(...args)
+        },
+      )
+      const narrowed = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.routing = saved
+      expect(narrowed.status).toBe(409)
+      expect(writes().history).toBe(before.history)
       // The queue moves to another provider while the draw waits on Plex.
       before = writes()
       fixture.provider.buckets.mockImplementationOnce(
