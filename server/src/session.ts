@@ -455,7 +455,7 @@ async function startSessionOnDevice(
     registry: typeof reg,
   ):
     | { cfg: RoutingSetCfg; required: string | null }
-    | { refused: SessionResult } => {
+    | { refused: SessionResult; message: string } => {
     const cfg = defined(registry, "the sets registry").sets[
       queueName
     ]
@@ -470,13 +470,10 @@ async function startSessionOnDevice(
       // comes back.
       const returns = cfg ? seasonReturnLabel(cfg) : null
 
-      _publishState({
-        error: returns
+      return {
+        message: returns
           ? `set '${queueName}' is out of season — it returns ${returns}`
           : `set '${queueName}' not enabled`,
-        ...SESSION.asDict(),
-      })
-      return {
         refused: {
           error: returns ? "out of season" : "disabled",
         },
@@ -491,54 +488,62 @@ async function startSessionOnDevice(
       cardProfile !== required &&
       !isAuto
     ) {
-      _publishState({
-        error: `card asks for profile '${cardProfile}' but set '${cfg.label || queueName}' requires '${required}'`,
-        ...SESSION.asDict(),
-      })
-      return { refused: { error: "profile mismatch" } }
+      return {
+        message: `card asks for profile '${cardProfile}' but set '${cfg.label || queueName}' requires '${required}'`,
+        refused: { error: "profile mismatch" },
+      }
     }
     if (!required && !isAuto) required = cardProfile
     return { cfg, required }
   }
-  const queue = readQueue(reg)
-  if ("refused" in queue) return queue.refused
-  let { cfg, required } = queue
+  let queue = readQueue(reg)
 
   if (!isAuto) {
-    const target =
-      typeof payload.target === "object"
-        ? (payload.target ?? null)
-        : null
-    // Before the routing check, which can wait on Plex: a Stop meanwhile stops this start.
-    const stopMark = tvAppStart.stopMark()
-    const route = await tvAppStart.routeStart({
-      setName,
-      cfg,
-      isAuto,
-      only,
-      cardProfile,
-      target,
-    })
-    if (isSuperseded()) return { cancelled: true }
-    if (route.app === "queuepilot-tv")
-      return startInQueuePilotTv(
+    // A queue the first read accepts may play in QueuePilot TV. One it refuses goes the Plex way
+    // as on main: Plex comes forward, and only the read after that refuses it.
+    if (!("refused" in queue)) {
+      const target =
+        typeof payload.target === "object"
+          ? (payload.target ?? null)
+          : null
+      // Before the routing check, which can wait on Plex: a Stop meanwhile stops this start.
+      const stopMark = tvAppStart.stopMark()
+      const route = await tvAppStart.routeStart({
         setName,
-        cfg,
-        route,
-        isSuperseded,
+        cfg: queue.cfg,
+        isAuto,
+        only,
+        cardProfile,
         target,
-        stopMark,
+      })
+      if (isSuperseded()) return { cancelled: true }
+      if (route.app === "queuepilot-tv")
+        return startInQueuePilotTv(
+          setName,
+          queue.cfg,
+          route,
+          isSuperseded,
+          target,
+          stopMark,
+        )
+      console.log(
+        `[session] ${setName}: playing in Plex (${route.reason})`,
       )
-    console.log(
-      `[session] ${setName}: playing in Plex (${route.reason})`,
-    )
+    }
     await openPlex()
     if (isSuperseded()) return { cancelled: true }
-    // The queue as saved now: it may have been disabled or given another profile meanwhile.
-    const current = readQueue(routing.loadSets())
-    if ("refused" in current) return current.refused
-    ;({ cfg, required } = current)
+    // The queue as saved now: it may have been disabled, enabled, or given another profile
+    // while the Shield woke.
+    queue = readQueue(routing.loadSets())
   }
+  if ("refused" in queue) {
+    _publishState({
+      error: queue.message,
+      ...SESSION.asDict(),
+    })
+    return queue.refused
+  }
+  const { cfg, required } = queue
 
   if (PLAYBACK_FSM) {
     if (required && !profileTitle) profileTitle = required

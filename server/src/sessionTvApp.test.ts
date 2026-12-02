@@ -371,7 +371,7 @@ test("the log-based profile gate (PLAYBACK_FSM off) opens Plex before it watches
   expect(ctl.buckets).toBe(0)
 })
 
-test("a card whose profile disagrees with the queue is refused before any app is chosen", async () => {
+test("a card whose profile disagrees with the queue never reaches QueuePilot TV, and is refused after Plex comes forward, as on main", async () => {
   expect(
     await startSession({
       set: "holiday",
@@ -379,5 +379,35 @@ test("a card whose profile disagrees with the queue is refused before any app is
     }),
   ).toEqual({ error: "profile mismatch" })
   expect(ctl.requests).toEqual([])
-  expect(ctl.plexOpened).toBe(0)
+  expect(ctl.plexOpened).toBe(1)
+  expect(ctl.buckets).toBe(0)
+})
+
+test("a queue corrected or enabled while Plex comes forward plays, as on main", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  // The card's profile disagreed, and the queue was corrected while the Shield woke.
+  ctl.holiday = {
+    ...ctl.holiday,
+    requires_profile: "Alice",
+  }
+  ctl.onPlexOpen = () => {
+    ctl.holiday = {
+      ...ctl.holiday,
+      requires_profile: "Older Kids",
+    }
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  // Disabled when the card was read, and enabled while the Shield woke.
+  ctl.holiday = { ...ctl.holiday, enabled: false }
+  ctl.onPlexOpen = () => {
+    ctl.holiday = { ...ctl.holiday, enabled: true }
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  // Neither first read reached the QueuePilot TV routing check.
+  expect(ctl.requests).toEqual([])
+  expect(ctl.buckets).toBe(2)
 })
