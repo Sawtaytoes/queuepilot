@@ -269,6 +269,11 @@ export interface ResolvedItem {
   member_key?: string
   /** Internal attribution for queue-owned progress. Never sent to Plex. */
   queueEntryKey?: string
+  /**
+   * The entry this pick came from, whatever its history source. Only the native TV's full queue
+   * reads it, to mark the copy the lineup plays (`nativeQueueDetail.assembleFullQueue`).
+   */
+  lineupEntryKey?: string
   /** True when completion belongs to QueuePilot's private ledger, not provider history. */
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches `queueOwnHistory` in the stored native plan, which other types share by name
   queueOwnHistory?: boolean
@@ -283,6 +288,20 @@ export interface ResolvedItem {
   sectionStartMs?: number | null
   /** Where it STOPS, from the entry's `end.position_ms`. Same first-unit rule. */
   sectionEndMs?: number | null
+}
+
+/** Name `desc` as the entry of every item it pushed from `from` on (`lineupEntryKey`). */
+function stampLineupEntry(
+  play: ResolvedItem[],
+  from: number,
+  desc: EntryDescriptor,
+): void {
+  if (!desc.key) return
+  for (let index = from; index < play.length; index += 1)
+    play[index] = {
+      ...(play[index] as ResolvedItem),
+      lineupEntryKey: desc.key,
+    }
 }
 
 /** Select the Plex server client named by one stored entry. */
@@ -1584,6 +1603,7 @@ export async function buildReel(
           ...collectionFirst,
           ...collectionSection,
         }
+      stampLineupEntry(play, mine, desc)
       continue
     }
     const [rk, typ, title] = await resolveQueueEntry(
@@ -1638,6 +1658,7 @@ export async function buildReel(
     const first = play[mine]
     if (section && first)
       play[mine] = { ...first, ...section }
+    stampLineupEntry(play, mine, desc)
   }
   const last = play.length
     ? {
@@ -1842,6 +1863,13 @@ export async function nextQueue(
       res.items = res.items.map((item, index) =>
         index === 0 ? { ...item, ...section } : item,
       )
+    }
+    if (res && desc.key) {
+      const lineupEntryKey = desc.key
+      res.items = res.items.map((item) => ({
+        ...item,
+        lineupEntryKey,
+      }))
     }
     if (res && isOwnHistory && desc.key) {
       res.items = res.items.map((item) => ({

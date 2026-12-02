@@ -96,14 +96,22 @@ Same headers, same checks as a session (`authorizeQueue()` in
 refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 403. Decision: `docs/decisions/2026-10-22-the-native-full-queue-history-and-watched-api.md`.
 
 - `GET /api/native/queues/:setId/full` →
-  `{setId, kind: "picks"|"rules", layout: "grid"|"list", isWholeQueue, isLineupShuffled,
+  `{setId, kind: "picks"|"rules", layout: "grid"|"list", isWholeQueue, isLineupShuffled, isRestartPending,
   lineup: {count, endPosition}, isTruncated, entries: [{entryKey, title, type, lane,
   watchHistory, isShuffled, isUnresolved, items: [{position, ratingKey, serverId, plexServer,
   title, type, show, season, episode, isSpecial, durationMs, state:
   "watched"|"in_progress"|"unwatched", offsetMs, section: {startMs, endMs}|null, lineupIndex,
   isNext, canMarkWatched, artwork: {thumb, parentThumb, grandparentThumb, art}}]}]}`.
-  `layout` is `grid` only when movies outnumber episodes. `endPosition` is the flattened
-  position of the last lineup item. Artwork paths are relative to `serverId`. A Rules queue
+  `layout` is `grid` only when movies outnumber episodes. The lineup is the first window a
+  plain start plays (2000 items, then `max_items`), and a lineup item is never dropped by the
+  2000-item cap. A lineup item that no listed copy holds is added to one `type: "lineup"`
+  group with `entryKey: null`, which offers no start. The lineup is drawn under a seed kept for
+  the TV's device ID for 10 minutes, and that TV's next plain start draws under the same seed,
+  so it plays the same lineup unless the queue or its history changed (`nativeLineup.ts`). A seasonal reset that
+  is due runs before the draw, as at a start. `isRestartPending` is true when nothing is lined up
+  and the queue restarts when it runs out, so the next start begins a new round. A lineup
+  item's `section` is the window the engine stamped on it.
+  `endPosition` is the flattened position of the last lineup item. Artwork paths are relative to `serverId`. A Rules queue
   returns one `type: "lineup"` entry holding its lineup (`isWholeQueue: false`).
 - `GET /api/native/history?days=30` (1–365) →
   `{profile: {uuid, name}, hiddenLockedQueues, sittingGapMinutes: 75, since, queues: [{setId, title,

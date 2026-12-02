@@ -13,6 +13,7 @@
  */
 
 import { defined } from "./defined.js"
+import { drawWithSeed } from "./drawRandom.js"
 import * as resolve from "./engine/resolve.js"
 import * as select from "./engine/select.js"
 import {
@@ -25,6 +26,12 @@ import {
   NativeRequestError,
   type QueueAccess,
 } from "./nativeAccess.js"
+import {
+  firstWindow,
+  nextShownOrder,
+  rememberShownSeed,
+} from "./nativeLineup.js"
+import * as queues from "./queues.js"
 import * as queueHistory from "./store/db/queueEntryHistory.js"
 import type { PlexClient, PlexPlayItem } from "./types.js"
 import { normalizeWatchHistory } from "./watchHistory.js"
@@ -108,6 +115,11 @@ export interface FullQueue {
   isWholeQueue: boolean
   /** The random lane is reshuffled every sitting, so a later session can pick another lineup. */
   isLineupShuffled: boolean
+  /**
+   * Nothing is lined up and the queue restarts when it runs out (`restart_when_exhausted`), so
+   * the next start begins a new round. A start does that write; this read only reports it.
+   */
+  isRestartPending: boolean
   lineup: { count: number; endPosition: number | null }
   isTruncated: boolean
   entries: FullQueueEntry[]
@@ -146,7 +158,8 @@ export interface ExpandedEntry {
   desc: resolve.EntryDescriptor
   title: string
   type: "movie" | "show" | "collection"
-  lane: "priority" | "random"
+  /** Null only for the group that lists lineup items no entry holds. */
+  lane: "priority" | "random" | null
   watchHistory: "provider" | "queue"
   isUnresolved: boolean
   items: Omit<
@@ -198,6 +211,13 @@ export async function expandEntry(
     watchHistory,
     title: desc.title || desc.collection || desc.key || "",
   } as const
+  // A queue-owned entry's ledger goes to the engine, as `nextQueue()` passes it. Without it a
+  // shared-server listing drops an episode by its Plex play count that the queue has not
+  // played, and that the lineup can pick.
+  const own =
+    watchHistory === "queue" && desc.key
+      ? queueHistory.progressFor(access.setId, desc.key)
+      : null
   let client: PlexClient | null = access.client
   if (desc.plexServer)
     client = await access
@@ -213,7 +233,7 @@ export async function expandEntry(
         null,
         true,
         null,
-        null,
+        own,
       )
     : null
   if (!res)
@@ -236,10 +256,6 @@ export async function expandEntry(
         viewCount: 1,
       },
     ]
-  const own =
-    watchHistory === "queue" && desc.key
-      ? queueHistory.progressFor(access.setId, desc.key)
-      : null
   const section = resolve.sectionOf(desc)
   let isSectionPlaced = false
   const items = raw.map((item) => {
@@ -314,17 +330,35 @@ export async function expandEntry(
  *
  * Pure, so the ordering rules are tested without Plex: entries that the lineup draws from come
  * first, in lineup order; then the rest of the Priority lane, then the rest of the pool, each in
- * file order. A lineup item is matched to the FIRST entry holding that item that has not
- * already claimed it, which is what keeps one file listed twice (an entry `id`) apart.
+ * file order. A lineup item is matched to an entry holding that item that has not already
+ * claimed it, which is what keeps one file listed twice (an entry `id`) apart. Lineup items
+ * that name their entry (`queueEntryKey`) take that entry first, so an unnamed copy cannot take
+ * a slot a later item names. An unnamed item then takes the first copy left that is not watched,
+ * which is the one the engine can have chosen, else the first copy left.
+ *
+ * A lineup item that no listed copy holds is listed too, in one lineup group with no entry key.
+ * A shuffled shared-server show can pick an episode that its play count keeps out of the
+ * listing, and the TV's Up next must not be short of what plays. An item named for an entry that
+ * does not list it goes there too, never onto another entry's copy.
+ *
+ * The item cap never drops a lineup item: the lineup is listed whole, and the other items fill
+ * what is left of `FULL_QUEUE_MAX_ITEMS`, so the TV's Up next is whole when the list is cut.
  */
 export function assembleFullQueue(
   setId: string,
   homeServerId: string,
-  expanded: readonly ExpandedEntry[],
+  given: readonly ExpandedEntry[],
   lineup: readonly PlexPlayItem[],
-  options: { isLineupShuffled: boolean },
+  options: {
+    isLineupShuffled: boolean
+    isRestartPending?: boolean
+  },
   artwork: ReadonlyMap<string, NativeArtwork> = new Map(),
 ): FullQueue {
+  const expanded: ExpandedEntry[] = given.map((entry) => ({
+    ...entry,
+    items: [...entry.items],
+  }))
   const claims = new Map<
     string,
     { entry: number; item: number }[]
@@ -340,12 +374,85 @@ export function assembleFullQueue(
   })
   const lineupOf = new Map<string, number>()
   const firstLineupOfEntry = new Map<number, number>()
+  const placed = new Set<number>()
+  const place = (
+    entry: number,
+    item: number,
+    index: number,
+  ): void => {
+    lineupOf.set(`${entry}/${item}`, index)
+    placed.add(index)
+    const first = firstLineupOfEntry.get(entry)
+    if (first == null || index < first)
+      firstLineupOfEntry.set(entry, index)
+  }
+  const isWatchedSlot = (slot: {
+    entry: number
+    item: number
+  }): boolean =>
+    expanded[slot.entry]?.items[slot.item]?.state ===
+    "watched"
+  const assign = (
+    slots: { entry: number; item: number }[],
+    at: number,
+    index: number,
+  ): void => {
+    const [slot] = slots.splice(Math.max(0, at), 1)
+    if (slot) place(slot.entry, slot.item, index)
+  }
+  const unnamed: number[] = []
   lineup.forEach((raw, index) => {
-    const slot = claims.get(itemKey(raw))?.shift()
-    if (!slot) return
-    lineupOf.set(`${slot.entry}/${slot.item}`, index)
-    if (!firstLineupOfEntry.has(slot.entry))
-      firstLineupOfEntry.set(slot.entry, index)
+    const slots = claims.get(itemKey(raw))
+    if (!slots?.length) return
+    const named = namedEntryOf(raw)
+    const at =
+      typeof named === "string"
+        ? slots.findIndex(
+            (slot) =>
+              expanded[slot.entry]?.desc.key === named,
+          )
+        : -1
+    if (at >= 0) assign(slots, at, index)
+    // An item named for an entry that does not list it is not another entry's copy.
+    else if (
+      typeof named !== "string" ||
+      !expanded.some((entry) => entry.desc.key === named)
+    )
+      unnamed.push(index)
+  })
+  for (const index of unnamed) {
+    const slots = claims.get(
+      itemKey(defined(lineup[index])),
+    )
+    if (slots?.length)
+      assign(
+        slots,
+        slots.findIndex((slot) => !isWatchedSlot(slot)),
+        index,
+      )
+  }
+  // The rest go in one lineup group with no entry key. A start from a chosen item re-expands
+  // the named entry and would not find them, and with no entry key the TV offers no start.
+  let looseEntry = -1
+  lineup.forEach((raw, index) => {
+    if (placed.has(index)) return
+    if (looseEntry < 0)
+      looseEntry =
+        expanded.push({
+          desc: {
+            key: null,
+            itemOrder: "shuffle",
+          } as resolve.EntryDescriptor,
+          title: "Also in tonight's lineup",
+          type: "show",
+          lane: null,
+          watchHistory: "provider",
+          isUnresolved: false,
+          items: [],
+        }) - 1
+    const entry = defined(expanded[looseEntry])
+    entry.items.push(playItemFields(raw))
+    place(looseEntry, entry.items.length - 1, index)
   })
   const order = expanded
     .map((_, index) => index)
@@ -369,6 +476,7 @@ export function assembleFullQueue(
     })
   const nextKey = lineup[0] ? itemKey(lineup[0]) : null
   let position = 0,
+    others = 0,
     endPosition: number | null = null,
     isTruncated = false,
     isNextPlaced = false
@@ -377,12 +485,18 @@ export function assembleFullQueue(
     const entry = defined(expanded[entryIndex])
     const items: FullQueueItem[] = []
     entry.items.forEach((item, index) => {
-      if (position >= FULL_QUEUE_MAX_ITEMS) {
-        isTruncated = true
-        return
-      }
       const lineupIndex =
         lineupOf.get(`${entryIndex}/${index}`) ?? null
+      if (lineupIndex == null) {
+        if (
+          others + lineupOf.size >=
+          FULL_QUEUE_MAX_ITEMS
+        ) {
+          isTruncated = true
+          return
+        }
+        others++
+      }
       const isNext =
         !isNextPlaced &&
         lineupIndex === 0 &&
@@ -391,6 +505,14 @@ export function assembleFullQueue(
       if (lineupIndex != null) endPosition = position
       items.push({
         ...item,
+        // The engine stamps the window on the first unit an entry contributes; the listing can
+        // only guess which one that is, so a lineup item takes the engine's own stamp.
+        section:
+          lineupIndex != null
+            ? sectionOfPlay(defined(lineup[lineupIndex]))
+            : firstLineupOfEntry.has(entryIndex)
+              ? null
+              : item.section,
         position,
         serverId: item.plexServer || homeServerId,
         lineupIndex,
@@ -403,7 +525,8 @@ export function assembleFullQueue(
     entries.push({
       entryKey: entry.desc.key,
       title: entry.title,
-      type: entry.type,
+      type:
+        entryIndex === looseEntry ? "lineup" : entry.type,
       lane: entry.lane,
       watchHistory: entry.watchHistory,
       isShuffled: entry.desc.itemOrder === "shuffle",
@@ -414,14 +537,91 @@ export function assembleFullQueue(
   return {
     setId,
     kind: "picks",
+    // The whole content picks the layout, not only what fits under the cap.
     layout: layoutFor(
-      entries.flatMap((entry) => entry.items),
+      expanded.flatMap((entry) => entry.items),
     ),
     isWholeQueue: true,
     isLineupShuffled: options.isLineupShuffled,
+    isRestartPending: options.isRestartPending ?? false,
     lineup: { count: lineup.length, endPosition },
     isTruncated,
     entries,
+  }
+}
+
+/** The entry a lineup item came from: the engine's stamp, else its queue-history key. */
+function namedEntryOf(item: PlexPlayItem): string | null {
+  const { lineupEntryKey, queueEntryKey } = item as {
+    lineupEntryKey?: unknown
+    queueEntryKey?: unknown
+  }
+  if (typeof lineupEntryKey === "string")
+    return lineupEntryKey
+  return typeof queueEntryKey === "string"
+    ? queueEntryKey
+    : null
+}
+
+/**
+ * The window the full queue shows on `item` of `entry` for the lineup `shown`: the engine's
+ * stamp on the item's own pick; none for the entry's other items when the lineup draws from the
+ * entry; otherwise the listing's own (the entry's next unit).
+ */
+export function shownSection(
+  entry: ExpandedEntry,
+  item: ExpandedEntry["items"][number],
+  shown: readonly PlexPlayItem[],
+): FullQueueItem["section"] {
+  const picks = shown.filter(
+    (raw) =>
+      entry.desc.key != null &&
+      namedEntryOf(raw) === entry.desc.key,
+  )
+  if (!picks.length) return item.section
+  const own = picks.find(
+    (raw) => itemKey(raw) === itemKey(item),
+  )
+  return own ? sectionOfPlay(own) : null
+}
+
+/** The window the engine stamped on a lineup item, or null. */
+function sectionOfPlay(
+  item: PlexPlayItem,
+): FullQueueItem["section"] {
+  const { sectionStartMs = null, sectionEndMs = null } =
+    item as {
+      sectionStartMs?: number | null
+      sectionEndMs?: number | null
+    }
+  return sectionStartMs == null && sectionEndMs == null
+    ? null
+    : { startMs: sectionStartMs, endMs: sectionEndMs }
+}
+
+/** A lineup item's own fields: the engine's play item, as a listed item reads. */
+function playItemFields(
+  item: PlexPlayItem,
+): ExpandedEntry["items"][number] {
+  const type =
+    item.type || (item.season != null ? "episode" : "movie")
+  return {
+    ratingKey: String(item.ratingKey),
+    plexServer: item.plexServer || null,
+    title: item.title ?? null,
+    type,
+    show: item.show ?? null,
+    season: item.season ?? null,
+    episode: item.episode ?? null,
+    isSpecial: type === "episode" && item.season === 0,
+    durationMs: item.duration ?? null,
+    state: resolve.inProgress(item.viewOffset, 0)
+      ? "in_progress"
+      : "unwatched",
+    offsetMs: Number(item.viewOffset) || 0,
+    section: sectionOfPlay(item),
+    // A watched mark finds its item in the entry's listing, which does not hold this one.
+    canMarkWatched: false,
   }
 }
 
@@ -435,40 +635,21 @@ export function assembleRulesLineup(
 ): FullQueue {
   const items: FullQueueItem[] = lineup
     .slice(0, FULL_QUEUE_MAX_ITEMS)
-    .map((item, index) => {
-      const type =
-        item.type ||
-        (item.season != null ? "episode" : "movie")
-      return {
-        position: index,
-        ratingKey: String(item.ratingKey),
-        serverId: item.plexServer || homeServerId,
-        plexServer: item.plexServer || null,
-        title: item.title ?? null,
-        type,
-        show: item.show ?? null,
-        season: item.season ?? null,
-        episode: item.episode ?? null,
-        isSpecial: type === "episode" && item.season === 0,
-        durationMs: item.duration ?? null,
-        state: resolve.inProgress(item.viewOffset, 0)
-          ? "in_progress"
-          : "unwatched",
-        offsetMs: Number(item.viewOffset) || 0,
-        section: null,
-        lineupIndex: index,
-        isNext: index === 0,
-        canMarkWatched: false,
-        artwork:
-          artwork.get(itemKey(item)) ?? emptyArtwork(),
-      }
-    })
+    .map((item, index) => ({
+      ...playItemFields(item),
+      position: index,
+      serverId: item.plexServer || homeServerId,
+      lineupIndex: index,
+      isNext: index === 0,
+      artwork: artwork.get(itemKey(item)) ?? emptyArtwork(),
+    }))
   return {
     setId,
     kind: "rules",
     layout: layoutFor(items),
     isWholeQueue: false,
     isLineupShuffled: true,
+    isRestartPending: false,
     lineup: {
       count: items.length,
       endPosition: items.length ? items.length - 1 : null,
@@ -499,6 +680,7 @@ export async function artworkFor(
     ratingKey: string | number
     plexServer?: string | null
   }[],
+  durations: Map<string, number> | null = null,
 ): Promise<Map<string, NativeArtwork>> {
   const out = new Map<string, NativeArtwork>()
   const byServer = new Map<string, string[]>()
@@ -531,6 +713,16 @@ export async function artworkFor(
             typeof md[field] === "string"
               ? (md[field] as string)
               : null
+          // The same read carries each item's length, which a film's listing lacks.
+          if (
+            durations &&
+            typeof md.duration === "number" &&
+            md.duration > 0
+          )
+            durations.set(
+              `${server}:${String(md.ratingKey)}`,
+              md.duration,
+            )
           out.set(`${server}:${String(md.ratingKey)}`, {
             thumb: text("thumb"),
             parentThumb: text("parentThumb"),
@@ -546,29 +738,72 @@ export async function artworkFor(
   return out
 }
 
-/** The full queue for a profile that `authorizeQueue` already accepted. */
+/**
+ * True when a start's write side would leave every stored entry done, which is when
+ * `exhaustion.restartIfExhausted` starts a new round. It reads the same decisions the start
+ * writes: the entries the draw revives, and the entries it finds newly done.
+ */
+async function isExhaustedAfterStart(
+  setId: string,
+  cfg: { keep_completed?: unknown },
+  drawn: { revived?: string[]; newlyDone?: string[] },
+): Promise<boolean> {
+  const entries = await queues.listSet(setId)
+  const revived = new Set(drawn.revived ?? [])
+  const newlyDone = new Set(
+    cfg.keep_completed ? [] : (drawn.newlyDone ?? []),
+  )
+  return (
+    entries.length > 0 &&
+    entries.every(
+      (entry) =>
+        (entry.done && !revived.has(entry.key)) ||
+        newlyDone.has(entry.key),
+    )
+  )
+}
+
+/**
+ * The full queue for a profile that `authorizeQueue` already accepted. With `deviceId`, the
+ * lineup is drawn under a seed kept for that TV, so its next plain start draws the same one.
+ */
 export async function fullQueueFor(
   access: QueueAccess,
   title: string,
+  deviceId: string | null = null,
+  order: number = nextShownOrder(),
 ): Promise<FullQueue> {
   const { setId, cfg, binding, token } = access
-  const lineup = (
-    await access.selector.buckets({
-      setName: setId,
-      cfg,
-      binding,
-      token,
-      kind: wireKindForSet(cfg),
-    })
-  ).play as PlexPlayItem[]
-  if (cfg.source !== "queue")
-    return assembleRulesLineup(
+  const drawn = await drawWithSeed(
+    deviceId
+      ? rememberShownSeed(deviceId, setId, order)
+      : null,
+    () =>
+      access.selector.buckets({
+        setName: setId,
+        cfg,
+        binding,
+        token,
+        kind: wireKindForSet(cfg),
+      }),
+  )
+  // Tonight's lineup is what a start plays first.
+  const lineup = firstWindow(
+    cfg,
+    drawn.play as PlexPlayItem[],
+  )
+  if (cfg.source !== "queue") {
+    const durations = new Map<string, number>()
+    const rules = assembleRulesLineup(
       setId,
       access.homeServerId,
       title,
       lineup,
-      await artworkFor(access, lineup),
+      await artworkFor(access, lineup, durations),
     )
+    fillDurations(rules, durations)
+    return rules
+  }
   const watched = await select.watchedForSet(
     access.client,
     cfg,
@@ -584,16 +819,43 @@ export async function fullQueueFor(
     lineup,
     {
       isLineupShuffled: isRandomOrder(cfg),
+      isRestartPending:
+        Boolean(cfg.restart_when_exhausted) &&
+        !lineup.length &&
+        (await isExhaustedAfterStart(setId, cfg, drawn)),
     },
   )
+  const durations = new Map<string, number>()
   const art = await artworkFor(
     access,
     shaped.entries.flatMap((entry) => entry.items),
+    durations,
   )
   for (const entry of shaped.entries)
     for (const item of entry.items)
       item.artwork = art.get(itemKey(item)) ?? item.artwork
+  fillDurations(shaped, durations)
   return shaped
+}
+
+/**
+ * Give an item without a length the one Plex's metadata read returned. A film's listing has
+ * none, and the TV's time estimates would count it as zero.
+ */
+export function fillDurations(
+  full: FullQueue,
+  durations: ReadonlyMap<string, number>,
+): void {
+  for (const entry of full.entries)
+    for (const item of entry.items)
+      if (item.durationMs == null)
+        item.durationMs =
+          durations.get(
+            itemKey({
+              ratingKey: item.ratingKey,
+              plexServer: item.plexServer,
+            }),
+          ) ?? null
 }
 
 /**
@@ -609,6 +871,7 @@ export function spliceStart(
   entry: ExpandedEntry,
   start: NativeStart,
   lineup: readonly PlexPlayItem[],
+  shown: readonly PlexPlayItem[] = lineup,
 ): PlexPlayItem[] {
   const index = entry.items.findIndex(
     (item) =>
@@ -643,9 +906,11 @@ export function spliceStart(
         ? { plexServer: item.plexServer }
         : {}),
     }
-    if (item.section) {
-      play.sectionStartMs = item.section.startMs
-      play.sectionEndMs = item.section.endMs
+    // The window the full queue showed on this item, so the start plays what the row said.
+    const section = shownSection(entry, item, shown)
+    if (section) {
+      play.sectionStartMs = section.startMs
+      play.sectionEndMs = section.endMs
     }
     if (entry.watchHistory === "queue" && entry.desc.key) {
       play.queueEntryKey = entry.desc.key
@@ -656,6 +921,8 @@ export function spliceStart(
   if (start.mode === "only") return picked
   // The engine's lineup may open with this entry's EARLIER items. They are left for a later
   // sitting rather than played straight after the pick, which would undo the choice.
+  // Only this entry's own copies: another entry holding the same file (its own window, its own
+  // place in the lineup) still plays.
   const taken = new Set(
     [...picked, ...entry.items.slice(0, index)].map(
       itemKey,
@@ -663,6 +930,11 @@ export function spliceStart(
   )
   return [
     ...picked,
-    ...lineup.filter((item) => !taken.has(itemKey(item))),
+    ...lineup.filter(
+      (item) =>
+        !taken.has(itemKey(item)) ||
+        (namedEntryOf(item) ?? entry.desc.key) !==
+          entry.desc.key,
+    ),
   ]
 }
