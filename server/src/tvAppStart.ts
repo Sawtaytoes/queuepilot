@@ -130,6 +130,19 @@ export function takeStartTicket(ticket: string): void {
   startTickets.delete(ticket)
 }
 
+/**
+ * Withdraws `ticket` unless the TV has claimed or used it, and says whether it did. A start the
+ * caller hears failed can then never play later; one the TV already took goes on.
+ */
+export function withdrawStartTicket(
+  ticket: string,
+): boolean {
+  const pending = startTickets.get(ticket)
+  if (!pending || pending.isClaimed) return false
+  startTickets.delete(ticket)
+  return true
+}
+
 export type TvAppRoute =
   | { app: "queuepilot-tv"; playsAs: string }
   | { app: "plex"; reason: string }
@@ -330,6 +343,9 @@ export async function startInTvApp(
       return { ok: true }
     await sleep(250)
   }
+  // A slow launch could still post the ticket after the caller heard the start failed, so a
+  // ticket the TV has not taken is withdrawn. One it already took means the start went through.
+  if (!withdrawStartTicket(ticket)) return { ok: true }
   return {
     ok: false,
     error: "QueuePilot TV did not come to the front",

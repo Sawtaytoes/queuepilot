@@ -2350,11 +2350,21 @@ describe("a rewatch queue started twice", () => {
         null,
         true,
       )
-    await plays(await noId())
+    const first = await noId()
+    await plays(first)
     await noId()
-    expect(
-      fixture.provider.buckets.mock.calls[1]?.[0],
-    ).toMatchObject({ lastMovieRk: null })
+    // Nor does an on-screen item when the sitting and the start both lack an id.
+    await createNativePlan(
+      "watch",
+      "fixture-profile",
+      null,
+      true,
+      { sessionId: first.id, index: 0 },
+    )
+    for (const call of fixture.provider.buckets.mock.calls.slice(
+      1,
+    ))
+      expect(call[0]).toMatchObject({ lastMovieRk: null })
   })
   test("a start the person makes on the TV draws as before", async () => {
     await plays(await card())

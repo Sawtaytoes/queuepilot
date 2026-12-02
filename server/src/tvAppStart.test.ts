@@ -21,6 +21,8 @@ const ctl = vi.hoisted(() => ({
   // The preview before tickets declares the action without the ticket category.
   hasTicketCategory: true,
   pressed: [] as string[],
+  // The app never reaches the front, as on a slow cold launch.
+  staysBehind: false,
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
@@ -50,8 +52,9 @@ vi.mock("./adb.js", () => ({
         ? "No activity found\n"
         : ctl.resolveOutput
     if (args.includes("am")) {
-      ctl.foreground =
-        "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+      if (!ctl.staysBehind)
+        ctl.foreground =
+          "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
       return ctl.startOutput
     }
     return ""
@@ -146,6 +149,7 @@ beforeEach(() => {
   ctl.shown = []
   ctl.hasTicketCategory = true
   ctl.pressed = []
+  ctl.staysBehind = false
 })
 
 describe("which starts QueuePilot TV can take", () => {
@@ -400,6 +404,39 @@ describe("startInTvApp", () => {
   test("never sends an id a shell would read", async () => {
     expect((await startInTvApp("a$(x)")).ok).toBe(false)
     expect(ctl.calls).toEqual([])
+  })
+  test("a start the TV never took is withdrawn when the app does not come to the front", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(await pending).toEqual({
+        ok: false,
+        error: "QueuePilot TV did not come to the front",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    const ticket = String(ctl.calls.at(-1)?.[16])
+    expect(claimStartTicket(ticket, "holiday")).toBe(false)
+  })
+  test("a start the TV already took counts as started though the app was not seen in front", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(1000)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await pending).toEqual({ ok: true })
+      // Still the TV's: a refusal returns it for the retry.
+      releaseStartTicket(ticket)
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
   test("reports an intent Android refused", async () => {
     ctl.startOutput =
