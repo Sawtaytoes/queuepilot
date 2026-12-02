@@ -91,11 +91,10 @@ vi.mock("./nativeAccess.js", () => ({
   authorizeQueue: async (...args: unknown[]) => {
     ctl.authorized.push(args)
     if (ctl.refusal) throw new Error(ctl.refusal)
-    return {
-      profile: ctl.profile,
-      profileName: `${(ctl.profile as { name: string }).name}-profile`,
-    }
+    return { profile: ctl.profile }
   },
+  profileKeyOf: (profile: { name: string }) =>
+    `${profile.name}-key`,
 }))
 // The provider's KIND decides, as in `authorizeQueue`: `library-two` is another provider id of
 // kind `plex`.
@@ -309,14 +308,14 @@ describe("the card's profile", () => {
     ).toEqual({
       app: "queuepilot-tv",
       playsAs: "Older Kids",
-      profileName: "Older Kids",
+      profileKey: "Older Kids",
     })
   })
   test("agrees with the owner by username", () => {
     expect(profileRoute(owner, "alice", "alice")).toEqual({
       app: "queuepilot-tv",
       playsAs: "Alice",
-      profileName: "alice",
+      profileKey: "alice",
     })
   })
   test("a card with no profile plays as the queue's own profile", () => {
@@ -342,8 +341,8 @@ describe("routeStart asks the Shield, then the native API", () => {
     ).toEqual({
       app: "queuepilot-tv",
       playsAs: "Older Kids",
-      // The native API's own name for the profile, which the ticket is bound to.
-      profileName: "Older Kids-profile",
+      // The profile's identity (`nativeAccess.profileKeyOf`), which the ticket is bound to.
+      profileKey: "Older Kids-key",
     })
     expect(ctl.calls[0]).toEqual([
       "shell",

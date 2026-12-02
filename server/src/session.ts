@@ -291,8 +291,8 @@ async function startInQueuePilotTv(
   // The route's answer: whom the queue plays as, and the approved profile the ticket binds.
   {
     playsAs,
-    profileName,
-  }: { playsAs: string; profileName: string },
+    profileKey,
+  }: { playsAs: string; profileKey: string },
   isSuperseded: () => boolean,
   // The player the start was sent to (null: the default one).
   target: Device | null,
@@ -314,7 +314,7 @@ async function startInQueuePilotTv(
     setName,
     isSuperseded,
     stopMark,
-    profileName,
+    profileKey,
   )
   if (isSuperseded()) return { cancelled: true }
   if (!started.ok) {

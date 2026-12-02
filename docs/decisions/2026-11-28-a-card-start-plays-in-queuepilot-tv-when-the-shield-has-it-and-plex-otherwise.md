@@ -62,12 +62,16 @@
    queue card does. Only the server that sent the ticket accepts it, for that queue, within ten
    minutes. A request claims the ticket before any wait, so two requests with one ticket start
    one session; a refusal such as the TV PIN's 423 returns it for the retry, and a session uses
-   it up. The ticket is bound to the profile routing approved: if the queue is rebound to another
-   profile before the TV posts it or while the server waits on Plex for it, or set to a
-   Plex-only setting (power off when done, an audio language), the start is refused. The server
-   asks after it reads the queue's access, again after the draw before the queue's history is
-   written, and last before the session is written, each time with the queue's settings as saved
-   then. Only a seasonal reset that ran before the draw stays. When the app is not in front five seconds after the intent, the server withdraws a
+   it up. The ticket is bound to the profile routing approved, by its Plex account and its name:
+   if the queue is rebound to another profile before the TV posts it or while the server waits
+   on Plex for it, if another account now holds that profile's title, or if the queue is set to
+   a Plex-only setting (power off when done, an audio language), the start is refused. A queue
+   deleted, disabled, or out of season meanwhile is unavailable. The server asks after it reads
+   the queue's access, again after the draw before the queue's history is written, and last
+   before the session is written, each time with the queue's settings as saved then. A refusal
+   writes no session. A seasonal reset that ran before the draw stays, and so does a history
+   write that began before the refusal: that write is the same reconciliation with Plex's
+   watched state that a playback report runs without playing anything. When the app is not in front five seconds after the intent, the server withdraws a
    ticket the TV has never posted and reports the start as failed, so a slow launch never plays
    it later; a ticket the TV has posted, including one waiting for the TV PIN, counts as started.
    A start that a newer start replaces before the TV posts its ticket is refused the same way,

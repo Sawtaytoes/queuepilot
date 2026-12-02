@@ -103,6 +103,20 @@ export const profileNameOf = (
  * owner's history is the wrong place for a queue configured to play as somebody else.
  */
 /**
+ * A Plex Home profile's identity: its account UUID and the name QueuePilot records for it. An
+ * account that later takes a renamed profile's title has another key.
+ */
+export const profileKey = (
+  uuid: string | null | undefined,
+  name: string,
+): string => JSON.stringify([uuid || null, name])
+
+export const profileKeyOf = (
+  profile: plex.HomeUser,
+): string =>
+  profileKey(profile.uuid, profileNameOf(profile))
+
+/**
  * What `queuePlayAs` reads from a queue's settings. Two settings with one key play as one
  * profile, so a start can tell that its queue was rebound while it waited on Plex.
  */

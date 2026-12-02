@@ -1,5 +1,8 @@
 import { type Context, Hono } from "hono"
-import { NativeRequestError } from "../nativeAccess.js"
+import {
+  NativeRequestError,
+  profileKey,
+} from "../nativeAccess.js"
 import {
   clearPin,
   hasPin,
@@ -223,10 +226,10 @@ export function nativeTvRoutes(): Hono {
             : null,
           ticket == null
             ? undefined
-            : (profileName, cfg) =>
+            : (profileKeyNow, cfg) =>
                 startTicketRefusal(
                   String(ticket),
-                  profileName,
+                  profileKeyNow,
                 ) ??
                 (plexOnlySetting(cfg)
                   ? "This queue now plays only in Plex. Start it again."
@@ -237,7 +240,13 @@ export function nativeTvRoutes(): Hono {
         const withheld =
           ticket == null
             ? null
-            : takeStartTicket(ticket, plan.profileName)
+            : takeStartTicket(
+                ticket,
+                profileKey(
+                  plan.profileUuid,
+                  plan.profileName,
+                ),
+              )
         if (withheld)
           return context.json({ error: withheld }, 409)
         return context.json(plan)

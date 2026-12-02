@@ -4,12 +4,12 @@ const ctl = vi.hoisted(() => ({
   route: {
     app: "queuepilot-tv",
     playsAs: "Older Kids",
-    profileName: "Older Kids",
+    profileKey: "Older Kids",
   } as
     | {
         app: "queuepilot-tv"
         playsAs: string
-        profileName: string
+        profileKey: string
       }
     | { app: "plex"; reason: string },
   // eslint-disable-next-line @typescript-eslint/naming-convention -- the device-command result shape tvAppStart returns
@@ -96,7 +96,7 @@ vi.mock("./tvAppStart.js", () => ({
     setName: string,
     isSuperseded: () => boolean,
     stopMark: number,
-    profileName: string,
+    profileKey: string,
   ) => {
     ctl.starts.push(setName)
     // What a Stop with no target resolves to during the dispatch.
@@ -104,7 +104,7 @@ vi.mock("./tvAppStart.js", () => ({
       ctl.states.at(-1)?.deviceId ?? null,
     )
     ctl.stopMarks.push(stopMark)
-    ctl.boundProfiles.push(profileName)
+    ctl.boundProfiles.push(profileKey)
     ctl.supersededChecks.push(isSuperseded)
     return ctl.started
   },
@@ -132,7 +132,7 @@ beforeEach(() => {
   ctl.route = {
     app: "queuepilot-tv",
     playsAs: "Older Kids",
-    profileName: "older-kids-profile",
+    profileKey: "older-kids-profile",
   }
   ctl.started = { ok: true }
   ctl.requests = []

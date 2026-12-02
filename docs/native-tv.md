@@ -63,11 +63,14 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   ticket is refused the same way, and so is any ticket after the web app's Stop or Power Off for
   that TV, a TV PIN retry among them. Those refusals are 409 with `isForeignStart: true`. A
   start that would play as another profile than it was approved for (the queue was rebound
-  meanwhile, including while the server waits on Plex), one whose queue now has a setting only
-  Plex carries out, or one stopped before its session is made, is refused. The server asks after
-  it reads the queue's access, after the draw before the queue's history is written, and before
-  it writes the session, with the queue's settings as saved then; only a seasonal reset that ran
-  before the draw stays. A session made while Stop is pressed is not handed over. Both are 409 with only `error`. A server
+  meanwhile, including while the server waits on Plex, or another Plex account now holds that
+  profile's title), one whose queue now has a setting only Plex carries out, or one stopped
+  before its session is made, is refused; a queue deleted, disabled, or out of season meanwhile
+  is unavailable. The server asks after it reads the queue's access, after the draw before the
+  queue's history is written, and before it writes the session, with the queue's settings as
+  saved then. A refusal writes no session; a seasonal reset that ran before the draw stays, and
+  so does a history write that began before the refusal (the same reconciliation with Plex's
+  watched state that a playback report runs). Both are 409 with only `error`. A server
   without this route answers 404, so a TV connected to another QueuePilot server never plays that
   server's queue of the same id.
 - `POST /api/native/sessions`, body `{setId, start?}`, requires `X-Plex-Profile-Token` from Plex PIN

@@ -34,7 +34,10 @@ import {
   PLAYBACK_MODE,
   TV_APP_START,
 } from "./env.js"
-import { authorizeQueue } from "./nativeAccess.js"
+import {
+  authorizeQueue,
+  profileKeyOf,
+} from "./nativeAccess.js"
 import type * as plex from "./plex.js"
 import { providerIdForSet } from "./providers/blocks.js"
 import { providerFor } from "./providers/index.js"
@@ -88,9 +91,10 @@ const startTickets = new Map<
     isSuperseded: () => boolean
     // Whether Stop was pressed for this start's Shield: the ticket is then refused always.
     isStopped: () => boolean
-    // The profile routing approved (null: not bound). A plan for another profile is not handed
-    // over: the queue was rebound after the card's profile check.
-    profileName: string | null
+    // The identity of the profile routing approved (`nativeAccess.profileKey`; null: not bound).
+    // A plan for another profile is not handed over: the queue was rebound after the card's
+    // profile check, or another account took the profile's title.
+    profileKey: string | null
   }
 >()
 
@@ -98,7 +102,7 @@ export function issueStartTicket(
   setName: string,
   isSuperseded: () => boolean = () => false,
   isStopped: () => boolean = () => false,
-  profileName: string | null = null,
+  profileKey: string | null = null,
 ): string {
   const now = Date.now()
   for (const [ticket, pending] of startTickets)
@@ -112,7 +116,7 @@ export function issueStartTicket(
     hasReachedTv: false,
     isSuperseded,
     isStopped,
-    profileName,
+    profileKey,
   })
   return ticket
 }
@@ -221,28 +225,28 @@ export function releaseStartTicket(ticket: string): void {
  */
 export function takeStartTicket(
   ticket: string,
-  planProfile: string | null = null,
+  planProfileKey: string | null = null,
 ): string | null {
-  const refusal = startTicketRefusal(ticket, planProfile)
+  const refusal = startTicketRefusal(ticket, planProfileKey)
   startTickets.delete(ticket)
   return refusal
 }
 
 /**
- * Why a session for `ticket`, playing as `planProfile`, must not be made or handed to the TV, or
+ * Why a session for `ticket`, playing as the profile `planProfileKey` names, must not be made or handed to the TV, or
  * null. Asked again after the queue's access is read, after the draw, and before the session is
- * written (`nativeTv.planForQueue`), so a withheld start writes no queue history and no session.
+ * written (`nativeTv.planForQueue`), so a withheld start writes no session.
  */
 export function startTicketRefusal(
   ticket: string,
-  planProfile: string | null,
+  planProfileKey: string | null,
 ): string | null {
   const pending = startTickets.get(ticket)
   if (!pending || pending.isStopped())
     return "This start was stopped from the QueuePilot web app."
   if (
-    pending.profileName != null &&
-    planProfile !== pending.profileName
+    pending.profileKey != null &&
+    planProfileKey !== pending.profileKey
   )
     return "This queue now plays as another profile. Start it again."
   return null
@@ -266,8 +270,9 @@ export type TvAppRoute =
   | {
       app: "queuepilot-tv"
       playsAs: string
-      // The profile the native API approved, as a native plan names it; the ticket is bound to it.
-      profileName: string
+      // The identity of the profile the native API approved (`nativeAccess.profileKey`); the
+      // ticket is bound to it.
+      profileKey: string
     }
   | { app: "plex"; reason: string }
 
@@ -342,8 +347,8 @@ export function queueRefusal(
 export function profileRoute(
   playsAs: plex.HomeUser,
   cardProfile: string | null,
-  // The native API's name for it (`QueueAccess.profileName`), as the TV's plan will name it.
-  profileName: string,
+  // Its identity (`nativeAccess.profileKeyOf`), which the ticket is bound to.
+  profileKey: string,
 ): TvAppRoute {
   const name = playsAs.name || playsAs.username || ""
   if (
@@ -356,7 +361,7 @@ export function profileRoute(
   return {
     app: "queuepilot-tv",
     playsAs: name,
-    profileName,
+    profileKey,
   }
 }
 
@@ -406,7 +411,6 @@ export async function routeStart(
     )
   let access: {
     profile: plex.HomeUser
-    profileName: string
   }
   try {
     // No device: the TV's own PIN check happens when the TV starts the queue. Everything else
@@ -420,7 +424,7 @@ export async function routeStart(
   return profileRoute(
     access.profile,
     request.cardProfile,
-    access.profileName,
+    profileKeyOf(access.profile),
   )
 }
 
@@ -441,8 +445,8 @@ export async function startInTvApp(
   isCancelled: () => boolean = () => false,
   // `stopMark()` when the start began, before its routing check.
   startMark: number = stopSequence,
-  // The profile routing approved (`TvAppRoute.profileName`); the ticket is bound to it.
-  profileName: string | null = null,
+  // The profile routing approved (`TvAppRoute.profileKey`); the ticket is bound to it.
+  profileKey: string | null = null,
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
 ): Promise<{ ok: boolean; error?: string }> {
   if (!SAFE_QUEUE_ID.test(setName))
@@ -478,7 +482,7 @@ export async function startInTvApp(
     setName,
     isCancelled,
     isStopped,
-    profileName,
+    profileKey,
   )
   const command = (shownTicket: string) => [
     "shell",

@@ -26,6 +26,7 @@ import {
   authorizeQueue,
   NativeRequestError,
   playsAsKey,
+  profileKeyOf,
   profileNameOf,
   queuePlayAs,
 } from "./nativeAccess.js"
@@ -445,12 +446,13 @@ export async function createNativePlan(
   start?: NativeStart | null,
   isRemoteStart = false,
   onScreen?: NativeOnScreen | null,
-  // Asked with the profile the queue plays as (null once the queue was rebound since its access
-  // was read): after that read, after the draw before the queue's history is written, and before
-  // the session is written. A reason throws `StartWithheldError`; only a seasonal reset that ran
-  // before the draw stays.
+  // Asked with the identity of the profile the queue plays as (`nativeAccess.profileKey`; null
+  // once the queue was rebound since its access was read): after that read, after the draw
+  // before the queue's history is written, and before the session is written. A reason throws
+  // `StartWithheldError` and writes no session; a seasonal reset or a history write that already
+  // began stays.
   withhold?: (
-    profileName: string | null,
+    profileKey: string | null,
     cfg: RoutingSetCfg,
   ) => string | null,
 ): Promise<NativePlanResponse> {
@@ -542,25 +544,35 @@ async function planForQueue(
   isRemoteStart = false,
   onScreen?: NativeOnScreen | null,
   withhold?: (
-    profileName: string | null,
+    profileKey: string | null,
     cfg: RoutingSetCfg,
   ) => string | null,
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
   // Asked with the queue's settings as saved now, since authorization read them before its Plex
-  // calls: here, before the queue's history is written, and before the session is. A queue
-  // rebound to another profile meanwhile is asked with no profile, so its start is withheld.
+  // calls: here, after the draw before the queue's history is written, and before the session
+  // is. A queue deleted meanwhile is unavailable. A queue rebound to another profile meanwhile
+  // is asked with no profile, so its start is withheld.
   const recheck = () => {
+    const saved = routing.loadSets()?.sets
+    if (saved && !saved[setId])
+      throw new Error("This queue is unavailable")
     if (!withhold) return
-    const current =
-      routing.loadSets()?.sets[setId] ?? queueAccess.cfg
+    const current = saved?.[setId] ?? queueAccess.cfg
     const withheld = withhold(
       playsAsKey(current) === playsAsKey(queueAccess.cfg)
-        ? queueAccess.profileName
+        ? profileKeyOf(queueAccess.profile)
         : null,
       current,
     )
     if (withheld) throw new StartWithheldError(withheld)
+  }
+  // A queue disabled or out of season since its access was read plays nothing more. The
+  // registry read awaits, so each later `recheck()` runs after it, next to its write.
+  const recheckAvailable = async () => {
+    const set = await sets.getSet(setId)
+    if (!set || !isSetAvailable(set))
+      throw new Error("This queue is unavailable")
   }
   recheck()
   const {
@@ -626,6 +638,7 @@ async function planForQueue(
     result = await draw(null)
   if (cfg.source === "queue") {
     // The draw waited on Plex: Stop may have been pressed meanwhile.
+    await recheckAvailable()
     recheck()
     await finished.applyQueueWriteSide(setId, cfg, result)
     if (!result.play.length && cfg.restart_when_exhausted)
@@ -813,6 +826,7 @@ async function planForQueue(
     })
   }
   const planLanguages = await languages
+  await recheckAvailable()
   // The last wait is over: nothing awaits between this check and the caller's handoff.
   recheck()
   const sessionKey = randomBytes(32).toString("base64url")

@@ -313,6 +313,7 @@ vi.mock("./queueItemAdd.js", () => ({
 }))
 
 import { drawRandom } from "./drawRandom.js"
+import { profileKey } from "./nativeAccess.js"
 import {
   clearShownSeeds,
   SHOWN_LINEUP_MS,
@@ -2191,13 +2192,20 @@ describe("a start sent by a card or the chooser", () => {
         setId: "watch",
         ticket: issueStartTicket("watch"),
       })
-    ).json()) as { profileName: string }
-    const bound = (profileName: string) =>
+    ).json()) as {
+      profileName: string
+      profileUuid: string | null
+    }
+    const approved = profileKey(
+      plan.profileUuid,
+      plan.profileName,
+    )
+    const bound = (key: string) =>
       issueStartTicket(
         "watch",
         () => false,
         () => false,
-        profileName,
+        key,
       )
     const resetsBefore =
       fixture.seasonalReset.mock.calls.length
@@ -2205,7 +2213,7 @@ describe("a start sent by a card or the chooser", () => {
       (
         await start({
           setId: "watch",
-          ticket: bound(plan.profileName),
+          ticket: bound(approved),
         })
       ).status,
     ).toBe(200)
@@ -2227,10 +2235,30 @@ describe("a start sent by a card or the chooser", () => {
       fixture.provider.buckets.mock.calls.length
     const rebound = await start({
       setId: "watch",
-      ticket: bound(`${plan.profileName}-before`),
+      ticket: bound(
+        profileKey(
+          plan.profileUuid,
+          `${plan.profileName}-before`,
+        ),
+      ),
     })
     expect(rebound.status).toBe(409)
     expect(await rebound.json()).toEqual({
+      error:
+        "This queue now plays as another profile. Start it again.",
+    })
+    // Another account took the approved profile's title: the same name, another account.
+    const retitled = await start({
+      setId: "watch",
+      ticket: bound(
+        profileKey(
+          "another-account-uuid",
+          plan.profileName,
+        ),
+      ),
+    })
+    expect(retitled.status).toBe(409)
+    expect(await retitled.json()).toEqual({
       error:
         "This queue now plays as another profile. Start it again.",
     })
@@ -2250,7 +2278,10 @@ describe("a start sent by a card or the chooser", () => {
         setId: "watch",
         ticket: issueStartTicket("watch"),
       })
-    ).json()) as { profileName: string }
+    ).json()) as {
+      profileName: string
+      profileUuid: string | null
+    }
     const saved = fixture.routing
     const rebound = {
       ...saved,
@@ -2288,7 +2319,7 @@ describe("a start sent by a card or the chooser", () => {
             "watch",
             () => false,
             () => false,
-            plan.profileName,
+            profileKey(plan.profileUuid, plan.profileName),
           ),
         })
         expect(refused.status).toBe(409)
@@ -2306,6 +2337,74 @@ describe("a start sent by a card or the chooser", () => {
     } finally {
       fixture.routing = saved
       fixture.duringAuthorization = null
+    }
+  })
+  test("a queue deleted or disabled while its TV start was made plays nothing", async () => {
+    const savedRouting = fixture.routing
+    const savedQueues = fixture.queues
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const writesBefore = fixture.writeSide.mock.calls.length
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    const disable = () => {
+      fixture.queues = savedQueues.map((queue) =>
+        queue.id === "watch"
+          ? { ...queue, enabled: false }
+          : queue,
+      )
+    }
+    const remove = () => {
+      const { watch: _removed, ...rest } = savedRouting
+      fixture.routing = rest
+    }
+    try {
+      // While the draw waits on Plex, and after the queue's history is written.
+      for (const [change, isDuringDraw] of [
+        [disable, true],
+        [remove, true],
+        [disable, false],
+        [remove, false],
+      ] as const) {
+        if (isDuringDraw)
+          fixture.provider.buckets.mockImplementationOnce(
+            async (...args: unknown[]) => {
+              change()
+              return draw?.(...args)
+            },
+          )
+        else
+          fixture.writeSide.mockImplementationOnce(
+            async () => {
+              change()
+            },
+          )
+        const refused = await start({
+          setId: "watch",
+          ticket: issueStartTicket("watch"),
+        })
+        expect(refused.status).not.toBe(200)
+        expect(await refused.json()).toMatchObject({
+          error: "This queue is unavailable",
+        })
+        fixture.routing = savedRouting
+        fixture.queues = savedQueues
+      }
+      // Only the two refusals after the history write wrote it.
+      expect(fixture.writeSide.mock.calls.length).toBe(
+        writesBefore + 2,
+      )
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.routing = savedRouting
+      fixture.queues = savedQueues
     }
   })
   test("a queue set to play only in Plex while its TV start waited is not made in the TV", async () => {
