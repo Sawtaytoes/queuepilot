@@ -198,7 +198,9 @@ export function playbackRoutes(): Hono {
       // after the person stopped it or the room went dark.
       if (act === "stop" || act === "power_off")
         withDevice(dev, () =>
-          tvAppStart.stopPendingStarts(dev),
+          tvAppStart.stopPendingStarts(dev, {
+            isEveryStart: !target,
+          }),
         )
       if (act === "power_off") {
         return withDevice(dev, async () => {

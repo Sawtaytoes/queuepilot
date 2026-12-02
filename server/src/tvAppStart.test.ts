@@ -790,7 +790,7 @@ describe("startInTvApp", () => {
     )
     expect(await pending).toEqual({ ok: true })
   })
-  test("an untargeted Stop in Cast mode leaves a start sent to a Shield alone", async () => {
+  test("a Stop for the Cast receiver leaves a start sent to a Shield alone", async () => {
     ctl.playbackMode = "cast"
     ctl.awake = false
     const pending = withDevice(otherShieldWithAdb, () =>
@@ -810,6 +810,26 @@ describe("startInTvApp", () => {
       ok: false,
       error: "the start was stopped",
     })
+  })
+  test("a Stop that names no player stops a start on any Shield, also while it routes, and never wakes it", async () => {
+    // The last sitting played on the default Shield; this start goes to another one, and the
+    // state the control reads can still name the default.
+    ctl.awake = false
+    const mark = stopMark()
+    stopPendingStarts(null, { isEveryStart: true })
+    expect(
+      await withDevice(otherShieldWithAdb, () =>
+        startInTvApp("holiday", () => false, mark),
+      ),
+    ).toEqual({ ok: false, error: "the start was stopped" })
+    expect(ctl.pressed).toEqual([])
+    expect(ctl.calls).toEqual([])
+    // A start after it is not stopped.
+    expect(
+      await withDevice(otherShieldWithAdb, () =>
+        startInTvApp("holiday"),
+      ),
+    ).toEqual({ ok: true })
   })
   test("Stop pressed before a start does not stop it", async () => {
     stopPendingStarts(null)

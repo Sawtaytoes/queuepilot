@@ -146,9 +146,11 @@ test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause d
     tvAppStart.stopPendingStarts,
   ).not.toHaveBeenCalled()
   await request("/control", { action: "stop" })
-  // For the player the control is for: a start on another TV goes on.
+  // A control that names no player is for the sitting being started, wherever it goes: the
+  // state can still name the last sitting's player.
   expect(tvAppStart.stopPendingStarts).toHaveBeenCalledWith(
     device,
+    { isEveryStart: true },
   )
   expect(
     tvAppStart.stopPendingStarts,
@@ -165,5 +167,16 @@ test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause d
     vi
       .mocked(playback.transport)
       .mock.invocationCallOrder.at(-1) ?? 0,
+  )
+})
+
+test("a Stop that names its player stops only the starts on that player", async () => {
+  await request("/control", {
+    action: "stop",
+    target: "den",
+  })
+  expect(tvAppStart.stopPendingStarts).toHaveBeenCalledWith(
+    device,
+    { isEveryStart: false },
   )
 })

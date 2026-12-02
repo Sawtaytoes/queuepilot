@@ -2156,6 +2156,8 @@ describe("a start sent by a card or the chooser", () => {
         () => false,
         profileName,
       )
+    const resetsBefore =
+      fixture.seasonalReset.mock.calls.length
     expect(
       (
         await start({
@@ -2164,6 +2166,10 @@ describe("a start sent by a card or the chooser", () => {
         })
       ).status,
     ).toBe(200)
+    // An accepted start runs the queue's seasonal reset; the refused one below must not.
+    expect(fixture.seasonalReset.mock.calls.length).toBe(
+      resetsBefore + 1,
+    )
     // Routing approved another profile; the queue was rebound before the TV posted.
     const sessions = () =>
       (
@@ -2191,6 +2197,9 @@ describe("a start sent by a card or the chooser", () => {
       drawsBefore,
     )
     expect(sessions()).toBe(sessionsBefore)
+    expect(fixture.seasonalReset.mock.calls.length).toBe(
+      resetsBefore + 1,
+    )
   })
   test("two requests with one ticket start one session", async () => {
     const ticket = issueStartTicket("watch")

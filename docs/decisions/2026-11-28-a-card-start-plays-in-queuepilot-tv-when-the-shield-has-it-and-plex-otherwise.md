@@ -105,7 +105,9 @@
    sends no intent, the server refuses its ticket from then on (a TV PIN retry among them), and
    a session being made for it is not handed to the TV, and a Shield asleep is not woken. A
    press for another player, including one on another port of the same host, stops no start on
-   this Shield. The registry's default entry is the ADB Shield, also when it has no Companion
+   this Shield. A press that names no player stops every start on its way: it is for the sitting
+   being started, and the state it would read the player from can still name the last sitting's
+   player. The registry's default entry is the ADB Shield, also when it has no Companion
    URI. Next is refused, because
    the app moves to its next item from its own controls. Only these buttons go to QueuePilot TV. The
    server's own commands are about a Plex sitting and stay on Plex: the stop after a

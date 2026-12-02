@@ -134,13 +134,24 @@ export function stopMark(): number {
   return stopSequence
 }
 
+/** The sequence number of the last Stop or Power Off that named no player. */
+let lastStopOfEvery = 0
+
 /**
  * Stops the starts on the Shield a web-app Stop or Power Off for `device` reaches. Called in that
- * device's scope. A command for a Cast receiver or another player stops nothing here.
+ * device's scope. A command for a Cast receiver or another player stops nothing here. A command
+ * that names no player stops every start on its way: it is for the sitting being started,
+ * wherever that goes, and the state it would read the player from can still name the last
+ * sitting's player.
  */
 export function stopPendingStarts(
   device: Device | null,
+  { isEveryStart = false }: { isEveryStart?: boolean } = {},
 ): void {
+  if (isEveryStart) {
+    lastStopOfEvery = ++stopSequence
+    return
+  }
   const target = adb.tvAppPlayerTarget(device)
   if (target)
     lastStops.set(shieldOf(target), ++stopSequence)
@@ -151,8 +162,9 @@ function isStoppedSince(
   mark: number,
 ): boolean {
   return (
-    target != null &&
-    (lastStops.get(shieldOf(target)) ?? 0) > mark
+    lastStopOfEvery > mark ||
+    (target != null &&
+      (lastStops.get(shieldOf(target)) ?? 0) > mark)
   )
 }
 
