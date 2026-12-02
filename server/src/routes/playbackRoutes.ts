@@ -22,6 +22,7 @@ import {
 import { isSetAvailable } from "../season.js"
 import * as sets from "../sets.js"
 import { lastNow } from "../sse.js"
+import * as tvAppStart from "../tvAppStart.js"
 import type { Device } from "../types.js"
 import { binaryResponse } from "./binaryResponse.js"
 import { readBody } from "./readBody.js"
@@ -193,6 +194,10 @@ export function playbackRoutes(): Hono {
       // A failed stop does NOT cancel the power-off: the owner pressed a button that says
       // end this, and a Shield that has already dropped off the network is the common way
       // the stop fails. The error is reported alongside so the toast can say what happened.
+      // A start still on its way to QueuePilot TV is stopped first, so it never opens the queue
+      // after the person stopped it or the room went dark.
+      if (act === "stop" || act === "power_off")
+        tvAppStart.stopPendingStarts()
       if (act === "power_off") {
         return withDevice(dev, async () => {
           const st = mqttc.lastState()

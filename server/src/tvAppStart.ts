@@ -108,6 +108,19 @@ export function issueStartTicket(
   return ticket
 }
 
+/**
+ * Counts the web app's Stop and Power Off presses. A start still waking the Shield or waiting
+ * for QueuePilot TV to come to the front when one arrives is stopped: it sends no intent, and
+ * its ticket is withdrawn unless the TV already posted it (that start is in the app, in front,
+ * and the press reaches it there as Home).
+ */
+let stopCount = 0
+
+/** Stops every start not yet in QueuePilot TV, for the web app's Stop and Power Off. */
+export function stopPendingStarts(): void {
+  stopCount += 1
+}
+
 /** Whether this server sent `ticket` for `setName`, and it has not expired or been used. */
 export function hasStartTicket(
   ticket: string,
@@ -123,7 +136,7 @@ export function hasStartTicket(
 /**
  * Holds a valid ticket for one session request. False when this server did not send it, it is
  * for another queue, it expired, another request holds it, or a newer start replaced its start
- * before the TV first posted it (that ticket is withdrawn, so a slow launch never plays it).
+ * before the TV first posted it (so a slow launch never plays it).
  */
 export function claimStartTicket(
   ticket: string,
@@ -136,10 +149,10 @@ export function claimStartTicket(
     !hasStartTicket(ticket, setName)
   )
     return false
-  if (!pending.hasReachedTv && pending.isSuperseded()) {
-    startTickets.delete(ticket)
+  // Kept, not deleted: the start's own poll withdraws it, and a missing ticket there means the
+  // TV took it.
+  if (!pending.hasReachedTv && pending.isSuperseded())
     return false
-  }
   pending.isClaimed = true
   pending.hasReachedTv = true
   return true
@@ -322,6 +335,10 @@ export async function startInTvApp(
       ok: false,
       error: "the queue id cannot be sent",
     }
+  const stopsBefore = stopCount
+  const isStopped = (): boolean => stopCount !== stopsBefore
+  const isCancelledOrStopped = (): boolean =>
+    isCancelled() || isStopped()
   if (!adb.connect())
     return {
       ok: false,
@@ -331,10 +348,18 @@ export async function startInTvApp(
     await adb.press("KEYCODE_WAKEUP")
     await sleep(1000)
   }
-  // A start replaced or cancelled during the wake must not open the queue on the TV.
-  if (isCancelled())
-    return { ok: false, error: "the start was cancelled" }
-  const ticket = issueStartTicket(setName, isCancelled)
+  // A start replaced, cancelled, or stopped during the wake must not open the queue on the TV.
+  if (isCancelledOrStopped())
+    return {
+      ok: false,
+      error: isStopped()
+        ? "the start was stopped"
+        : "the start was cancelled",
+    }
+  const ticket = issueStartTicket(
+    setName,
+    isCancelledOrStopped,
+  )
   const command = (shownTicket: string) => [
     "shell",
     "am",
@@ -377,10 +402,18 @@ export async function startInTvApp(
     left > 0;
     left = deadline - Date.now()
   ) {
-    // A newer start replaced this one: its ticket is refused already (claimStartTicket).
-    if (isCancelled()) {
-      withdrawStartTicket(ticket)
-      return { ok: false, error: "the start was cancelled" }
+    // A newer start replaced this one, or Stop was pressed: its ticket is refused already
+    // (claimStartTicket) unless the TV posted it.
+    if (isCancelledOrStopped()) {
+      if (!withdrawStartTicket(ticket) && isStopped())
+        // The TV took the start before Stop: it is in the app, where Stop reaches it as Home.
+        return { ok: true }
+      return {
+        ok: false,
+        error: isStopped()
+          ? "the start was stopped"
+          : "the start was cancelled",
+      }
     }
     // Each read and each pause is bounded by the time left, and a read that answers after the
     // deadline does not count, so a start the caller hears failed is one whose ticket was

@@ -85,21 +85,26 @@
    as its Resume card, draws as before. A queue
    locked on the TV asks for the TV PIN on the screen. The intent carries no token or unlock, so
    a remote start can do nothing that a person with the remote cannot.
-4. **The server keeps no sitting for a QueuePilot TV start.** It clears `SESSION` completely
-   (no set, profile, device, playQueue, or lineup) and disarms the resume and section watchers,
+4. **The server keeps no sitting for a QueuePilot TV start.** It clears `SESSION` (no set,
+   profile, playQueue, or lineup) and disarms the resume and section watchers,
    so advance, top-up, and the Plex completion watcher have nothing to extend or announce. The
    app owns and continues the queue. The state payload's `playback` is
    `{isDispatched: true, app: "queuepilot-tv", queue: <id>}`, never `played`, because the app may
    still ask for the TV PIN. The web app shows "Sent to QueuePilot TV", and
    `sensor.queuepilot_status` reads `sent`. The web app's Stop, Pause, and Play, and the stop
    before a power-off, still reach the queue: while QueuePilot TV is in front on the ADB player,
-   they go to it as remote keys instead of to Plex: Pause and Play as media keys, and Stop as
-   Home, which pauses a sitting the app keeps to resume and cancels a start still preparing or
-   asking for the TV PIN, so nothing starts behind a dark TV. Next is refused, because the app
-   moves to its next item from its own controls. Only these buttons go to QueuePilot TV. The
+   they go to it as remote keys instead of to Plex. Stop is Home, which pauses a sitting the app
+   keeps to resume and cancels a start still preparing or asking for the TV PIN, so nothing
+   starts behind a dark TV. Pause and Play are media keys, sent only while QueuePilot TV's
+   player owns the media buttons; at its Home or PIN prompt they are refused, because the key
+   would reach the app played before. With Cast as the default playback mode, an untargeted
+   command is for the Cast receiver and never goes to QueuePilot TV. Stop and Power Off also stop
+   a start still waking the Shield or waiting for the app to come to the front: it sends no
+   intent, and its ticket is withdrawn unless the TV already posted it. Next is refused, because
+   the app moves to its next item from its own controls. Only these buttons go to QueuePilot TV. The
    server's own commands are about a Plex sitting and stay on Plex: the stop after a
-   wrong-account check and the stop-at advance. The state keeps the player the start was sent
-   to (`deviceId`), so these reach that TV, also when it is not the default player. The web
+   wrong-account check and the stop-at advance. `SESSION.device` keeps the player the start was
+   sent to, and the state publishes it (`deviceId`), so these reach that TV, also when it is not the default player. The web
    app's Now playing bar, which sends them, shows only a sitting with Plex session telemetry,
    so it does not yet show a QueuePilot TV sitting; the TV's own controls and remote control
    it. Showing it in the web app is follow-up work.

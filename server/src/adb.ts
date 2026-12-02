@@ -6,7 +6,7 @@ import {
   adbTarget,
   deviceOperationCancelled,
 } from "./deviceScope.js"
-import { ADB_ENABLED } from "./env.js"
+import { ADB_ENABLED, PLAYBACK_MODE } from "./env.js"
 import {
   createModernPlexControl,
   isModernPlexActivity,
@@ -51,6 +51,21 @@ function usesModernUi(): boolean {
 export const TV_APP_PACKAGE =
   "dev.queuepilot.player.prototype"
 
+/** Whether QueuePilot TV's player owns the media buttons, from `dumpsys media_session`. */
+export function tvAppOwnsMediaButtons(
+  dump: string | null,
+): boolean {
+  return (dump || "")
+    .split("\n")
+    .some((line) =>
+      line
+        .trim()
+        .startsWith(
+          `Media button session is ${TV_APP_PACKAGE}/`,
+        ),
+    )
+}
+
 /** Whether `device` is the one player ADB is configured for (null: that player). */
 function isAdbPlayer(
   target: string,
@@ -84,6 +99,9 @@ export function tvAppPlayerCommand(
   const target = ADB_ENABLED ? adbTarget() : null
   if (
     !target ||
+    // With Cast as the default, an untargeted command is for the Cast receiver, which can be
+    // another TV than the Shield ADB reaches.
+    (!device && PLAYBACK_MODE !== "client") ||
     !isAdbPlayer(target, device) ||
     !legacy.connect()
   )
@@ -99,6 +117,18 @@ export function tvAppPlayerCommand(
       ok: false,
       error:
         "QueuePilot TV moves to its next item from its own controls",
+    }
+  // A media key reaches the app that owns the media buttons. QueuePilot TV owns them only while
+  // it has a player; at its Home or its PIN prompt the key would reach the app played before.
+  if (
+    verb !== "stop" &&
+    !tvAppOwnsMediaButtons(
+      legacy.run(["shell", "dumpsys media_session"]),
+    )
+  )
+    return {
+      ok: false,
+      error: "QueuePilot TV is not playing anything",
     }
   const output = legacy.run([
     "shell",

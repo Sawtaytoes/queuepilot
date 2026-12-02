@@ -31,9 +31,14 @@ vi.mock("../playback.js", () => ({
   stopPlayback: vi.fn(async () => true),
 }))
 
+vi.mock("../tvAppStart.js", () => ({
+  stopPendingStarts: vi.fn(),
+}))
+
 import { invalidateDeviceOperations } from "../deviceScope.js"
 import * as mqttc from "../mqttc.js"
 import * as playback from "../playback.js"
+import * as tvAppStart from "../tvAppStart.js"
 import { playbackRoutes } from "./playbackRoutes.js"
 
 const request = (path: string, body: unknown) =>
@@ -133,4 +138,28 @@ test("rejects unknown explicit start and control targets without changing a play
   ).toBe(400)
   expect(playback.transport).not.toHaveBeenCalled()
   expect(mqttc.play).not.toHaveBeenCalled()
+})
+
+test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause does not", async () => {
+  await request("/control", { action: "pause" })
+  expect(
+    tvAppStart.stopPendingStarts,
+  ).not.toHaveBeenCalled()
+  await request("/control", { action: "stop" })
+  expect(
+    tvAppStart.stopPendingStarts,
+  ).toHaveBeenCalledTimes(1)
+  await request("/control", { action: "power_off" })
+  expect(
+    tvAppStart.stopPendingStarts,
+  ).toHaveBeenCalledTimes(2)
+  // Before the stop itself, so a start that lands meanwhile cannot open the queue.
+  expect(
+    vi.mocked(tvAppStart.stopPendingStarts).mock
+      .invocationCallOrder[1],
+  ).toBeLessThan(
+    vi
+      .mocked(playback.transport)
+      .mock.invocationCallOrder.at(-1) ?? 0,
+  )
 })

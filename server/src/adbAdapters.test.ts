@@ -12,11 +12,15 @@ const ctl = vi.hoisted(() => ({
   onboarding: true,
   output: "",
   calls: [] as unknown[][],
+  playbackMode: "client",
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
   ADB_ENABLED: true,
   ADB_TARGET: "192.0.2.30:5555",
+  get PLAYBACK_MODE() {
+    return ctl.playbackMode
+  },
 }))
 vi.mock("./adbLegacy.js", () => ({
   foregroundActivity: () => ctl.activity,
@@ -64,6 +68,7 @@ import {
 
 beforeEach(() => {
   ctl.activity = ""
+  ctl.playbackMode = "client"
   ctl.connected = true
   ctl.onboarding = true
   ctl.output = ""
@@ -195,15 +200,22 @@ describe("Plex UI adapter routing", () => {
   test("sends the web app's transport to QueuePilot TV when it plays the queue", () => {
     ctl.activity =
       "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    ctl.output =
+      "  Media button session is dev.queuepilot.player.prototype/androidx.media3.session.id. (userId=0)"
     // Stop leaves the app: it pauses a sitting and cancels a start still preparing.
+    ctl.calls = []
+    expect(adb.tvAppPlayerCommand("stop")?.ok).toBe(true)
+    expect(ctl.calls).toEqual([
+      ["run", "shell", "input keyevent KEYCODE_HOME"],
+    ])
     for (const [verb, key] of [
-      ["stop", "KEYCODE_HOME"],
       ["pause", "KEYCODE_MEDIA_PAUSE"],
       ["play", "KEYCODE_MEDIA_PLAY"],
     ] as const) {
       ctl.calls = []
       expect(adb.tvAppPlayerCommand(verb)?.ok).toBe(true)
       expect(ctl.calls).toEqual([
+        ["run", "shell", "dumpsys media_session"],
         ["run", "shell", `input keyevent ${key}`],
       ])
     }
@@ -230,6 +242,32 @@ describe("Plex UI adapter routing", () => {
         default: false,
       }),
     ).toBeNull()
+    expect(ctl.calls).toEqual([])
+  })
+
+  test("sends no media key while QueuePilot TV is in front without a player", () => {
+    // At its Home or PIN prompt, the media buttons still belong to the app played before.
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    ctl.output =
+      "  Media button session is com.plexapp.android/native (userId=0)"
+    for (const verb of ["pause", "play"] as const) {
+      ctl.calls = []
+      expect(adb.tvAppPlayerCommand(verb)).toEqual({
+        ok: false,
+        error: "QueuePilot TV is not playing anything",
+      })
+      expect(ctl.calls).toEqual([
+        ["run", "shell", "dumpsys media_session"],
+      ])
+    }
+  })
+
+  test("with Cast as the default, an untargeted command never goes to QueuePilot TV on the ADB Shield", () => {
+    ctl.playbackMode = "cast"
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    expect(adb.tvAppPlayerCommand("stop")).toBeNull()
     expect(ctl.calls).toEqual([])
   })
 

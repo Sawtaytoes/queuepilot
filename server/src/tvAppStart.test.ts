@@ -104,6 +104,7 @@ import {
   releaseStartTicket,
   routeStart,
   startInTvApp,
+  stopPendingStarts,
   TV_APP_PACKAGE,
   TV_APP_QUEUE_EXTRA,
   TV_APP_START_ACTION,
@@ -579,6 +580,61 @@ describe("startInTvApp", () => {
       expect(Number(timeoutSec) * 1000).toBeCloseTo(
         started + 5000 - at,
       )
+  })
+  test("Stop during the wake sends no intent", async () => {
+    ctl.awake = false
+    const pending = startInTvApp("holiday")
+    stopPendingStarts()
+    expect(await pending).toEqual({
+      ok: false,
+      error: "the start was stopped",
+    })
+    expect(
+      ctl.calls.some((args) => args.includes("am")),
+    ).toBe(false)
+  })
+  test("Stop before the app comes to the front withdraws a ticket the TV has not posted", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(500)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      stopPendingStarts()
+      // The slow TV posts after Stop: refused, so the queue never starts after the stop.
+      expect(claimStartTicket(ticket, "holiday")).toBe(
+        false,
+      )
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await pending).toEqual({
+        ok: false,
+        error: "the start was stopped",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  test("Stop after the TV posted its ticket leaves the start to the app, where Stop is Home", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(500)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      releaseStartTicket(ticket)
+      stopPendingStarts()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await pending).toEqual({ ok: true })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  test("Stop pressed before a start does not stop it", async () => {
+    stopPendingStarts()
+    expect(await startInTvApp("holiday")).toEqual({
+      ok: true,
+    })
   })
   test("a start a newer one replaced before the TV posted its ticket never plays", async () => {
     ctl.staysBehind = true
