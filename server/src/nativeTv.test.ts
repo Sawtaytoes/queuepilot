@@ -2218,6 +2218,29 @@ describe("a rewatch queue started twice", () => {
       fixture.provider.buckets.mock.calls.at(-1)?.[0],
     ).toMatchObject({ lastMovieRk: "103" })
   })
+  test("another TV's late first report never replaces this TV's film", async () => {
+    const onTv = (deviceId: string) =>
+      createNativePlan(
+        "watch",
+        { proof: "fixture-profile", deviceId },
+        null,
+        true,
+      )
+    // TV A starts 102, but its "playing" waits in its outbox while it is offline.
+    const onA = await onTv("tv-a")
+    expect(onA.items[0]?.ratingKey).toBe("102")
+    // TV B plays 102, and its next scan plays 103.
+    await plays(await onTv("tv-b"))
+    const onB = await onTv("tv-b")
+    expect(onB.items[0]?.ratingKey).toBe("103")
+    await plays(onB)
+    // A's report of 102 arrives late; B's next scan still leaves out 103, which B plays.
+    await plays(onA)
+    await onTv("tv-b")
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "103" })
+  })
   test("a start the person makes on the TV draws as before", async () => {
     await plays(await card())
     // The Resume card on the TV's Home starts the queue with POST /api/native/sessions.

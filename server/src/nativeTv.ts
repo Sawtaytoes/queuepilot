@@ -107,6 +107,8 @@ export interface NativePlan {
   id: string
   /** A rewatch sitting: each film it starts playing is remembered (`lastRewatchPick`). */
   isRewatch?: boolean
+  /** A rewatch sitting's TV (`X-QueuePilot-Device`), whose last film `lastRewatchPick` keeps. */
+  rewatchDevice?: string
   /** Epoch ms. Absent on a plan written before 2026-10-22; read `expiresAt - 24h` then. */
   createdAt?: number
   setId: string
@@ -439,14 +441,17 @@ export async function createNativePlan(
   )
 }
 /**
- * The film each rewatch queue last started playing. A new sitting has no previous plan to name
- * its last film, so this keeps a second card scan from drawing the film that is still playing,
- * as `SESSION.lastMovieRk` does on the Plex path. It is remembered when a film first reports
- * "playing" (`nativeEvent`), not when a plan is made: the TV plays only its newest start, so a
- * superseded or failed start, which never plays, never replaces it, whatever order the requests
- * arrived in. In memory, like `SESSION.lastMovieRk`.
+ * The film each rewatch queue last started playing on each TV. A new sitting has no previous
+ * plan to name its last film, so this keeps a second card scan from drawing the film that is
+ * still playing, as `SESSION.lastMovieRk` does on the Plex path. It is remembered when a film
+ * first reports "playing" (`nativeEvent`), not when a plan is made: the TV plays only its newest
+ * start, so a superseded or failed start, which never plays, never replaces it, whatever order
+ * the requests arrived in. Kept per TV, so another TV's report, which can arrive late from its
+ * outbox, never replaces this TV's film. In memory, like `SESSION.lastMovieRk`.
  */
 const lastRewatchPick = new Map<string, string>()
+const rewatchKey = (setId: string, deviceId: string) =>
+  `${setId}\n${deviceId}`
 /**
  * When each sitting's item (`<session id>:<index>`) first reported "playing". The plan's
  * `startedPositions` is saved only after the Plex calls succeed, so a retry of a "playing" whose
@@ -507,7 +512,9 @@ async function planForQueue(
   const remembered =
     previous || !isRemoteStart
       ? null
-      : (lastRewatchPick.get(setId) ?? null)
+      : (lastRewatchPick.get(
+          rewatchKey(setId, device?.deviceId ?? ""),
+        ) ?? null)
   // A first start draws under the seed this TV's full queue showed, if one is fresh, so it
   // plays what the page showed when nothing has changed since: Continue plays Up next, and a
   // start from a chosen item plays the window and the rest of the lineup the row showed
@@ -674,7 +681,15 @@ async function planForQueue(
     startedPositions: [],
     // Its films are remembered as they start playing (nativeEvent): a start that fails or never
     // plays keeps the film that last played.
-    ...(result.isRewatch ? { isRewatch: true } : {}),
+    ...(result.isRewatch
+      ? {
+          isRewatch: true,
+          rewatchDevice:
+            device?.deviceId ??
+            previous?.rewatchDevice ??
+            "",
+        }
+      : {}),
     binding: {
       ...binding,
       allowed_ratings: binding.allowed_ratings
@@ -840,7 +855,7 @@ export async function nativeEvent(
         isFirstPlaying(id, event.index)
       )
         lastRewatchPick.set(
-          plan.setId,
+          rewatchKey(plan.setId, plan.rewatchDevice ?? ""),
           String(item.ratingKey),
         )
       const access = await grantForPlan(
