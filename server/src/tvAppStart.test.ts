@@ -7,6 +7,7 @@ import {
 } from "vitest"
 
 const ctl = vi.hoisted(() => ({
+  playbackMode: "client",
   connected: true,
   awake: true as boolean | null,
   resolveOutput: "" as string | null,
@@ -34,6 +35,9 @@ vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
   ADB_ENABLED: true,
   ADB_TARGET: "192.0.2.30:5555",
+  get PLAYBACK_MODE() {
+    return ctl.playbackMode
+  },
   TV_APP_START: true,
 }))
 vi.mock("./adb.js", () => ({
@@ -90,6 +94,7 @@ vi.mock("./providers/index.js", () => ({
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { withDevice } from "./deviceScope.js"
 import { loadSets } from "./engine/routing.js"
 import {
   claimStartTicket,
@@ -107,7 +112,7 @@ import {
   TV_APP_TICKET_EXTRA,
   takeStartTicket,
 } from "./tvAppStart.js"
-import type { RoutingSetCfg } from "./types.js"
+import type { Device, RoutingSetCfg } from "./types.js"
 
 const owner = {
   id: 1,
@@ -140,6 +145,17 @@ const secondPlexServer = {
   enabled: true,
   providers: [{ provider: "library-two", library: "1" }],
 } as unknown as RoutingSetCfg
+const castReceiver = {
+  id: "den",
+  name: "Den",
+  mode: "cast",
+} as unknown as Device
+const otherShield = {
+  id: "den",
+  name: "Den",
+  mode: "client",
+  uri: "http://192.0.2.40:32500",
+} as unknown as Device
 const request = (
   overrides: Partial<Parameters<typeof queueRefusal>[0]>,
 ): Parameters<typeof queueRefusal>[0] => ({
@@ -148,11 +164,13 @@ const request = (
   isAuto: false,
   only: null,
   cardProfile: null,
+  target: null,
   ...overrides,
 })
 const resolved = `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${TV_APP_PACKAGE}/${TV_APP_START_ENTRY}\n`
 
 beforeEach(() => {
+  ctl.playbackMode = "client"
   ctl.connected = true
   ctl.awake = true
   ctl.resolveOutput = resolved
@@ -201,6 +219,19 @@ describe("which starts QueuePilot TV can take", () => {
           power_off_when_done: true,
         } as unknown as RoutingSetCfg,
       },
+    ],
+    [
+      "a queue that picks an audio language",
+      {
+        cfg: {
+          ...gated,
+          audio_language: "jpn",
+        } as unknown as RoutingSetCfg,
+      },
+    ],
+    [
+      "a start sent to a Cast receiver",
+      { target: { ...castReceiver } },
     ],
     ["an id a shell would read", { setName: "a;reboot" }],
     ["an id with a space", { setName: "a b" }],
@@ -347,6 +378,22 @@ describe("routeStart asks the Shield, then the native API", () => {
       expect(ctl.authorized).toEqual([])
     },
   )
+  test("with Cast as the default playback, an untargeted start stays on Plex", async () => {
+    // The Cast receiver can be another TV than the Shield ADB reaches.
+    ctl.playbackMode = "cast"
+    expect((await routeStart(request({}))).app).toBe("plex")
+    expect(ctl.calls).toEqual([])
+    expect(ctl.authorized).toEqual([])
+  })
+  test("a start sent to another player than the Shield ADB reaches stays on Plex", async () => {
+    // A session start runs in its player's device scope, as here.
+    const route = await withDevice(otherShield, () =>
+      routeStart(request({ target: otherShield })),
+    )
+    expect(route.app).toBe("plex")
+    expect(ctl.calls).toEqual([])
+    expect(ctl.authorized).toEqual([])
+  })
   test("a build that would drop the start ticket keeps Plex", async () => {
     ctl.hasTicketCategory = false
     expect((await routeStart(request({}))).app).toBe("plex")

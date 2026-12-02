@@ -476,12 +476,17 @@ async function startSessionOnDevice(
   if (!required && !isAuto) required = cardProfile
 
   if (!isAuto) {
+    const target =
+      typeof payload.target === "object"
+        ? (payload.target ?? null)
+        : null
     const route = await tvAppStart.routeStart({
       setName,
       cfg,
       isAuto,
       only,
       cardProfile,
+      target,
     })
     if (isSuperseded()) return { cancelled: true }
     if (route.app === "queuepilot-tv")
@@ -490,9 +495,7 @@ async function startSessionOnDevice(
         cfg,
         route.playsAs,
         isSuperseded,
-        typeof payload.target === "object"
-          ? (payload.target ?? null)
-          : null,
+        target,
       )
     console.log(
       `[session] ${setName}: playing in Plex (${route.reason})`,

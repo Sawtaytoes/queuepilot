@@ -14,7 +14,12 @@
    - `set: "auto"` stays on Plex: it reads the profile Plex is signed into. A web
      "play this entry" (`only`) also stays on Plex, and so does a queue set to power the room
      off when done: that announcement comes from the Plex sitting (`finished.ts`), which a
-     QueuePilot TV start does not have.
+     QueuePilot TV start does not have. A queue with an `audio_language` stays on Plex too:
+     the Plex path selects that audio stream before it plays, and QueuePilot TV does not yet.
+   - The start must go to a Plex client player. A start whose player is a Cast receiver, or
+     whose default playback mode is Cast, stays on Plex: the receiver can be another TV than
+     the Shield ADB reaches. A start sent to another player than that Shield stays on Plex,
+     because the capability check below asks the start's own player.
    - Every provider of the queue must be of kind `plex`, as `authorizeQueue` requires. The kind
      decides, not the provider id: a provider under another id that is of kind `plex` qualifies.
      QueuePilot TV plays no other kind.
@@ -91,7 +96,9 @@
    they go to it as remote keys instead of to Plex: Pause and Play as media keys, and Stop as
    Home, which pauses a sitting the app keeps to resume and cancels a start still preparing or
    asking for the TV PIN, so nothing starts behind a dark TV. Next is refused, because the app
-   moves to its next item from its own controls. The state keeps the player the start was sent
+   moves to its next item from its own controls. Only these buttons go to QueuePilot TV. The
+   server's own commands are about a Plex sitting and stay on Plex: the stop after a
+   wrong-account check and the stop-at advance. The state keeps the player the start was sent
    to (`deviceId`), so these reach that TV, also when it is not the default player. The web
    app's Now playing bar, which sends them, shows only a sitting with Plex session telemetry,
    so it does not yet show a QueuePilot TV sitting; the TV's own controls and remote control

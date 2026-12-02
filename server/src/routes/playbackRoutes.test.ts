@@ -54,6 +54,7 @@ test("routes omitted control targets to the active sitting, including seek and p
   expect(playback.transport).toHaveBeenCalledWith(
     "pause",
     device,
+    { isViewerCommand: true },
   )
   await request("/control", {
     action: "seek",
@@ -66,6 +67,7 @@ test("routes omitted control targets to the active sitting, including seek and p
   expect(playback.transport).toHaveBeenCalledWith(
     "stop",
     device,
+    { isViewerCommand: true },
   )
   expect(mqttc.endActivity).toHaveBeenCalledWith(
     expect.objectContaining({ target: "den" }),

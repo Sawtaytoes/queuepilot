@@ -6,7 +6,9 @@
  *
  *  1. **Only a named Plex queue.** `set: "auto"` reads the profile Plex is signed into, and a
  *     web "play this entry" names an entry the TV's start does not take, so both stay on Plex.
- *     QueuePilot TV plays Plex-provider queues only.
+ *     QueuePilot TV plays Plex-provider queues only. A queue that powers the room off when done
+ *     or picks an audio language stays on Plex, which does both. So does a start to a Cast
+ *     receiver, which can be another TV than the Shield ADB reaches.
  *  2. **Only on a Shield whose QueuePilot TV build accepts a remote start.** Asked of Android
  *     itself (`cmd package resolve-activity` for the start action), so an older build that would
  *     only open its Home screen is never sent one. The action must resolve to the app's
@@ -27,12 +29,16 @@
 import { randomUUID } from "node:crypto"
 import * as adb from "./adb.js"
 import { adbTarget } from "./deviceScope.js"
-import { ADB_ENABLED, TV_APP_START } from "./env.js"
+import {
+  ADB_ENABLED,
+  PLAYBACK_MODE,
+  TV_APP_START,
+} from "./env.js"
 import { authorizeQueue } from "./nativeAccess.js"
 import type * as plex from "./plex.js"
 import { providerIdForSet } from "./providers/blocks.js"
 import { providerFor } from "./providers/index.js"
-import type { RoutingSetCfg } from "./types.js"
+import type { Device, RoutingSetCfg } from "./types.js"
 
 export const TV_APP_PACKAGE = adb.TV_APP_PACKAGE
 export const TV_APP_START_ACTION =
@@ -174,6 +180,8 @@ export interface TvAppStartRequest {
   isAuto: boolean
   only: string | null
   cardProfile: string | null
+  /** The player the start goes to (null: the default one). */
+  target: Device | null
 }
 
 const plexRoute = (reason: string): TvAppRoute => ({
@@ -192,6 +200,12 @@ export function queueRefusal(
   // Its end is announced from the Plex sitting (finished.ts), which a QueuePilot TV start has not.
   if (request.cfg.power_off_when_done)
     return "the queue powers the room off when done, which only the Plex path announces"
+  // The Plex path selects the queue's audio stream before it plays; QueuePilot TV does not yet.
+  if (request.cfg.audio_language)
+    return "the queue picks an audio language, which only the Plex path applies"
+  // A Cast start goes to a receiver that can be another TV than the Shield ADB reaches.
+  if ((request.target?.mode || PLAYBACK_MODE) !== "client")
+    return "the start goes to a Cast receiver, and QueuePilot TV starts only on a Plex client player"
   if (!SAFE_QUEUE_ID.test(request.setName))
     return "the queue id has characters a remote start does not send"
   let kind: string | undefined

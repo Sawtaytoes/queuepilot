@@ -200,6 +200,7 @@ export function playbackRoutes(): Hono {
           const stopped = await playback.transport(
             "stop",
             dev,
+            { isViewerCommand: true },
           )
           if (deviceOperationCancelled())
             return context.json(
@@ -232,6 +233,7 @@ export function playbackRoutes(): Hono {
       const transportResult = await playback.transport(
         act,
         dev,
+        { isViewerCommand: true },
       )
       return transportResult.ok
         ? context.json({ ok: true })

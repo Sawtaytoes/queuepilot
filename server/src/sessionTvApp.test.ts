@@ -8,6 +8,8 @@ const ctl = vi.hoisted(() => ({
   started: { ok: true } as { ok: boolean; error?: string },
   requests: [] as unknown[],
   starts: [] as string[],
+  // The `isSuperseded` callback each start handed the TV app.
+  supersededChecks: [] as (() => boolean)[],
   plexOpened: 0,
   buckets: 0,
   states: [] as Record<string, unknown>[],
@@ -44,6 +46,7 @@ vi.mock("./engine/routing.js", () => ({
   channelFor: () => null,
 }))
 vi.mock("./adb.js", () => ({
+  TV_APP_PACKAGE: "dev.queuepilot.player.prototype",
   ensurePlexOpen: async () => {
     ctl.plexOpened += 1
     ctl.steps.push("open Plex")
@@ -72,8 +75,12 @@ vi.mock("./tvAppStart.js", () => ({
     ctl.requests.push(request)
     return ctl.route
   },
-  startInTvApp: async (setName: string) => {
+  startInTvApp: async (
+    setName: string,
+    isSuperseded: () => boolean,
+  ) => {
     ctl.starts.push(setName)
+    ctl.supersededChecks.push(isSuperseded)
     return ctl.started
   },
 }))
@@ -104,6 +111,7 @@ beforeEach(() => {
   ctl.started = { ok: true }
   ctl.requests = []
   ctl.starts = []
+  ctl.supersededChecks = []
   ctl.plexOpened = 0
   ctl.buckets = 0
   ctl.states = []
@@ -146,6 +154,7 @@ test("a card for a queue QueuePilot TV plays starts there, and never opens Plex"
       isAuto: false,
       only: null,
       cardProfile: "Older Kids",
+      target: null,
     },
   ])
   expect(ctl.starts).toEqual(["holiday"])
@@ -184,12 +193,42 @@ test("the handoff keeps the player it was sent to, so the web app's controls rea
       target: den,
     }),
   ).toMatchObject({ ok: true })
+  // The route is chosen for that player: a Cast receiver or another TV stays on Plex.
+  expect(ctl.requests).toEqual([
+    expect.objectContaining({ target: den }),
+  ])
   expect(SESSION.device).toEqual(den)
   expect(ctl.states.at(-1)).toMatchObject({
     deviceId: "den",
     playback: { app: "queuepilot-tv" },
     set: null,
   })
+})
+
+test("a newer start makes the TV refuse the replaced start's unposted ticket", async () => {
+  const tickets = await vi.importActual<
+    typeof import("./tvAppStart.js")
+  >("./tvAppStart.js")
+  await startSession({
+    set: "holiday",
+    profile: "Older Kids",
+  })
+  const [isFirstSuperseded] = ctl.supersededChecks
+  // The ticket the TV app would bring back, issued with the callback the session handed it.
+  const ticket = tickets.issueStartTicket(
+    "holiday",
+    isFirstSuperseded,
+  )
+  expect(isFirstSuperseded?.()).toBe(false)
+  await startSession({
+    set: "holiday",
+    profile: "Older Kids",
+  })
+  expect(isFirstSuperseded?.()).toBe(true)
+  // The replaced start's TV session arrives late and is refused.
+  expect(tickets.claimStartTicket(ticket, "holiday")).toBe(
+    false,
+  )
 })
 
 test("a start the TV app refused is a stated error, not a silent Plex play", async () => {

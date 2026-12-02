@@ -2368,8 +2368,11 @@ describe("a rewatch queue started twice", () => {
   })
   test("a start the person makes on the TV draws as before", async () => {
     await plays(await card())
-    // The Resume card on the TV's Home starts the queue with POST /api/native/sessions.
-    await createNativePlan("watch", "fixture-profile")
+    // The Resume card on the same TV's Home starts the queue with POST /api/native/sessions.
+    await createNativePlan("watch", {
+      proof: "fixture-profile",
+      deviceId: "tv-a",
+    })
     expect(
       fixture.provider.buckets.mock.calls[1]?.[0],
     ).toMatchObject({ lastMovieRk: null })
