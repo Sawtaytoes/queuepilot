@@ -426,11 +426,18 @@ async function grantForPlan(
  * not start the film that is still playing, but a person who chooses the queue on the TV, such as
  * its Resume card, gets the draw they had before this rule.
  */
+/** The sitting item a TV has on its screen when a remote start reaches it. */
+export interface NativeOnScreen {
+  sessionId: string
+  index: number
+}
+
 export async function createNativePlan(
   setId: string,
   caller: NativeCaller | string,
   start?: NativeStart | null,
   isRemoteStart = false,
+  onScreen?: NativeOnScreen | null,
 ): Promise<NativePlanResponse> {
   return planForQueue(
     setId,
@@ -438,7 +445,36 @@ export async function createNativePlan(
     undefined,
     start,
     isRemoteStart,
+    onScreen,
   )
+}
+
+/**
+ * The film a TV says it has on its screen, from the rewatch sitting the server made for that
+ * TV and queue, or null. It needs no "playing" report, so it holds while the TV's reports cannot
+ * reach the server. Anything else (another queue, another TV, an expired sitting, an index the
+ * sitting does not have) names nothing.
+ */
+function filmOnScreen(
+  setId: string,
+  deviceId: string,
+  onScreen: NativeOnScreen | null | undefined,
+): string | null {
+  if (!onScreen) return null
+  const row = prepareChecked<{ data: string }>(
+    bookOfRecord(),
+    "SELECT data FROM native_tv_sessions WHERE id=:id",
+  ).get({ id: onScreen.sessionId })
+  if (!row) return null
+  const plan = JSON.parse(row.data) as NativePlan
+  const item = plan.items[onScreen.index]
+  return plan.setId === setId &&
+    plan.isRewatch &&
+    (plan.rewatchDevice ?? "") === deviceId &&
+    plan.expiresAt > Date.now() &&
+    item
+    ? String(item.ratingKey)
+    : null
 }
 /**
  * The film each rewatch queue last started playing on each TV. A new sitting has no previous
@@ -488,6 +524,7 @@ async function planForQueue(
   previous?: NativePlan,
   start?: NativeStart | null,
   isRemoteStart = false,
+  onScreen?: NativeOnScreen | null,
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
   const {
@@ -509,12 +546,19 @@ async function planForQueue(
   const token = home.token
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
+  // The film the TV has on its screen, else the film it last reported playing.
   const remembered =
     previous || !isRemoteStart
       ? null
-      : (lastRewatchPick.get(
+      : (filmOnScreen(
+          setId,
+          device?.deviceId ?? "",
+          onScreen,
+        ) ??
+        lastRewatchPick.get(
           rewatchKey(setId, device?.deviceId ?? ""),
-        ) ?? null)
+        ) ??
+        null)
   // A first start draws under the seed this TV's full queue showed, if one is fresh, so it
   // plays what the page showed when nothing has changed since: Continue plays Up next, and a
   // start from a chosen item plays the window and the rest of the lineup the row showed

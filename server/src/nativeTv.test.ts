@@ -2057,6 +2057,49 @@ describe("a start sent by a card or the chooser", () => {
       isForeignStart: true,
     })
   })
+  test("passes the item the TV has on its screen, and ignores a malformed one", async () => {
+    _resetLastRewatchPicks()
+    fixture.provider.buckets.mockImplementation(
+      async ({
+        lastMovieRk,
+      }: {
+        lastMovieRk?: string | null
+      }) => ({
+        play: [
+          { ratingKey: "102", title: "The signal" },
+          { ratingKey: "103", title: "The return" },
+        ]
+          .filter((item) => item.ratingKey !== lastMovieRk)
+          .slice(0, 1),
+        led: [],
+        isRewatch: true,
+      }),
+    )
+    const first = (await (
+      await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+    ).json()) as { id: string }
+    const onScreen = { sessionId: first.id, index: 0 }
+    for (const [sent, lastMovieRk] of [
+      [{ ...onScreen, index: -1 }, null],
+      [onScreen, "102"],
+    ] as const) {
+      expect(
+        (
+          await start({
+            setId: "watch",
+            ticket: issueStartTicket("watch"),
+            onScreen: sent,
+          })
+        ).status,
+      ).toBe(200)
+      expect(
+        fixture.provider.buckets.mock.calls.at(-1)?.[0],
+      ).toMatchObject({ lastMovieRk })
+    }
+  })
   test("two requests with one ticket start one session", async () => {
     const ticket = issueStartTicket("watch")
     const statuses = (
@@ -2240,6 +2283,47 @@ describe("a rewatch queue started twice", () => {
     expect(
       fixture.provider.buckets.mock.calls.at(-1)?.[0],
     ).toMatchObject({ lastMovieRk: "103" })
+  })
+  test("the film the TV has on its screen is left out even when its reports never arrive", async () => {
+    const first = await card()
+    expect(first.items[0]?.ratingKey).toBe("102")
+    // No "playing" reaches the server; the TV names the sitting item it shows.
+    const second = await createNativePlan(
+      "watch",
+      "fixture-profile",
+      null,
+      true,
+      { sessionId: first.id, index: 0 },
+    )
+    expect(second.items[0]?.ratingKey).toBe("103")
+  })
+  test("an on-screen item of another queue, another TV, or a missing index names nothing", async () => {
+    const first = await card()
+    for (const [caller, onScreen] of [
+      [
+        { proof: "fixture-profile", deviceId: "tv-b" },
+        { sessionId: first.id, index: 0 },
+      ],
+      [
+        "fixture-profile",
+        { sessionId: first.id, index: 5 },
+      ],
+      [
+        "fixture-profile",
+        { sessionId: "no-such-session", index: 0 },
+      ],
+    ] as const) {
+      await createNativePlan(
+        "watch",
+        caller,
+        null,
+        true,
+        onScreen,
+      )
+      expect(
+        fixture.provider.buckets.mock.calls.at(-1)?.[0],
+      ).toMatchObject({ lastMovieRk: null })
+    }
   })
   test("a start the person makes on the TV draws as before", async () => {
     await plays(await card())

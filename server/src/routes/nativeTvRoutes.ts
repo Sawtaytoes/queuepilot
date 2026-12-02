@@ -13,6 +13,7 @@ import {
   createNativePlan,
   type NativeCaller,
   type NativeEvent,
+  type NativeOnScreen,
   nativeAddToQueue,
   nativeAvatar,
   nativeEvent,
@@ -157,6 +158,22 @@ export function nativeTvRoutes(): Hono {
   // A start from a card or the chooser comes to its own route with this server's one-time
   // ticket (tvAppStart.ts). A server without the route answers 404, so a TV connected to
   // another QueuePilot server, of any version, never plays that server's queue of the same id.
+  // A remote start's `onScreen` names the sitting item the TV shows; a malformed one names nothing.
+  const onScreenFrom = (
+    value: unknown,
+  ): NativeOnScreen | null => {
+    const { sessionId, index } = (value ?? {}) as {
+      sessionId?: unknown
+      index?: unknown
+    }
+    return typeof sessionId === "string" &&
+      sessionId.length > 0 &&
+      sessionId.length <= 64 &&
+      Number.isInteger(index) &&
+      (index as number) >= 0
+      ? { sessionId, index: index as number }
+      : null
+  }
   const startSession =
     (isRemoteStart: boolean) =>
     async (context: Context) => {
@@ -198,6 +215,9 @@ export function nativeTvRoutes(): Hono {
           { ...callerOf(context), proof },
           start,
           isRemoteStart,
+          isRemoteStart
+            ? onScreenFrom(body.onScreen)
+            : null,
         )
         if (ticket != null) takeStartTicket(ticket)
         return context.json(plan)
