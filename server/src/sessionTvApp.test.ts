@@ -20,6 +20,7 @@ const ctl = vi.hoisted(() => ({
   supersededChecks: [] as (() => boolean)[],
   stopMarks: [] as number[],
   boundProfiles: [] as string[],
+  deviceDuringDispatch: [] as unknown[],
   routing: [] as string[],
   plexOpened: 0,
   buckets: 0,
@@ -98,6 +99,10 @@ vi.mock("./tvAppStart.js", () => ({
     profileName: string,
   ) => {
     ctl.starts.push(setName)
+    // What a Stop with no target resolves to during the dispatch.
+    ctl.deviceDuringDispatch.push(
+      ctl.states.at(-1)?.deviceId ?? null,
+    )
     ctl.stopMarks.push(stopMark)
     ctl.boundProfiles.push(profileName)
     ctl.supersededChecks.push(isSuperseded)
@@ -135,6 +140,7 @@ beforeEach(() => {
   ctl.supersededChecks = []
   ctl.stopMarks = []
   ctl.boundProfiles = []
+  ctl.deviceDuringDispatch = []
   ctl.routing = []
   ctl.plexOpened = 0
   ctl.buckets = 0
@@ -216,6 +222,12 @@ test("the handoff keeps the player it was sent to, so the web app's controls rea
     mode: "client",
     default: false,
   }
+  // The last sitting played on another player.
+  SESSION.device = {
+    ...den,
+    id: "living",
+    name: "Living Room TV",
+  }
   expect(
     await startSession({
       set: "holiday",
@@ -223,6 +235,9 @@ test("the handoff keeps the player it was sent to, so the web app's controls rea
       target: den,
     }),
   ).toMatchObject({ ok: true })
+  // While the start is on its way, the state already names this player, so a Stop with no
+  // target stops this start, not one on the player the last sitting used.
+  expect(ctl.deviceDuringDispatch).toEqual(["den"])
   // The route is chosen for that player: a Cast receiver or another TV stays on Plex.
   expect(ctl.requests).toEqual([
     expect.objectContaining({ target: den }),

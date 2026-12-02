@@ -729,16 +729,37 @@ describe("startInTvApp", () => {
     }
   })
   test("Stop for a TV on another port of the same host leaves this start alone", async () => {
-    const samePortTwo = {
-      ...(otherShieldWithAdb as object),
+    // Two TVs behind one host, each reached through its own ADB port and Companion host match.
+    const portTwo = {
+      id: "den",
+      name: "Den",
+      mode: "client",
+      uri: "http://192.0.2.30:32500",
       adbTarget: "192.0.2.30:5556",
     } as unknown as Device
+    const portThree = {
+      ...(portTwo as object),
+      id: "office",
+      adbTarget: "192.0.2.30:5557",
+    } as unknown as Device
     ctl.awake = false
-    const pending = startInTvApp("holiday")
-    withDevice(samePortTwo, () =>
-      stopPendingStarts(samePortTwo),
+    const onTwo = withDevice(portTwo, () =>
+      startInTvApp("holiday"),
     )
-    expect(await pending).toEqual({ ok: true })
+    withDevice(portThree, () =>
+      stopPendingStarts(portThree),
+    )
+    expect(await onTwo).toEqual({ ok: true })
+    // A Stop for that port stops a start there.
+    ctl.foreground = ""
+    const again = withDevice(portTwo, () =>
+      startInTvApp("holiday"),
+    )
+    withDevice(portTwo, () => stopPendingStarts(portTwo))
+    expect(await again).toEqual({
+      ok: false,
+      error: "the start was stopped",
+    })
   })
   test("a ticket is bound to the profile routing approved", () => {
     const ticket = issueStartTicket(

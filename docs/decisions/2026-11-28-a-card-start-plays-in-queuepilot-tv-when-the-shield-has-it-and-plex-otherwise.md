@@ -63,7 +63,8 @@
    minutes. A request claims the ticket before any wait, so two requests with one ticket start
    one session; a refusal such as the TV PIN's 423 returns it for the retry, and a session uses
    it up. The ticket is bound to the profile routing approved: if the queue is rebound to another
-   profile before the TV posts it, the session is not handed over. When the app is not in front five seconds after the intent, the server withdraws a
+   profile before the TV posts it, the start is refused before the queue or its history is
+   written. When the app is not in front five seconds after the intent, the server withdraws a
    ticket the TV has never posted and reports the start as failed, so a slow launch never plays
    it later; a ticket the TV has posted, including one waiting for the TV PIN, counts as started.
    A start that a newer start replaces before the TV posts its ticket is refused the same way,
@@ -109,7 +110,7 @@
    the app moves to its next item from its own controls. Only these buttons go to QueuePilot TV. The
    server's own commands are about a Plex sitting and stay on Plex: the stop after a
    wrong-account check and the stop-at advance. `SESSION.device` keeps the player the start was
-   sent to, and the state publishes it (`deviceId`), so these reach that TV, also when it is not the default player. The web
+   sent to, from before the dispatch, and the state publishes it (`deviceId`), so these reach that TV, also when it is not the default player. The web
    app's Now playing bar, which sends them, shows only a sitting with Plex session telemetry,
    so it does not yet show a QueuePilot TV sitting; the TV's own controls and remote control
    it. Showing it in the web app is follow-up work.

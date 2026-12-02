@@ -211,8 +211,21 @@ export function takeStartTicket(
   ticket: string,
   planProfile: string | null = null,
 ): string | null {
-  const pending = startTickets.get(ticket)
+  const refusal = startTicketRefusal(ticket, planProfile)
   startTickets.delete(ticket)
+  return refusal
+}
+
+/**
+ * Why a session for `ticket`, playing as `planProfile`, must not be made or handed to the TV, or
+ * null. Asked again right after the queue's access is read and before anything is written, so a
+ * withheld start changes no queue or history.
+ */
+export function startTicketRefusal(
+  ticket: string,
+  planProfile: string | null,
+): string | null {
+  const pending = startTickets.get(ticket)
   if (!pending || pending.isStopped())
     return "This start was stopped from the QueuePilot web app."
   if (

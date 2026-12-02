@@ -2165,6 +2165,17 @@ describe("a start sent by a card or the chooser", () => {
       ).status,
     ).toBe(200)
     // Routing approved another profile; the queue was rebound before the TV posted.
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const drawsBefore =
+      fixture.provider.buckets.mock.calls.length
     const rebound = await start({
       setId: "watch",
       ticket: bound(`${plan.profileName}-before`),
@@ -2174,6 +2185,12 @@ describe("a start sent by a card or the chooser", () => {
       error:
         "This queue now plays as another profile. Start it again.",
     })
+    // Withheld before anything is written: no draw (which reconciles the queue's history) and
+    // no session.
+    expect(fixture.provider.buckets.mock.calls.length).toBe(
+      drawsBefore,
+    )
+    expect(sessions()).toBe(sessionsBefore)
   })
   test("two requests with one ticket start one session", async () => {
     const ticket = issueStartTicket("watch")

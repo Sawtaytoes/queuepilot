@@ -23,11 +23,13 @@ import {
   nativeUnlock,
   nativeWatchHistory,
   readNativePlan,
+  StartWithheldError,
 } from "../nativeTv.js"
 import { readPersonPhoto } from "../store/db/personPhotos.js"
 import {
   claimStartTicket,
   releaseStartTicket,
+  startTicketRefusal,
   takeStartTicket,
 } from "../tvAppStart.js"
 import { photoResponse } from "./photoResponse.js"
@@ -218,6 +220,13 @@ export function nativeTvRoutes(): Hono {
           isRemoteStart
             ? onScreenFrom(body.onScreen)
             : null,
+          ticket == null
+            ? undefined
+            : (profileName) =>
+                startTicketRefusal(
+                  String(ticket),
+                  profileName,
+                ),
         )
         // Stop was pressed for this TV while the session was made, or the queue was rebound
         // to another profile since routing approved it: the session is not handed over.
@@ -231,6 +240,8 @@ export function nativeTvRoutes(): Hono {
       } catch (error) {
         // A refusal (the TV PIN's 423 among them) leaves the ticket for the retry.
         if (ticket != null) releaseStartTicket(ticket)
+        if (error instanceof StartWithheldError)
+          return context.json({ error: error.message }, 409)
         const { body, status } = refusal(
           error,
           "Native playback could not start",

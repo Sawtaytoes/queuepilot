@@ -303,6 +303,9 @@ async function startInQueuePilotTv(
   console.log(
     `[session] ${setName}: starting in QueuePilot TV as '${playsAs}'`,
   )
+  // Published before the dispatch: a Stop with no target during the wake or the foreground
+  // wait resolves to this player, not the one the last sitting played on.
+  SESSION.device = target
   _publishState({
     awaiting: "queuepilot-tv",
     ...SESSION.asDict(),
