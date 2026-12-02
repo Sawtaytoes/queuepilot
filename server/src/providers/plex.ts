@@ -411,9 +411,10 @@ export function plexProvider({
         // shuffled order, and nextQueue only shuffles when handed one. Python defaulted it to
         // the `random` module; this call site did not, so every channel quietly played in
         // queues.yaml file order from the Python retirement until this fix.
-        // The lead gate is BOUND here, not imported by the engine: `promote.canLeadOnce`
-        // reads the book of record, and `engine/resolve.ts` holds no database handle
-        // (see `resolve.LeadGate`).
+        // The lead gate is BOUND here, not imported by the engine: it reads the book of
+        // record, and it WRITES there too — it settles a pending lead before it answers, on
+        // every scan that asks it, preview or play. `engine/resolve.ts` holds no database
+        // handle (see `resolve.LeadGate`).
         return resolve.nextQueue(
           queueClient,
           setName,
@@ -422,11 +423,12 @@ export function plexProvider({
           watched,
           token,
           defaultRng,
-          (entryKey, windowMs) =>
-            promote.canLeadOnce(
+          (entryKey, windowMs, itemKeys) =>
+            promote.canLeadAfterSettling(
               setName,
               entryKey,
               windowMs,
+              itemKeys,
             ),
           (entryKey) =>
             queueEntryHistory.progressFor(

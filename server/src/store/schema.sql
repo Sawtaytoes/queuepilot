@@ -261,6 +261,31 @@ CREATE TABLE IF NOT EXISTS lead_cooldown (
 
 CREATE INDEX IF NOT EXISTS lead_cooldown_led_at ON lead_cooldown (led_at);
 
+-- ── Pending leads — a dispatch that has not yet been shown to have played ───────────────
+--
+-- decision 2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched. A
+-- handoff that Plex accepted is not evidence that anybody watched a frame: on 2026-09-23 a
+-- client died after the handoff, and stamping `lead_cooldown` at that moment took the rank
+-- away from an entry that had delivered nothing. So a handoff writes THIS row, and the lead
+-- gate settles it on a later scan from that scan's own watched-state read: if any item it
+-- handed off no longer resolves (it was watched, or dealt with), `lead_cooldown.led_at` is
+-- stamped AS OF `dispatched_at`; while every one of them is still owed, the entry may lead.
+--
+-- An undelivered read does NOT delete the row. A scan seconds after the handoff, before Plex
+-- has any progress, must not erase a sitting that is playing. The next dispatch of the same
+-- entry replaces it.
+--
+-- No FOREIGN KEY on `set_id`, for `lead_cooldown`'s reason.
+CREATE TABLE IF NOT EXISTS pending_lead (
+  set_id        TEXT NOT NULL,
+  entry_key     TEXT NOT NULL,
+  -- Unix epoch SECONDS. The moment the window is stamped as of, once delivery is seen.
+  dispatched_at INTEGER NOT NULL,
+  -- JSON array of STRING ratingKeys this entry contributed to the handoff, in order.
+  item_keys     TEXT NOT NULL,
+  PRIMARY KEY (set_id, entry_key)
+);
+
 -- ── The seasonal reset stamp ─────────────────────────────────────────────────────────────
 --
 -- decision 2026-09-08-a-queue-can-clear-its-own-watched-state-on-a-date-each-year. A queue may

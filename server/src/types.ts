@@ -1212,6 +1212,13 @@ export interface BucketsResult {
    * `2026-09-08-a-priority-cooldown-is-spent-only-when-priority-leads`).
    */
   led?: string[]
+  /**
+   * For each key in `led` that a later scan can settle, the ratingKeys it contributed to this
+   * lineup — recorded as a pending lead at the handoff, and stamped as of the handoff once a
+   * scan sees one of them watched. A key in `led` with no entry here is stamped at the handoff
+   * (decision `2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched`).
+   */
+  ledItems?: Record<string, string[]>
   /** Priority-lane entry keys held back this scan by an unexpired lead window. */
   suppressed?: string[]
   /** Set by the rewatch branch, which returns a single pick rather than a lineup. */

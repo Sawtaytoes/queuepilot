@@ -891,9 +891,17 @@ sitting through the existing shuffle/weight path.
   ([decision](docs/decisions/2026-08-26-the-lead-window-belongs-to-a-promote-not-to-an-ordered-queue.md)).
   `kind.normalizeLead()` is the one place that decides it.
 - **The engine never touches the lead ledger.** `nextQueue` takes an injected
-  `resolve.LeadGate` and REPORTS `led` / `suppressed`; `session.startSession` stamps the
-  window after the handoff succeeds, so a lineup that never plays keeps its promise
+  `resolve.LeadGate` and REPORTS `led` / `ledItems` / `suppressed`; a lineup that never plays
+  keeps its promise
   ([decision](docs/decisions/2026-08-26-the-lead-window-is-stamped-when-playback-starts.md)).
+- **A HANDOFF IS NOT A PLAY, so it spends no window yet.** `session.startSession` records a
+  `pending_lead` row with the handed-off ratingKeys; the gate (`promote.canLeadAfterSettling`)
+  stamps the window AS OF THE DISPATCH on a later scan, once a handed-off item no longer
+  resolves. While every one still resolves, the entry keeps its rank, and the row stays — do
+  not delete it on an undelivered read, or a scan before Plex writes progress erases a sitting
+  that is playing. A section entry and a shuffled entry have no `ledItems` (for them, "still
+  resolves" says nothing about "was watched") and are stamped at the handoff
+  ([decision](docs/decisions/2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched.md)).
   Keep `engine/` free of `promote.ts` — the duration parser lives in `leadWindow.ts` for
   exactly that reason, and `promote.ts` re-exports it.
 - **ELIGIBLE is not `led`.** Priority must supply the lineup head, and a `lead: once` batch
