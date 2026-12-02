@@ -446,8 +446,6 @@ things bite here and each has already cost something:
   any lifetime, because Plex tells us the item did not change. The library has **no validator
   hook**, so adopting the lifetime policy here would trade a correct answer for a timer. Wait
   for the hook. The smaller tables could adopt today, which is churn for very little.
-  Background and the measured numbers from the one app that did adopt:
-  `agentic/docs/runbooks/charcuterie-server-http-cache-adoption.md`.
 - **`/config/cache.sqlite` is a DIFFERENT FILE and stays deletable.** Two files, never one.
   Merging them makes the deletable file undeletable — a schema bump would delete the
   household's queues without asking. `server/src/cache.ts` is untouched by WP-2 and should stay
@@ -1042,7 +1040,7 @@ merge.
 ### A list of queues names its PEOPLE
 
 A queue's displayed name is its ACTIVITY
-([decision](docs/decisions/2026-08-25-a-queue-is-people-plus-an-activity.md)), so any control
+(see [A queue is people plus an activity](#a-queue-is-people-plus-an-activity)), so any control
 that lists queues by name reads "Movies & Shows", "Movies & Shows 2", "Movies & Shows 3" and
 names nothing. Shelves and landing cards answer that with `PeopleRow`; a **menu row or a
 picker option** cannot hold a row of faces, so it gets `queuePeopleLabel` instead — as a
@@ -1282,7 +1280,7 @@ confirm whatever the gate just asked for.
 
 A queue's audience is one vertical list with three sections — **Must be here**, **Nice to have**,
 **Everyone else** — stored in `queue_people` and drawn by `PeopleTrays`
-([decision](docs/decisions/2026-08-25-a-queue-is-people-plus-an-activity.md)).
+(see [A queue is people plus an activity](#a-queue-is-people-plus-an-activity)).
 
 **Both kinds carry them.** A `source: rotation` pool (Rules) has the same audience sections a
 `source: queue` queue (Picks) has, in the same component, written by the same endpoint —
@@ -1729,9 +1727,6 @@ it to "test the real thing"; overlay motion belongs to the VRT and to a person's
 > ⚠️ **Never report a browser gate as unrunnable because of it.** A gate that passed under the
 > override is a passing gate — say that you used the override. A gate nobody can run is worse
 > than a gate this file does not name.
->
-> Long version: `docs/runbooks/agent-sandbox-runtime.md` in the `agentic` workspace, and the
-> decision `docs/decisions/2026-08-24-a-playwright-browser-mismatch-is-an-environment-override-never-a-version-bump.md`.
 
 ## Tonight: one activity, one backend
 

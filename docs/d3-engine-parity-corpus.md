@@ -36,7 +36,7 @@ URL + token** (so any network call would fail) reproduces the live output **byte
 ## Recording a corpus
 
 ```sh
-set -a; source /path/to/agentic/.env; set +a           # PLEX creds
+set -a; source /path/to/queuepilot.env; set +a        # PLEX creds
 SETS_PATH=/srv/app-configs/plex-channels/sets.yaml \
 QUEUES_PATH=/srv/app-configs/plex-channels/queues.yaml \
 PYTHONPATH=/tmp/pylibs:. OUT=__corpus__/default ./e2e/record-corpus.sh

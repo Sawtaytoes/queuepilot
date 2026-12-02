@@ -93,8 +93,8 @@ continuing.
 ### 2. Migrate the Home Assistant consumers
 
 Both prefixes work now, so HA can move at its own pace, one automation at a time. The consumer
-inventory is in
-[`home-assistant/docs/2026-08-12-queuepilot-rename-ha-consumer-audit.md`](../../home-assistant/docs/2026-08-12-queuepilot-rename-ha-consumer-audit.md).
+inventory was kept in the Home Assistant configuration's own audit note,
+`2026-08-12-queuepilot-rename-ha-consumer-audit.md`.
 
 Two directions to keep straight:
 
