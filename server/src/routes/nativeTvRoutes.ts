@@ -219,15 +219,14 @@ export function nativeTvRoutes(): Hono {
             ? onScreenFrom(body.onScreen)
             : null,
         )
-        if (ticket != null && !takeStartTicket(ticket))
-          // Stop was pressed for this TV while the session was made: it is not handed over.
-          return context.json(
-            {
-              error:
-                "This start was stopped from the QueuePilot web app.",
-            },
-            409,
-          )
+        // Stop was pressed for this TV while the session was made, or the queue was rebound
+        // to another profile since routing approved it: the session is not handed over.
+        const withheld =
+          ticket == null
+            ? null
+            : takeStartTicket(ticket, plan.profileName)
+        if (withheld)
+          return context.json({ error: withheld }, 409)
         return context.json(plan)
       } catch (error) {
         // A refusal (the TV PIN's 423 among them) leaves the ticket for the retry.

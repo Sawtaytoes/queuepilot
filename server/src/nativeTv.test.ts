@@ -2142,6 +2142,39 @@ describe("a start sent by a card or the chooser", () => {
         .status,
     ).toBe(409)
   })
+  test("a start whose queue now plays as another profile than routing approved is not handed over", async () => {
+    const plan = (await (
+      await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+    ).json()) as { profileName: string }
+    const bound = (profileName: string) =>
+      issueStartTicket(
+        "watch",
+        () => false,
+        () => false,
+        profileName,
+      )
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: bound(plan.profileName),
+        })
+      ).status,
+    ).toBe(200)
+    // Routing approved another profile; the queue was rebound before the TV posted.
+    const rebound = await start({
+      setId: "watch",
+      ticket: bound(`${plan.profileName}-before`),
+    })
+    expect(rebound.status).toBe(409)
+    expect(await rebound.json()).toEqual({
+      error:
+        "This queue now plays as another profile. Start it again.",
+    })
+  })
   test("two requests with one ticket start one session", async () => {
     const ticket = issueStartTicket("watch")
     const statuses = (

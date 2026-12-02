@@ -1,8 +1,16 @@
 import { beforeEach, expect, test, vi } from "vitest"
 
 const ctl = vi.hoisted(() => ({
-  route: { app: "queuepilot-tv", playsAs: "Older Kids" } as
-    | { app: "queuepilot-tv"; playsAs: string }
+  route: {
+    app: "queuepilot-tv",
+    playsAs: "Older Kids",
+    profileName: "Older Kids",
+  } as
+    | {
+        app: "queuepilot-tv"
+        playsAs: string
+        profileName: string
+      }
     | { app: "plex"; reason: string },
   // eslint-disable-next-line @typescript-eslint/naming-convention -- the device-command result shape tvAppStart returns
   started: { ok: true } as { ok: boolean; error?: string },
@@ -11,6 +19,7 @@ const ctl = vi.hoisted(() => ({
   // The `isSuperseded` callback each start handed the TV app.
   supersededChecks: [] as (() => boolean)[],
   stopMarks: [] as number[],
+  boundProfiles: [] as string[],
   routing: [] as string[],
   plexOpened: 0,
   buckets: 0,
@@ -86,9 +95,11 @@ vi.mock("./tvAppStart.js", () => ({
     setName: string,
     isSuperseded: () => boolean,
     stopMark: number,
+    profileName: string,
   ) => {
     ctl.starts.push(setName)
     ctl.stopMarks.push(stopMark)
+    ctl.boundProfiles.push(profileName)
     ctl.supersededChecks.push(isSuperseded)
     return ctl.started
   },
@@ -116,12 +127,14 @@ beforeEach(() => {
   ctl.route = {
     app: "queuepilot-tv",
     playsAs: "Older Kids",
+    profileName: "older-kids-profile",
   }
   ctl.started = { ok: true }
   ctl.requests = []
   ctl.starts = []
   ctl.supersededChecks = []
   ctl.stopMarks = []
+  ctl.boundProfiles = []
   ctl.routing = []
   ctl.plexOpened = 0
   ctl.buckets = 0
@@ -172,6 +185,8 @@ test("a card for a queue QueuePilot TV plays starts there, and never opens Plex"
   // The Stop mark is taken before the routing check, which can wait on Plex, and goes with
   // the start, so a Stop during that wait stops it.
   expect(ctl.stopMarks).toEqual([7])
+  // The ticket is bound to the profile the native API approved.
+  expect(ctl.boundProfiles).toEqual(["older-kids-profile"])
   expect(ctl.plexOpened).toBe(0)
   expect(ctl.buckets).toBe(0)
   expect(ctl.routing).toEqual(["stop mark", "route"])

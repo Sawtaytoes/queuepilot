@@ -65,6 +65,7 @@ import {
   invalidateDeviceOperations,
   withDevice,
 } from "./deviceScope.js"
+import type { Device } from "./types.js"
 
 beforeEach(() => {
   ctl.activity = ""
@@ -243,6 +244,34 @@ describe("Plex UI adapter routing", () => {
       }),
     ).toBeNull()
     expect(ctl.calls).toEqual([])
+  })
+
+  test("a command for the registry's default entry reaches the ADB Shield, also with no Companion URI", async () => {
+    const { withDevice } = await import("./deviceScope.js")
+    const shield = {
+      id: "shield",
+      name: "Shield",
+      machineIdentifier: "",
+      uri: null,
+      mode: "client",
+      default: true,
+    } as unknown as Device
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    // As the web app's control runs it, in the device's scope.
+    expect(
+      withDevice(shield, () =>
+        adb.tvAppPlayerTarget(shield),
+      ),
+    ).toBe("192.0.2.30:5555")
+    expect(
+      withDevice(shield, () =>
+        adb.tvAppPlayerCommand("stop", shield),
+      )?.ok,
+    ).toBe(true)
+    expect(ctl.calls).toEqual([
+      ["run", "shell", "input keyevent KEYCODE_HOME"],
+    ])
   })
 
   test("sends no media key while QueuePilot TV is in front without a player", () => {

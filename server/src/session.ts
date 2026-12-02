@@ -288,7 +288,11 @@ async function openPlex(): Promise<void> {
 async function startInQueuePilotTv(
   setName: string,
   cfg: RoutingSetCfg,
-  playsAs: string,
+  // The route's answer: whom the queue plays as, and the approved profile the ticket binds.
+  {
+    playsAs,
+    profileName,
+  }: { playsAs: string; profileName: string },
   isSuperseded: () => boolean,
   // The player the start was sent to (null: the default one).
   target: Device | null,
@@ -307,6 +311,7 @@ async function startInQueuePilotTv(
     setName,
     isSuperseded,
     stopMark,
+    profileName,
   )
   if (isSuperseded()) return { cancelled: true }
   if (!started.ok) {
@@ -498,7 +503,7 @@ async function startSessionOnDevice(
       return startInQueuePilotTv(
         setName,
         cfg,
-        route.playsAs,
+        route,
         isSuperseded,
         target,
         stopMark,

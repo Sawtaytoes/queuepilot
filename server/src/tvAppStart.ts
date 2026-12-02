@@ -88,6 +88,9 @@ const startTickets = new Map<
     isSuperseded: () => boolean
     // Whether Stop was pressed for this start's Shield: the ticket is then refused always.
     isStopped: () => boolean
+    // The profile routing approved (null: not bound). A plan for another profile is not handed
+    // over: the queue was rebound after the card's profile check.
+    profileName: string | null
   }
 >()
 
@@ -95,6 +98,7 @@ export function issueStartTicket(
   setName: string,
   isSuperseded: () => boolean = () => false,
   isStopped: () => boolean = () => false,
+  profileName: string | null = null,
 ): string {
   const now = Date.now()
   for (const [ticket, pending] of startTickets)
@@ -108,20 +112,22 @@ export function issueStartTicket(
     hasReachedTv: false,
     isSuperseded,
     isStopped,
+    profileName,
   })
   return ticket
 }
 
 /**
- * The web app's Stop and Power Off, by the Shield they reach (its ADB host): the sequence number
+ * The web app's Stop and Power Off, by the Shield they reach (its ADB endpoint): the sequence number
  * of the last press. A start that began before a press on its own Shield is stopped, from the
  * routing check on: it sends no intent, and the server refuses its ticket from then on, also
  * one the TV already posted (a PIN retry) or one whose session is being made.
  */
 let stopSequence = 0
 const lastStops = new Map<string, number>()
+// One Shield per ADB endpoint: two TVs can sit behind one host on separate ports.
 const shieldOf = (target: string): string =>
-  target.split(":")[0] ?? target
+  target.includes(":") ? target : `${target}:5555`
 
 /** A mark taken when a start begins; a later Stop on the start's Shield stops it. */
 export function stopMark(): number {
@@ -197,13 +203,24 @@ export function releaseStartTicket(ticket: string): void {
 }
 
 /**
- * Uses a ticket once its native session exists, so the intent cannot start a second one. False
- * when Stop was pressed for its Shield meanwhile: the session is then not handed to the TV.
+ * Uses a ticket once its native session exists, so the intent cannot start a second one. Returns
+ * why the session must not be handed to the TV, or null: Stop was pressed for its Shield
+ * meanwhile, or the queue now plays as another profile than the one routing approved.
  */
-export function takeStartTicket(ticket: string): boolean {
+export function takeStartTicket(
+  ticket: string,
+  planProfile: string | null = null,
+): string | null {
   const pending = startTickets.get(ticket)
   startTickets.delete(ticket)
-  return pending != null && !pending.isStopped()
+  if (!pending || pending.isStopped())
+    return "This start was stopped from the QueuePilot web app."
+  if (
+    pending.profileName != null &&
+    planProfile !== pending.profileName
+  )
+    return "This queue now plays as another profile. Start it again."
+  return null
 }
 
 /**
@@ -221,7 +238,12 @@ export function withdrawStartTicket(
 }
 
 export type TvAppRoute =
-  | { app: "queuepilot-tv"; playsAs: string }
+  | {
+      app: "queuepilot-tv"
+      playsAs: string
+      // The profile the native API approved, as a native plan names it; the ticket is bound to it.
+      profileName: string
+    }
   | { app: "plex"; reason: string }
 
 export interface TvAppStartRequest {
@@ -280,6 +302,8 @@ export function queueRefusal(
 export function profileRoute(
   playsAs: plex.HomeUser,
   cardProfile: string | null,
+  // The native API's name for it (`QueueAccess.profileName`), as the TV's plan will name it.
+  profileName: string,
 ): TvAppRoute {
   const name = playsAs.name || playsAs.username || ""
   if (
@@ -289,7 +313,11 @@ export function profileRoute(
     return plexRoute(
       `the card asks for '${cardProfile}', and QueuePilot TV plays this queue as '${name}'`,
     )
-  return { app: "queuepilot-tv", playsAs: name }
+  return {
+    app: "queuepilot-tv",
+    playsAs: name,
+    profileName,
+  }
 }
 
 /**
@@ -336,18 +364,24 @@ export async function routeStart(
     return plexRoute(
       "the Shield has no QueuePilot TV build that takes a remote start",
     )
-  let playsAs: plex.HomeUser
+  let access: {
+    profile: plex.HomeUser
+    profileName: string
+  }
   try {
     // No device: the TV's own PIN check happens when the TV starts the queue. Everything else
     // the TV would be refused for is refused here first, and that start stays on Plex.
-    playsAs = (await authorizeQueue(request.setName, null))
-      .profile
+    access = await authorizeQueue(request.setName, null)
   } catch (error) {
     return plexRoute(
       `QueuePilot TV could not play it (${error instanceof Error ? error.message : String(error)})`,
     )
   }
-  return profileRoute(playsAs, request.cardProfile)
+  return profileRoute(
+    access.profile,
+    request.cardProfile,
+    access.profileName,
+  )
 }
 
 const sleep = (ms: number): Promise<void> =>
@@ -367,6 +401,8 @@ export async function startInTvApp(
   isCancelled: () => boolean = () => false,
   // `stopMark()` when the start began, before its routing check.
   startMark: number = stopSequence,
+  // The profile routing approved (`TvAppRoute.profileName`); the ticket is bound to it.
+  profileName: string | null = null,
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
 ): Promise<{ ok: boolean; error?: string }> {
   if (!SAFE_QUEUE_ID.test(setName))
@@ -379,6 +415,14 @@ export async function startInTvApp(
     isStoppedSince(target, startMark)
   const isCancelledOrStopped = (): boolean =>
     isCancelled() || isStopped()
+  const stoppedResult = () => ({
+    ok: false,
+    error: isStopped()
+      ? "the start was stopped"
+      : "the start was cancelled",
+  })
+  // Stopped during the routing check (a Power Off among them): the Shield is not woken.
+  if (isCancelledOrStopped()) return stoppedResult()
   if (!adb.connect())
     return {
       ok: false,
@@ -389,17 +433,12 @@ export async function startInTvApp(
     await sleep(1000)
   }
   // A start replaced, cancelled, or stopped during the wake must not open the queue on the TV.
-  if (isCancelledOrStopped())
-    return {
-      ok: false,
-      error: isStopped()
-        ? "the start was stopped"
-        : "the start was cancelled",
-    }
+  if (isCancelledOrStopped()) return stoppedResult()
   const ticket = issueStartTicket(
     setName,
     isCancelled,
     isStopped,
+    profileName,
   )
   const command = (shownTicket: string) => [
     "shell",
@@ -447,12 +486,7 @@ export async function startInTvApp(
     // was pressed (its ticket is refused, and a session being made is not handed over).
     if (isCancelledOrStopped()) {
       withdrawStartTicket(ticket)
-      return {
-        ok: false,
-        error: isStopped()
-          ? "the start was stopped"
-          : "the start was cancelled",
-      }
+      return stoppedResult()
     }
     // Each read and each pause is bounded by the time left, and a read that answers after the
     // deadline does not count, so a start the caller hears failed is one whose ticket was
@@ -465,6 +499,11 @@ export async function startInTvApp(
       return { ok: true }
     const pause = Math.min(250, deadline - Date.now())
     if (pause > 0) await sleep(pause)
+  }
+  // Stopped during the last pause: refused, though the TV may have posted the ticket.
+  if (isStopped()) {
+    withdrawStartTicket(ticket)
+    return stoppedResult()
   }
   // A slow launch could still post the ticket after the caller heard the start failed, so a
   // ticket the TV has not taken is withdrawn. One it already took means the start went through.

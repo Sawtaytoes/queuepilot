@@ -60,7 +60,11 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   (`tvAppStart.ts`). It is accepted only by the server that sent it, for that queue, within ten
   minutes; a request claims it before any wait, a refusal (the TV PIN's 423 among them) returns
   it, and a session uses it up. A start that a newer start replaced before the TV posted its
-  ticket is refused the same way. Anything else is 409 with `isForeignStart: true`. A server
+  ticket is refused the same way, and so is any ticket after the web app's Stop or Power Off for
+  that TV, a TV PIN retry among them. Those refusals are 409 with `isForeignStart: true`. A
+  session made while Stop is pressed, or one that would play as another profile than the start
+  was approved for (the queue was rebound meanwhile), is not handed over: 409 with only
+  `error`. A server
   without this route answers 404, so a TV connected to another QueuePilot server never plays that
   server's queue of the same id.
 - `POST /api/native/sessions`, body `{setId, start?}`, requires `X-Plex-Profile-Token` from Plex PIN

@@ -91,7 +91,10 @@ vi.mock("./nativeAccess.js", () => ({
   authorizeQueue: async (...args: unknown[]) => {
     ctl.authorized.push(args)
     if (ctl.refusal) throw new Error(ctl.refusal)
-    return { profile: ctl.profile }
+    return {
+      profile: ctl.profile,
+      profileName: `${(ctl.profile as { name: string }).name}-profile`,
+    }
   },
 }))
 // The provider's KIND decides, as in `authorizeQueue`: `library-two` is another provider id of
@@ -110,6 +113,7 @@ import { loadSets } from "./engine/routing.js"
 import {
   claimStartTicket,
   hasStartTicket,
+  issueStartTicket,
   profileRoute,
   queueRefusal,
   releaseStartTicket,
@@ -300,24 +304,28 @@ test("a stored queue set to power off when done stays on Plex, read as a start r
 
 describe("the card's profile", () => {
   test("agrees by the profile's title", () => {
-    expect(profileRoute(kids, "Older Kids")).toEqual({
+    expect(
+      profileRoute(kids, "Older Kids", "Older Kids"),
+    ).toEqual({
       app: "queuepilot-tv",
       playsAs: "Older Kids",
+      profileName: "Older Kids",
     })
   })
   test("agrees with the owner by username", () => {
-    expect(profileRoute(owner, "alice")).toEqual({
+    expect(profileRoute(owner, "alice", "alice")).toEqual({
       app: "queuepilot-tv",
       playsAs: "Alice",
+      profileName: "alice",
     })
   })
   test("a card with no profile plays as the queue's own profile", () => {
-    expect(profileRoute(owner, null).app).toBe(
+    expect(profileRoute(owner, null, "alice").app).toBe(
       "queuepilot-tv",
     )
   })
   test("another profile than the queue plays as stays on Plex", () => {
-    const route = profileRoute(owner, "Older Kids")
+    const route = profileRoute(owner, "Older Kids", "alice")
     expect(route.app).toBe("plex")
     expect(route).toMatchObject({
       reason: expect.stringContaining("'Older Kids'"),
@@ -334,6 +342,8 @@ describe("routeStart asks the Shield, then the native API", () => {
     ).toEqual({
       app: "queuepilot-tv",
       playsAs: "Older Kids",
+      // The native API's own name for the profile, which the ticket is bound to.
+      profileName: "Older Kids-profile",
     })
     expect(ctl.calls[0]).toEqual([
       "shell",
@@ -647,7 +657,7 @@ describe("startInTvApp", () => {
       expect(claimStartTicket(ticket, "holiday")).toBe(true)
       stopPendingStarts(null)
       // The session made meanwhile is not handed to the TV.
-      expect(takeStartTicket(ticket)).toBe(false)
+      expect(takeStartTicket(ticket)).toMatch(/stopped/)
       await vi.advanceTimersByTimeAsync(1000)
       expect(await pending).toEqual({
         ok: false,
@@ -686,6 +696,70 @@ describe("startInTvApp", () => {
     expect(
       ctl.calls.some((args) => args.includes("am")),
     ).toBe(false)
+  })
+  test("Power Off during the routing check never wakes the Shield", async () => {
+    ctl.awake = false
+    const mark = stopMark()
+    stopPendingStarts(null)
+    expect(
+      await startInTvApp("holiday", () => false, mark),
+    ).toEqual({ ok: false, error: "the start was stopped" })
+    expect(ctl.pressed).toEqual([])
+    expect(ctl.calls).toEqual([])
+  })
+  test("Stop during the last pause before the deadline refuses a posted ticket", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(500)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      releaseStartTicket(ticket)
+      // Into the last pause, after the last foreground read.
+      await vi.advanceTimersByTimeAsync(4400)
+      stopPendingStarts(null)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await pending).toEqual({
+        ok: false,
+        error: "the start was stopped",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  test("Stop for a TV on another port of the same host leaves this start alone", async () => {
+    const samePortTwo = {
+      ...(otherShieldWithAdb as object),
+      adbTarget: "192.0.2.30:5556",
+    } as unknown as Device
+    ctl.awake = false
+    const pending = startInTvApp("holiday")
+    withDevice(samePortTwo, () =>
+      stopPendingStarts(samePortTwo),
+    )
+    expect(await pending).toEqual({ ok: true })
+  })
+  test("a ticket is bound to the profile routing approved", () => {
+    const ticket = issueStartTicket(
+      "holiday",
+      () => false,
+      () => false,
+      "Older Kids",
+    )
+    expect(claimStartTicket(ticket, "holiday")).toBe(true)
+    // The queue was rebound to another profile before the TV's session was made.
+    expect(takeStartTicket(ticket, "Alice")).toMatch(
+      /another profile/,
+    )
+    const kept = issueStartTicket(
+      "holiday",
+      () => false,
+      () => false,
+      "Older Kids",
+    )
+    expect(claimStartTicket(kept, "holiday")).toBe(true)
+    expect(takeStartTicket(kept, "Older Kids")).toBeNull()
   })
   test("Stop for another TV leaves this start alone", async () => {
     ctl.awake = false

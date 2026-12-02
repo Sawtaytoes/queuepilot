@@ -62,7 +62,8 @@
    queue card does. Only the server that sent the ticket accepts it, for that queue, within ten
    minutes. A request claims the ticket before any wait, so two requests with one ticket start
    one session; a refusal such as the TV PIN's 423 returns it for the retry, and a session uses
-   it up. When the app is not in front five seconds after the intent, the server withdraws a
+   it up. The ticket is bound to the profile routing approved: if the queue is rebound to another
+   profile before the TV posts it, the session is not handed over. When the app is not in front five seconds after the intent, the server withdraws a
    ticket the TV has never posted and reports the start as failed, so a slow launch never plays
    it later; a ticket the TV has posted, including one waiting for the TV PIN, counts as started.
    A start that a newer start replaces before the TV posts its ticket is refused the same way,
@@ -101,8 +102,10 @@
    command is for the Cast receiver and never goes to QueuePilot TV. Stop and Power Off also stop
    a start on the Shield they reach that began before the press, from its routing check on: it
    sends no intent, the server refuses its ticket from then on (a TV PIN retry among them), and
-   a session being made for it is not handed to the TV. A press for another player stops no
-   start on this Shield. Next is refused, because
+   a session being made for it is not handed to the TV, and a Shield asleep is not woken. A
+   press for another player, including one on another port of the same host, stops no start on
+   this Shield. The registry's default entry is the ADB Shield, also when it has no Companion
+   URI. Next is refused, because
    the app moves to its next item from its own controls. Only these buttons go to QueuePilot TV. The
    server's own commands are about a Plex sitting and stay on Plex: the stop after a
    wrong-account check and the stop-at advance. `SESSION.device` keeps the player the start was

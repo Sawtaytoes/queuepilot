@@ -5,6 +5,7 @@ import * as legacy from "./adbLegacy.js"
 import {
   adbTarget,
   deviceOperationCancelled,
+  withDevice,
 } from "./deviceScope.js"
 import { ADB_ENABLED, PLAYBACK_MODE } from "./env.js"
 import {
@@ -91,6 +92,10 @@ function isAdbPlayer(
 export function tvAppPlayerTarget(
   device: Device | null,
 ): string | null {
+  // The registry's default entry is the env-default Shield, which an untargeted start reaches
+  // through ADB_TARGET even when the entry has no Companion URI.
+  if (device?.default)
+    return withDevice(null, () => tvAppPlayerTarget(null))
   const target = ADB_ENABLED ? adbTarget() : null
   if (
     !target ||
@@ -114,6 +119,10 @@ export function tvAppPlayerCommand(
   device: Device | null = null,
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result that test mocks build without types
 ): { ok: boolean; error?: string } | null {
+  if (device?.default)
+    return withDevice(null, () =>
+      tvAppPlayerCommand(verb, null),
+    )
   if (!tvAppPlayerTarget(device) || !legacy.connect())
     return null
   if (
