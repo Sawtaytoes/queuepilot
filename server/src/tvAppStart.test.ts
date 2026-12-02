@@ -533,6 +533,52 @@ describe("startInTvApp", () => {
         started + 5000 - at,
       )
   })
+  test("a start a newer one replaced before the TV posted its ticket never plays", async () => {
+    ctl.staysBehind = true
+    let isSuperseded = false
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp(
+        "holiday",
+        () => isSuperseded,
+      )
+      await vi.advanceTimersByTimeAsync(500)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      // A newer scan replaces it (and fails before it reaches the TV), then the slow TV posts.
+      isSuperseded = true
+      expect(claimStartTicket(ticket, "holiday")).toBe(
+        false,
+      )
+      await vi.advanceTimersByTimeAsync(1000)
+      expect((await pending).ok).toBe(false)
+      expect(claimStartTicket(ticket, "holiday")).toBe(
+        false,
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  test("a start the TV posted before a newer one replaced it keeps its ticket for the PIN", async () => {
+    ctl.staysBehind = true
+    let isSuperseded = false
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp(
+        "holiday",
+        () => isSuperseded,
+      )
+      await vi.advanceTimersByTimeAsync(500)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      releaseStartTicket(ticket)
+      isSuperseded = true
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      await vi.advanceTimersByTimeAsync(6000)
+      await pending
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   test("a start waiting for the TV PIN is kept though the app was not seen in front", async () => {
     ctl.staysBehind = true
     vi.useFakeTimers()

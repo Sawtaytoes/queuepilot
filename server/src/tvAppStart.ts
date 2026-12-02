@@ -78,10 +78,15 @@ const startTickets = new Map<
     // The TV has posted it at least once, so the start reached the app (a refusal such as the
     // TV PIN's 423 returns the ticket for the retry, and the start is still the TV's).
     hasReachedTv: boolean
+    // Whether a newer start replaced this one: a ticket the TV has not posted is then refused.
+    isSuperseded: () => boolean
   }
 >()
 
-export function issueStartTicket(setName: string): string {
+export function issueStartTicket(
+  setName: string,
+  isSuperseded: () => boolean = () => false,
+): string {
   const now = Date.now()
   for (const [ticket, pending] of startTickets)
     if (pending.expiresAt <= now)
@@ -92,6 +97,7 @@ export function issueStartTicket(setName: string): string {
     expiresAt: now + START_TICKET_MS,
     isClaimed: false,
     hasReachedTv: false,
+    isSuperseded,
   })
   return ticket
 }
@@ -110,7 +116,8 @@ export function hasStartTicket(
 
 /**
  * Holds a valid ticket for one session request. False when this server did not send it, it is
- * for another queue, it expired, or another request holds it.
+ * for another queue, it expired, another request holds it, or a newer start replaced its start
+ * before the TV first posted it (that ticket is withdrawn, so a slow launch never plays it).
  */
 export function claimStartTicket(
   ticket: string,
@@ -123,6 +130,10 @@ export function claimStartTicket(
     !hasStartTicket(ticket, setName)
   )
     return false
+  if (!pending.hasReachedTv && pending.isSuperseded()) {
+    startTickets.delete(ticket)
+    return false
+  }
   pending.isClaimed = true
   pending.hasReachedTv = true
   return true
@@ -309,7 +320,7 @@ export async function startInTvApp(
   // A start replaced or cancelled during the wake must not open the queue on the TV.
   if (isCancelled())
     return { ok: false, error: "the start was cancelled" }
-  const ticket = issueStartTicket(setName)
+  const ticket = issueStartTicket(setName, isCancelled)
   const command = (shownTicket: string) => [
     "shell",
     "am",
@@ -352,6 +363,11 @@ export async function startInTvApp(
     left > 0;
     left = deadline - Date.now()
   ) {
+    // A newer start replaced this one: its ticket is refused already (claimStartTicket).
+    if (isCancelled()) {
+      withdrawStartTicket(ticket)
+      return { ok: false, error: "the start was cancelled" }
+    }
     // Each read and each pause is bounded by the time left, and a read that answers after the
     // deadline does not count, so a start the caller hears failed is one whose ticket was
     // withdrawn.
