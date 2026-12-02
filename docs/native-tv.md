@@ -54,8 +54,8 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   redirects are restricted to HTTPS Plex image hosts and Gravatar; credentials are not
   forwarded.
 - `POST /api/native/remote-starts`, body `{setId, ticket, start?, onScreen?}`: the same session
-  for a card or chooser start. `onScreen` is `{sessionId, index}`, the item the TV last reported
-  playing; a rewatch queue leaves that film out when the session is a live rewatch of the same
+  for a card or chooser start. `onScreen` is `{sessionId, index}`, the item the TV last saw playing,
+  whether or not its report reached the server; a rewatch queue leaves that film out when the session is a live rewatch of the same
   queue on the same TV, even if the TV's playing report never arrived. `ticket` is the one-time ticket the server sent the TV with the queue id
   (`tvAppStart.ts`). It is accepted only by the server that sent it, for that queue, within ten
   minutes; a request claims it before any wait, a refusal (the TV PIN's 423 among them) returns

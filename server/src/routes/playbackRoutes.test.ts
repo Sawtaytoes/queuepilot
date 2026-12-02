@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest"
 const state = vi.hoisted(() => ({
   deviceId: "den" as string | null,
   set: "original-queue",
+  stopScopes: [] as (string | null)[],
 }))
 const device = {
   id: "den",
@@ -31,9 +32,17 @@ vi.mock("../playback.js", () => ({
   stopPlayback: vi.fn(async () => true),
 }))
 
-vi.mock("../tvAppStart.js", () => ({
-  stopPendingStarts: vi.fn(),
-}))
+vi.mock("../tvAppStart.js", async () => {
+  const scope = await import("../deviceScope.js")
+  return {
+    // Records the device scope it runs in: the ADB endpoint a Stop reaches is read there.
+    stopPendingStarts: vi.fn(() => {
+      state.stopScopes.push(
+        scope.scopedDevice()?.id ?? null,
+      )
+    }),
+  }
+})
 
 import { invalidateDeviceOperations } from "../deviceScope.js"
 import * as mqttc from "../mqttc.js"
@@ -177,6 +186,7 @@ test("an untargeted Stop or Power Off stops pending starts even when the retaine
   }
 })
 test("a Stop that names its player stops only the starts on that player", async () => {
+  state.stopScopes = []
   for (const action of ["stop", "power_off"]) {
     vi.mocked(tvAppStart.stopPendingStarts).mockClear()
     await request("/control", { action, target: "den" })
@@ -184,4 +194,6 @@ test("a Stop that names its player stops only the starts on that player", async 
       vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
     ).toEqual([[device]])
   }
+  // In that player's scope, where its own ADB endpoint is read.
+  expect(state.stopScopes).toEqual(["den", "den"])
 })

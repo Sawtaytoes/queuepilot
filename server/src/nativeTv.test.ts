@@ -11,6 +11,9 @@ import { defined } from "./defined.js"
 import { SCHEMA_SQL } from "./store/schema.generated.js"
 
 const fixture = vi.hoisted(() => ({
+  duringAuthorization: null as
+    | (() => Promise<void> | void)
+    | null,
   db: null as unknown as DatabaseSync,
   queues: [
     {
@@ -179,21 +182,25 @@ vi.mock("./providers/plex.js", () => ({
   plexProvider: () => fixture.provider,
 }))
 vi.mock("./nativePlex.js", () => ({
-  nativeHomeUsers: async () => [
-    {
-      id: 1,
-      uuid: null,
-      admin: true,
-      name: "Ada",
-      username: "ada",
-    },
-    {
-      id: 2,
-      uuid: "grace-uuid",
-      admin: false,
-      name: "Grace",
-    },
-  ],
+  nativeHomeUsers: async () => {
+    // A test's hook into authorization's Plex calls, after it read the queue's settings.
+    await fixture.duringAuthorization?.()
+    return [
+      {
+        id: 1,
+        uuid: null,
+        admin: true,
+        name: "Ada",
+        username: "ada",
+      },
+      {
+        id: 2,
+        uuid: "grace-uuid",
+        admin: false,
+        name: "Grace",
+      },
+    ]
+  },
   nativeVerifiedProfile: async (proof: string) => {
     if (!proof) throw new Error("Plex sign-in is required")
     // A Plex account outside the owner's Home, exactly as `nativeVerifiedProfile` refuses it.
@@ -2202,29 +2209,53 @@ describe("a start sent by a card or the chooser", () => {
     )
   })
   test("a queue set to play only in Plex while its TV start waited is not made in the TV", async () => {
-    const ticket = issueStartTicket("watch")
-    const cfg = fixture.routing.watch as Record<
-      string,
-      unknown
-    >
+    const saved = fixture.routing
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
     const drawsBefore =
       fixture.provider.buckets.mock.calls.length
-    cfg.power_off_when_done = true
+    const sessionsBefore = sessions()
     try {
-      const refused = await start({
-        setId: "watch",
-        ticket,
-      })
-      expect(refused.status).toBe(409)
-      expect(await refused.json()).toEqual({
-        error:
-          "This queue now plays only in Plex. Start it again.",
-      })
+      // Before the TV posts its ticket (a PIN wait), and while authorization's Plex calls are
+      // pending, after it read the queue's settings.
+      for (const isDuringAuthorization of [false, true]) {
+        const changed = {
+          ...saved,
+          watch: {
+            ...saved.watch,
+            power_off_when_done: true,
+          },
+        }
+        if (isDuringAuthorization)
+          fixture.duringAuthorization = () => {
+            fixture.routing = changed
+          }
+        else fixture.routing = changed
+        const refused = await start({
+          setId: "watch",
+          ticket: issueStartTicket("watch"),
+        })
+        expect(refused.status).toBe(409)
+        expect(await refused.json()).toEqual({
+          error:
+            "This queue now plays only in Plex. Start it again.",
+        })
+        fixture.routing = saved
+        fixture.duringAuthorization = null
+      }
       expect(
         fixture.provider.buckets.mock.calls.length,
       ).toBe(drawsBefore)
+      expect(sessions()).toBe(sessionsBefore)
     } finally {
-      delete cfg.power_off_when_done
+      fixture.routing = saved
+      fixture.duringAuthorization = null
     }
   })
   test("two requests with one ticket start one session", async () => {

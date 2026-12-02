@@ -545,9 +545,10 @@ async function planForQueue(
   ) => string | null,
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
+  // The queue's settings as saved now: authorization read them before its Plex calls.
   const withheld = withhold?.(
     queueAccess.profileName,
-    queueAccess.cfg,
+    routing.loadSets()?.sets[setId] ?? queueAccess.cfg,
   )
   if (withheld) throw new StartWithheldError(withheld)
   const {
