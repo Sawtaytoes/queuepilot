@@ -2201,6 +2201,32 @@ describe("a start sent by a card or the chooser", () => {
       resetsBefore + 1,
     )
   })
+  test("a queue set to play only in Plex while its TV start waited is not made in the TV", async () => {
+    const ticket = issueStartTicket("watch")
+    const cfg = fixture.routing.watch as Record<
+      string,
+      unknown
+    >
+    const drawsBefore =
+      fixture.provider.buckets.mock.calls.length
+    cfg.power_off_when_done = true
+    try {
+      const refused = await start({
+        setId: "watch",
+        ticket,
+      })
+      expect(refused.status).toBe(409)
+      expect(await refused.json()).toEqual({
+        error:
+          "This queue now plays only in Plex. Start it again.",
+      })
+      expect(
+        fixture.provider.buckets.mock.calls.length,
+      ).toBe(drawsBefore)
+    } finally {
+      delete cfg.power_off_when_done
+    }
+  })
   test("two requests with one ticket start one session", async () => {
     const ticket = issueStartTicket("watch")
     const statuses = (

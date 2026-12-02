@@ -145,38 +145,43 @@ test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause d
   expect(
     tvAppStart.stopPendingStarts,
   ).not.toHaveBeenCalled()
-  await request("/control", { action: "stop" })
   // A control that names no player is for the sitting being started, wherever it goes: the
   // state can still name the last sitting's player.
-  expect(tvAppStart.stopPendingStarts).toHaveBeenCalledWith(
-    device,
-    { isEveryStart: true },
-  )
-  expect(
-    tvAppStart.stopPendingStarts,
-  ).toHaveBeenCalledTimes(1)
-  await request("/control", { action: "power_off" })
-  expect(
-    tvAppStart.stopPendingStarts,
-  ).toHaveBeenCalledTimes(2)
+  for (const action of ["stop", "power_off"]) {
+    vi.mocked(tvAppStart.stopPendingStarts).mockClear()
+    await request("/control", { action })
+    expect(
+      vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
+    ).toEqual([[null, { isEveryStart: true }]])
+  }
   // Before the stop itself, so a start that lands meanwhile cannot open the queue.
   expect(
     vi.mocked(tvAppStart.stopPendingStarts).mock
-      .invocationCallOrder[1],
+      .invocationCallOrder[0],
   ).toBeLessThan(
     vi
       .mocked(playback.transport)
       .mock.invocationCallOrder.at(-1) ?? 0,
   )
 })
-
+test("an untargeted Stop or Power Off stops pending starts even when the retained player left the registry", async () => {
+  state.deviceId = "gone"
+  for (const action of ["stop", "power_off"]) {
+    vi.mocked(tvAppStart.stopPendingStarts).mockClear()
+    expect(
+      (await request("/control", { action })).status,
+    ).toBe(400)
+    expect(
+      vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
+    ).toEqual([[null, { isEveryStart: true }]])
+  }
+})
 test("a Stop that names its player stops only the starts on that player", async () => {
-  await request("/control", {
-    action: "stop",
-    target: "den",
-  })
-  expect(tvAppStart.stopPendingStarts).toHaveBeenCalledWith(
-    device,
-    { isEveryStart: false },
-  )
+  for (const action of ["stop", "power_off"]) {
+    vi.mocked(tvAppStart.stopPendingStarts).mockClear()
+    await request("/control", { action, target: "den" })
+    expect(
+      vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
+    ).toEqual([[device]])
+  }
 })

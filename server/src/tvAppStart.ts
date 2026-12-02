@@ -286,6 +286,25 @@ const plexRoute = (reason: string): TvAppRoute => ({
   reason,
 })
 
+/**
+ * A queue setting only the Plex path carries out, or null. Asked when the start is routed and
+ * again when the TV's session is made, in case the queue changed while the TV asked for its PIN.
+ */
+export function plexOnlySetting(
+  cfg: Pick<
+    RoutingSetCfg,
+    "power_off_when_done" | "audio_language"
+  >,
+): string | null {
+  // Its end is announced from the Plex sitting (finished.ts), which a QueuePilot TV start has not.
+  if (cfg.power_off_when_done)
+    return "the queue powers the room off when done, which only the Plex path announces"
+  // The Plex path selects the queue's audio stream before it plays; QueuePilot TV does not yet.
+  if (cfg.audio_language)
+    return "the queue picks an audio language, which only the Plex path applies"
+  return null
+}
+
 /** Rule 1: a start QueuePilot TV can take at all, before anything is read. Null when it can. */
 export function queueRefusal(
   request: TvAppStartRequest,
@@ -294,12 +313,8 @@ export function queueRefusal(
     return "set auto reads the profile Plex is signed into"
   if (request.only)
     return "a single-entry start plays in Plex"
-  // Its end is announced from the Plex sitting (finished.ts), which a QueuePilot TV start has not.
-  if (request.cfg.power_off_when_done)
-    return "the queue powers the room off when done, which only the Plex path announces"
-  // The Plex path selects the queue's audio stream before it plays; QueuePilot TV does not yet.
-  if (request.cfg.audio_language)
-    return "the queue picks an audio language, which only the Plex path applies"
+  const plexOnly = plexOnlySetting(request.cfg)
+  if (plexOnly) return plexOnly
   // A Cast start goes to a receiver that can be another TV than the Shield ADB reaches.
   if ((request.target?.mode || PLAYBACK_MODE) !== "client")
     return "the start goes to a Cast receiver, and QueuePilot TV starts only on a Plex client player"

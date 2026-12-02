@@ -63,7 +63,7 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   ticket is refused the same way, and so is any ticket after the web app's Stop or Power Off for
   that TV, a TV PIN retry among them. Those refusals are 409 with `isForeignStart: true`. A
   start that would play as another profile than it was approved for (the queue was rebound
-  meanwhile), or one stopped before its session is made, is refused before anything is written;
+  meanwhile), one whose queue now has a setting only Plex carries out, or one stopped before its session is made, is refused before anything is written;
   a session made while Stop is pressed is not handed over. Both are 409 with only `error`. A server
   without this route answers 404, so a TV connected to another QueuePilot server never plays that
   server's queue of the same id.

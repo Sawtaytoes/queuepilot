@@ -90,7 +90,10 @@ import {
 } from "./store/db/people.js"
 import * as queueHistory from "./store/db/queueEntryHistory.js"
 import { membersByQueue } from "./store/db/queuePeople.js"
-import type { PlexPlayItem } from "./types.js"
+import type {
+  PlexPlayItem,
+  RoutingSetCfg,
+} from "./types.js"
 import * as watchedReset from "./watchedReset.js"
 
 export interface NativeItem extends PlexPlayItem {
@@ -444,7 +447,10 @@ export async function createNativePlan(
   // Asked with the profile the queue plays as, after its access is read and before any write.
   // A reason throws `StartWithheldError`, and the queue, its history, and the sessions stay as
   // they were.
-  withhold?: (profileName: string) => string | null,
+  withhold?: (
+    profileName: string,
+    cfg: RoutingSetCfg,
+  ) => string | null,
 ): Promise<NativePlanResponse> {
   return planForQueue(
     setId,
@@ -533,10 +539,16 @@ async function planForQueue(
   start?: NativeStart | null,
   isRemoteStart = false,
   onScreen?: NativeOnScreen | null,
-  withhold?: (profileName: string) => string | null,
+  withhold?: (
+    profileName: string,
+    cfg: RoutingSetCfg,
+  ) => string | null,
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
-  const withheld = withhold?.(queueAccess.profileName)
+  const withheld = withhold?.(
+    queueAccess.profileName,
+    queueAccess.cfg,
+  )
   if (withheld) throw new StartWithheldError(withheld)
   const {
     cfg,

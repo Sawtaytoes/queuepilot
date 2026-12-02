@@ -28,6 +28,7 @@ import {
 import { readPersonPhoto } from "../store/db/personPhotos.js"
 import {
   claimStartTicket,
+  plexOnlySetting,
   releaseStartTicket,
   startTicketRefusal,
   takeStartTicket,
@@ -222,11 +223,14 @@ export function nativeTvRoutes(): Hono {
             : null,
           ticket == null
             ? undefined
-            : (profileName) =>
+            : (profileName, cfg) =>
                 startTicketRefusal(
                   String(ticket),
                   profileName,
-                ),
+                ) ??
+                (plexOnlySetting(cfg)
+                  ? "This queue now plays only in Plex. Start it again."
+                  : null),
         )
         // Stop was pressed for this TV while the session was made, or the queue was rebound
         // to another profile since routing approved it: the session is not handed over.
