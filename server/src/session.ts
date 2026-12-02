@@ -496,12 +496,17 @@ async function startSessionOnDevice(
     if (!required && !isAuto) required = cardProfile
     return { cfg, required }
   }
-  let queue = readQueue(reg)
+  // The auto path read the registry after Plex came forward. A named start reads it here to
+  // choose its app; a registry that cannot be read now goes the Plex way, as on main.
+  const firstRead = !isAuto && reg ? readQueue(reg) : null
+  let queue: ReturnType<typeof readQueue>
 
-  if (!isAuto) {
+  if (isAuto) queue = readQueue(reg)
+  else {
     // A queue the first read accepts may play in QueuePilot TV. One it refuses goes the Plex way
     // as on main: Plex comes forward, and only the read after that refuses it.
-    if (!("refused" in queue)) {
+    if (firstRead && !("refused" in firstRead)) {
+      const accepted = firstRead
       const target =
         typeof payload.target === "object"
           ? (payload.target ?? null)
@@ -510,7 +515,7 @@ async function startSessionOnDevice(
       const stopMark = tvAppStart.stopMark()
       const route = await tvAppStart.routeStart({
         setName,
-        cfg: queue.cfg,
+        cfg: accepted.cfg,
         isAuto,
         only,
         cardProfile,
@@ -520,7 +525,7 @@ async function startSessionOnDevice(
       if (route.app === "queuepilot-tv")
         return startInQueuePilotTv(
           setName,
-          queue.cfg,
+          accepted.cfg,
           route,
           isSuperseded,
           target,

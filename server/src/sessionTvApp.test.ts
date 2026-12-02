@@ -26,6 +26,7 @@ const ctl = vi.hoisted(() => ({
   // Runs while Plex comes forward: an edit saved during that wait.
   onPlexOpen: null as (() => void) | null,
   holiday: {} as Record<string, unknown>,
+  isRegistryUnreadable: false,
   buckets: 0,
   states: [] as Record<string, unknown>[],
   // The order of the steps that touch the Shield and the Plex server's log.
@@ -47,9 +48,11 @@ vi.mock("./mqttc.js", () => ({
 }))
 vi.mock("./engine/routing.js", () => ({
   // Read afresh each call, as the real loader parses the file each call.
-  loadSets: () => ({
-    sets: { holiday: { ...ctl.holiday } },
-  }),
+  // Null: the file is absent or unreadable, which the real loader reports as null.
+  loadSets: () =>
+    ctl.isRegistryUnreadable
+      ? null
+      : { sets: { holiday: { ...ctl.holiday } } },
   bindingFor: () => ({}),
   channelFor: () => null,
 }))
@@ -141,6 +144,7 @@ beforeEach(() => {
   ctl.routing = []
   ctl.plexOpened = 0
   ctl.onPlexOpen = null
+  ctl.isRegistryUnreadable = false
   ctl.holiday = {
     id: "holiday",
     label: "Holiday",
@@ -381,6 +385,19 @@ test("a card whose profile disagrees with the queue never reaches QueuePilot TV,
   expect(ctl.requests).toEqual([])
   expect(ctl.plexOpened).toBe(1)
   expect(ctl.buckets).toBe(0)
+})
+
+test("a registry unreadable when a named card is read goes the Plex way, and plays once it reads again", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  ctl.isRegistryUnreadable = true
+  ctl.onPlexOpen = () => {
+    ctl.isRegistryUnreadable = false
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  expect(ctl.requests).toEqual([])
+  expect(ctl.plexOpened).toBe(1)
 })
 
 test("a queue corrected or enabled while Plex comes forward plays, as on main", async () => {

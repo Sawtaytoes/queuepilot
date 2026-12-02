@@ -582,9 +582,15 @@ async function planForQueue(
   )
   const recheck = () => {
     const saved = routing.loadSets()?.sets
-    if (saved && !saved[setId])
+    // Unreadable now: nothing can be checked, so nothing more is written.
+    if (!saved)
+      throw new NativeRequestError(
+        "This queue's settings could not be read. Start it again.",
+        409,
+      )
+    const current = saved[setId]
+    if (!current)
       throw new Error("This queue is unavailable")
-    const current = saved?.[setId] ?? queueAccess.cfg
     const withheld = withhold?.(
       playsAsKey(current) === playsAsKey(queueAccess.cfg)
         ? profileKeyOf(queueAccess.profile)

@@ -80,6 +80,8 @@ const fixture = vi.hoisted(() => ({
       enabled: true,
     },
   } as Record<string, Record<string, unknown>>,
+  /** The settings file is absent or unreadable: the real loader then returns null. */
+  isRoutingUnreadable: false,
   /** Which Home profile each mint was asked for (null = the owner). */
   scopeProof: vi.fn(async (uuid: string | null) =>
     uuid ? `fixture-switched-${uuid}` : "fixture-owner",
@@ -127,7 +129,11 @@ vi.mock("./sets.js", () => ({
     fixture.queues.find((queue) => queue.id === id),
 }))
 vi.mock("./engine/routing.js", () => ({
-  loadSets: () => ({ sets: fixture.routing }),
+  // Null routing: the file is absent or unreadable, which the real loader reports as null.
+  loadSets: () =>
+    fixture.isRoutingUnreadable
+      ? null
+      : { sets: fixture.routing },
   // A queue gated by `requires_profile` carries no account of its own until `profileBinding`
   // resolves the title; an ungated one is the owner's.
   bindingFor: (cfg?: { requires_profile?: string }) =>
@@ -350,6 +356,7 @@ const event = (sequence = 1): NativeEvent => ({
 })
 beforeEach(() => {
   fixture.viewCount = 1
+  fixture.isRoutingUnreadable = false
   fixture.db = new DatabaseSync(":memory:")
   fixture.db.exec(SCHEMA_SQL)
   fixture.members.clear()
@@ -2578,6 +2585,23 @@ describe("a start sent by a card or the chooser", () => {
       fixture.routing = saved
       expect(narrowed.status).toBe(409)
       expect(writes().history).toBe(before.history)
+      // The settings file cannot be read after authorization: nothing more is written.
+      before = writes()
+      fixture.duringAuthorization = () => {
+        fixture.isRoutingUnreadable = true
+      }
+      const unreadable = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.duringAuthorization = null
+      fixture.isRoutingUnreadable = false
+      expect(unreadable.status).toBe(409)
+      expect(await unreadable.json()).toEqual({
+        error:
+          "This queue's settings could not be read. Start it again.",
+      })
+      expect(writes()).toEqual(before)
       // The queue moves to another provider while the draw waits on Plex.
       before = writes()
       fixture.provider.buckets.mockImplementationOnce(
