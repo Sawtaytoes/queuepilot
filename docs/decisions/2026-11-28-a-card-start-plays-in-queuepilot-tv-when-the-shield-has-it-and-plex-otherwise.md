@@ -90,7 +90,10 @@
    Home, which pauses a sitting the app keeps to resume and cancels a start still preparing or
    asking for the TV PIN, so nothing starts behind a dark TV. Next is refused, because the app
    moves to its next item from its own controls. The state keeps the player the start was sent
-   to (`deviceId`), so these reach that TV, also when it is not the default player.
+   to (`deviceId`), so these reach that TV, also when it is not the default player. The web
+   app's Now playing bar, which sends them, shows only a sitting with Plex session telemetry,
+   so it does not yet show a QueuePilot TV sitting; the TV's own controls and remote control
+   it. Showing it in the web app is follow-up work.
 5. **A refused QueuePilot TV start is a stated error, never a quiet switch to Plex.** It names
    the queue and the reason.
 6. **Every other start opens Plex and takes the Plex path, as before.** This includes the

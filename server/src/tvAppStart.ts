@@ -179,11 +179,7 @@ export function queueRefusal(
   if (request.only)
     return "a single-entry start plays in Plex"
   // Its end is announced from the Plex sitting (finished.ts), which a QueuePilot TV start has not.
-  if (
-    // eslint-disable-next-line @typescript-eslint/naming-convention -- copies the YAML key of the same name
-    (request.cfg as { power_off_when_done?: boolean })
-      .power_off_when_done
-  )
+  if (request.cfg.power_off_when_done)
     return "the queue powers the room off when done, which only the Plex path announces"
   if (!SAFE_QUEUE_ID.test(request.setName))
     return "the queue id has characters a remote start does not send"

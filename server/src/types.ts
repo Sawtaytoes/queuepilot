@@ -646,6 +646,9 @@ interface RoutingSetCfgCommon {
   movie_excludes?: string[]
   // --- optional passthroughs: ABSENT, not null, when the file omits them --------
   requires_profile?: string
+  /** True when the queue announces, as it finishes, that the room should power off. */
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- copies the YAML key of the same name
+  power_off_when_done?: true
   remove_completed_after?: string
   /**
    * `MM-DD` — the day each year this queue clears its own watched state, read on the PLAY

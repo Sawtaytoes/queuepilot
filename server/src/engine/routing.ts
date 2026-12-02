@@ -75,6 +75,7 @@ type RawSetEntry = BindingSource & {
   keep_completed?: unknown
   restart_when_exhausted?: unknown
   requires_profile?: unknown
+  power_off_when_done?: unknown
   remove_completed_after?: unknown
   reset_watched_on?: unknown
   promote_window?: unknown
@@ -473,6 +474,9 @@ export function loadSets(
     // Playback selects this audio stream on queued items (e.g. "jpn" for anime).
     if (ent.audio_language)
       cfg.audio_language = String(ent.audio_language).trim()
+    // Read by tvAppStart.queueRefusal: only the Plex sitting announces this end (finished.ts).
+    if (ent.power_off_when_done === true)
+      cfg.power_off_when_done = true
     // Per-scan session cap; absent/<=0/non-numeric => no cap. Python coerces via int().
     // `String(...)` only spells out the ToString `parseInt` already performs on its argument.
     const maxItems = parseInt(String(ent.max_items), 10)

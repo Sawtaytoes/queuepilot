@@ -87,6 +87,10 @@ vi.mock("./providers/index.js", () => ({
   }),
 }))
 
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { loadSets } from "./engine/routing.js"
 import {
   claimStartTicket,
   hasStartTicket,
@@ -205,6 +209,42 @@ describe("which starts QueuePilot TV can take", () => {
       expect.any(String),
     )
   })
+})
+
+test("a stored queue set to power off when done stays on Plex, read as a start reads it", () => {
+  const file = join(
+    mkdtempSync(join(tmpdir(), "routing-")),
+    "sets.yaml",
+  )
+  writeFileSync(
+    file,
+    [
+      "sets:",
+      "  - id: holiday",
+      "    label: Holiday",
+      "    kind: picks",
+      "    source: queue",
+      "    sections: [1]",
+      "    power_off_when_done: true",
+      "  - id: evening",
+      "    label: Evening",
+      "    kind: picks",
+      "    source: queue",
+      "    sections: [1]",
+      "",
+    ].join("\n"),
+  )
+  const sets = loadSets(file)?.sets ?? {}
+  expect(
+    queueRefusal(
+      request({ setName: "holiday", cfg: sets.holiday }),
+    ),
+  ).toMatch(/powers the room off/)
+  expect(
+    queueRefusal(
+      request({ setName: "evening", cfg: sets.evening }),
+    ),
+  ).toBeNull()
 })
 
 describe("the card's profile", () => {
