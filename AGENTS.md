@@ -899,7 +899,8 @@ sitting through the existing shuffle/weight path.
   stamps the window AS OF THE DISPATCH on a later scan, once a handed-off item no longer
   resolves. While every one still resolves, the entry keeps its rank, and the row stays — do
   not delete it on an undelivered read, or a scan before Plex writes progress erases a sitting
-  that is playing. A section entry has no `ledItems` and is stamped at the handoff
+  that is playing. A section entry and a shuffled entry have no `ledItems` (for them, "still
+  resolves" says nothing about "was watched") and are stamped at the handoff
   ([decision](docs/decisions/2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched.md)).
   Keep `engine/` free of `promote.ts` — the duration parser lives in `leadWindow.ts` for
   exactly that reason, and `promote.ts` re-exports it.

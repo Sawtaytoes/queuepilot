@@ -6,7 +6,10 @@
 - **Supersedes:** in part,
   [the-lead-window-is-stamped-when-playback-starts](2026-08-26-the-lead-window-is-stamped-when-playback-starts.md):
   the stamp at the moment the handoff returns. That record's engine/store boundary is
-  unchanged — the engine still only REPORTS `led`, and nothing that builds a lineup writes.
+  unchanged — the engine still only REPORTS `led` and holds no database handle. The bound
+  gate now WRITES, though: it settles a pending lead on every scan that asks it, a preview
+  included. That is safe because settling only records a delivery the scan can already see,
+  and it never spends a window for a dispatch nobody watched.
 - **Completes:** [a-ranked-movie-leads-until-it-is-watched](2026-09-23-a-ranked-movie-leads-until-it-is-watched.md),
   which fixed the 2026-09-23 failure for a film by never asking the gate, and left a ranked
   SHOW, a collection, and a film told `lead: once` spending their window at the handoff.
@@ -27,11 +30,14 @@ entry resolves to on that scan:
   the handoff cannot tell a dead client from a live one whose progress Plex has not written.
   The next dispatch of the same entry replaces it.
 
-Two exceptions keep the old behavior, and both are named in code:
+Three exceptions keep the old behavior, and each is named in code:
 
 - A **section entry** replays the same item every sitting, so its handoff can never be seen
   as watched. The engine leaves it out of `ledItems`, and the session stamps it at the
   handoff, as before.
+- A **shuffled entry** (`item_order: shuffle`) keeps watched items in its draw and redraws on
+  every scan. A handed-off item can drop out unwatched, or stay listed after it was watched.
+  The engine leaves it out of `ledItems` too, and it is stamped at the handoff.
 - **QueuePilot TV** stamps when the TV reports `playing`, which is already evidence of
   playback. It is unchanged.
 
@@ -56,7 +62,8 @@ the handoff, the window was stamped 12 seconds after dispatch, and the rescan de
   watched resolves to its next member with zero progress. That member was not handed off, so
   the first member's absence is the delivery, and the window is spent. A ranked collection
   still leads once per window.
-- **The stamp is as of the dispatch**, so a show watched at 18:00 and seen at 20:00 is held
+- **The stamp is as of the dispatch** — the time taken just before the handoff, not when it
+  returns — so a show watched at 18:00 and seen at 20:00 is held
   until 10:00 the next day under the 16h default, the same as before.
 - **Not delivered keeps the row.** Deleting it on an undelivered read would let a scan that
   arrives before Plex writes any progress erase a sitting that is playing, and the entry would
@@ -69,6 +76,10 @@ the handoff, the window was stamped 12 seconds after dispatch, and the rescan de
   is suppressed and the window is stamped as of the dispatch. A film told `lead: once`,
   dispatched and never watched, keeps Rank 1 and its lead. With the old stamp at the handoff,
   the four rank-keeping checks fail.
+- `e2e/pending-lead-session-test.ts` drives the shipped `session.startSession()` through a
+  successful handoff and checks that it leaves a pending lead and no window.
+- `server/src/promote.test.ts` covers delivered, not delivered, the earlier-stamp guard, and
+  the clears.
 - `server/src/promote.ts` — `recordHandoffLeads`, `recordPendingLead`, `settlePendingLead`,
   and `canLeadAfterSettling`.
 - `server/src/store/schema.sql` — `pending_lead`.

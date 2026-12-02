@@ -1041,6 +1041,9 @@ async function startSessionOnDevice(
   if (isSuperseded()) return { cancelled: true }
   // eslint-disable-next-line @typescript-eslint/naming-convention -- one arm of a result whose other arm is the MQTT `playback` payload
   let result: HandoffResult & { cancelled?: boolean }
+  // The moment of DISPATCH, taken before the handoff rather than when it returns, so a
+  // pending lead that a later scan settles is stamped as of the dispatch it names.
+  const dispatchedAt = new Date()
   if (PLAYBACK_FSM) {
     result = await provider.handoff(artifact, {
       isFsmUsed: true,
@@ -1087,13 +1090,14 @@ async function startSessionOnDevice(
   // play — a profile gate that never opened, a cancel, a Plex error — and none of them may
   // consume a window. Neither may this one yet: Plex accepting a playQueue is not evidence
   // that anybody watched a frame (2026-09-23, a client that died after the handoff). So the
-  // lead is PENDING, and the next scan stamps it as of now once it sees what was handed off
-  // watched (decision
+  // lead is PENDING, and a later scan stamps it as of `dispatchedAt` once it sees what was
+  // handed off watched (decision
   // `2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched`).
   await promote.recordHandoffLeads(
     setName,
     ledKeys,
     ledItems,
+    dispatchedAt,
   )
   if (isSuperseded()) return { cancelled: true }
   _publishState({ playback: result, ...SESSION.asDict() })

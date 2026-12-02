@@ -2150,14 +2150,23 @@ export async function nextQueue(
           )
       : []
   // What each led entry HANDED OFF, so the caller can record a pending lead that a later scan
-  // settles. A SECTION entry is left out on purpose: it replays the same item every sitting,
-  // so its handoff can never be seen as watched, and the caller stamps it at the handoff as
-  // every entry was stamped before
+  // settles by asking whether those items still resolve. Two kinds of entry are left out,
+  // because for them "still resolves" says nothing about "was watched", and the caller stamps
+  // them at the handoff as every entry was stamped before:
+  //   * a SECTION entry replays the same item every sitting;
+  //   * a SHUFFLED entry keeps its watched items in the draw and redraws on every scan, so a
+  //     handed-off item can vanish unwatched (spending a window nobody used) or stay watched
+  //     (never spending one at all).
   // (decision `2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched`).
   const ledItems: Record<string, string[]> = {}
   for (const [batch, contribution] of contributingBatches) {
     const key = ledCandidates.get(batch)
-    if (!key || !led.includes(key) || sectionOf(batch.desc))
+    if (
+      !key ||
+      !led.includes(key) ||
+      sectionOf(batch.desc) ||
+      batch.desc.itemOrder === "shuffle"
+    )
       continue
     ledItems[key] = contribution.map((item) =>
       String(item.ratingKey),

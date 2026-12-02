@@ -443,6 +443,12 @@ jobs:
       - name: Priority queue + Random pool lanes (offline)
         run: $TSX e2e/priority-lane-test.ts
 
+      # A HANDOFF IS NOT A PLAY. The real session.startSession() runs against the synthetic
+      # replay corpus, and a successful start must leave a PENDING lead and no lead window —
+      # case 10 above proves the gate settles it, and this proves the session records it.
+      - name: A handoff leaves a pending lead, not a spent window (offline session)
+        run: $TSX e2e/pending-lead-session-test.ts
+
       # The Picks Random pool shuffles entries, while this setting shuffles playable leaves
       # INSIDE one show or Collection. It includes watched items for reruns, preserves skips
       # and manual-start floors, resumes an in-progress leaf first, and caps after shuffling.

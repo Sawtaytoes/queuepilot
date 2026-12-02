@@ -746,6 +746,27 @@ check(
 )
 await promote.clearLead("set1", "rk:3")
 
+// A SHUFFLED entry is stamped at the handoff instead. It keeps watched items in its draw and
+// redraws every scan, so "a handed-off item still resolves" says nothing about "it was
+// watched" — and the engine names no items for it, which is what tells the session so.
+const shuffledHotel = await run(
+  POOL,
+  [
+    entry("1"),
+    entry("8", {
+      placement: "priority",
+      item_order: "shuffle",
+    }),
+    entry("2"),
+  ],
+  async () => true,
+)
+check(
+  "a shuffled entry leads but names no items, so it is stamped at the handoff",
+  [shuffledHotel.led, shuffledHotel.ledItems],
+  [["rk:8"], {}],
+)
+
 console.log(
   failed ? `\n${failed} FAILURE(S)` : "\nALL PASS",
 )
