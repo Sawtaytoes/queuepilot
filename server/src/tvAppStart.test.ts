@@ -23,6 +23,7 @@ const ctl = vi.hoisted(() => ({
   pressed: [] as string[],
   // The app never reaches the front, as on a slow cold launch.
   staysBehind: false,
+  readMs: 0,
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
@@ -37,7 +38,11 @@ vi.mock("./adb.js", () => ({
     ctl.pressed.push(key)
     return true
   },
-  foregroundActivity: () => ctl.foreground,
+  foregroundActivity: () => {
+    // A read that takes this long, as a slow `dumpsys` does.
+    if (ctl.readMs) vi.advanceTimersByTime(ctl.readMs)
+    return ctl.foreground
+  },
   run: (
     args: string[],
     _timeout: number | null = null,
@@ -150,6 +155,7 @@ beforeEach(() => {
   ctl.hasTicketCategory = true
   ctl.pressed = []
   ctl.staysBehind = false
+  ctl.readMs = 0
 })
 
 describe("which starts QueuePilot TV can take", () => {
@@ -420,6 +426,26 @@ describe("startInTvApp", () => {
     }
     const ticket = String(ctl.calls.at(-1)?.[16])
     expect(claimStartTicket(ticket, "holiday")).toBe(false)
+  })
+  test("an app seen in front only by a read that ends after the deadline does not count", async () => {
+    vi.useFakeTimers()
+    try {
+      ctl.readMs = 6000
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await pending).toEqual({
+        ok: false,
+        error: "QueuePilot TV did not come to the front",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(
+      claimStartTicket(
+        String(ctl.calls.at(-1)?.[16]),
+        "holiday",
+      ),
+    ).toBe(false)
   })
   test("a start the TV already took counts as started though the app was not seen in front", async () => {
     ctl.staysBehind = true

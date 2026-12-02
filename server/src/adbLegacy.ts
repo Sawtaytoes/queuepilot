@@ -314,14 +314,19 @@ function disconnect(): void {
   }
 }
 
-/** The focused window's component, e.g. 'com.plexapp.android/...PickUserActivity'. */
-export function foregroundActivity(): string | null {
+/**
+ * The focused window's component, e.g. 'com.plexapp.android/...PickUserActivity'. `timeoutSec`
+ * bounds the read (the adb default otherwise).
+ */
+export function foregroundActivity(
+  timeoutSec: number | null = null,
+): string | null {
   // No `grep -m1`: closing the pipe early makes dumpsys fail with a broken pipe, which
   // would surface as a command failure. Let it finish and take the first match here.
-  const out = run([
-    "shell",
-    "dumpsys window | grep mCurrentFocus",
-  ])
+  const out = run(
+    ["shell", "dumpsys window | grep mCurrentFocus"],
+    timeoutSec,
+  )
   if (!out) return null
   const match = out.match(/(\S+\/\S+)\}/)
   return match ? (match[1] ?? null) : null

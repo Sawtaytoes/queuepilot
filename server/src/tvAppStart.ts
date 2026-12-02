@@ -335,10 +335,14 @@ export async function startInTvApp(
   }
   const deadline = Date.now() + 5000
   while (Date.now() < deadline) {
+    // Each read is bounded by the time left, and a read that answers after the deadline does
+    // not count, so a start the caller hears failed is one whose ticket was withdrawn.
+    const front = adb.foregroundActivity(
+      Math.max(0.25, (deadline - Date.now()) / 1000),
+    )
     if (
-      (adb.foregroundActivity() || "").startsWith(
-        `${TV_APP_PACKAGE}/`,
-      )
+      Date.now() < deadline &&
+      (front || "").startsWith(`${TV_APP_PACKAGE}/`)
     )
       return { ok: true }
     await sleep(250)
