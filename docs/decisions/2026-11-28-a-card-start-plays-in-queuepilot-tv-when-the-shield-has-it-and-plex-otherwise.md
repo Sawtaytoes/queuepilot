@@ -82,7 +82,11 @@
    app owns and continues the queue. The state payload's `playback` is
    `{isDispatched: true, app: "queuepilot-tv", queue: <id>}`, never `played`, because the app may
    still ask for the TV PIN. The web app shows "Sent to QueuePilot TV", and
-   `sensor.queuepilot_status` reads `sent`.
+   `sensor.queuepilot_status` reads `sent`. The web app's Stop, Pause, and Play, and the stop
+   before a power-off, still reach the queue: while QueuePilot TV is in front on the ADB player,
+   they go to it as remote media keys instead of to Plex. Stop pauses, so the app keeps the
+   sitting to resume and nothing plays behind a dark TV; Next is refused, because the app
+   moves to its next item from its own controls.
 5. **A refused QueuePilot TV start is a stated error, never a quiet switch to Plex.** It names
    the queue and the reason.
 6. **Every other start opens Plex and takes the Plex path, as before.** This includes the

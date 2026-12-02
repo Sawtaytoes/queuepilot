@@ -24,7 +24,11 @@ const ctl = vi.hoisted(() => ({
   // The app never reaches the front, as on a slow cold launch.
   staysBehind: false,
   readMs: 0,
-  readTimeouts: [] as (number | null)[],
+  // Each foreground read's timeout and the clock when it began.
+  readTimeouts: [] as {
+    timeoutSec: number | null
+    at: number
+  }[],
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
@@ -33,6 +37,7 @@ vi.mock("./env.js", async (importOriginal) => ({
   TV_APP_START: true,
 }))
 vi.mock("./adb.js", () => ({
+  TV_APP_PACKAGE: "dev.queuepilot.player.prototype",
   connect: () => ctl.connected,
   isAwake: () => ctl.awake,
   press: async (key: string) => {
@@ -40,7 +45,7 @@ vi.mock("./adb.js", () => ({
     return true
   },
   foregroundActivity: (timeoutSec: number | null) => {
-    ctl.readTimeouts.push(timeoutSec)
+    ctl.readTimeouts.push({ timeoutSec, at: Date.now() })
     // A read that takes this long, as a slow `dumpsys` does.
     if (ctl.readMs) vi.advanceTimersByTime(ctl.readMs)
     return ctl.foreground
@@ -451,12 +456,13 @@ describe("startInTvApp", () => {
     ).toBe(false)
   })
   test("each read is bounded by the time left, and the reads stop at the deadline", async () => {
+    let started = 0
     ctl.staysBehind = true
     vi.useFakeTimers()
     try {
       // 400 ms reads with 250 ms pauses leave 50 ms after the last read: the pause is cut to fit.
       ctl.readMs = 400
-      const started = Date.now()
+      started = Date.now()
       let ended = 0
       const pending = startInTvApp("holiday").then(
         (result) => {
@@ -470,13 +476,13 @@ describe("startInTvApp", () => {
     } finally {
       vi.useRealTimers()
     }
+    // Each read may take only the time left: a fixed timeout would let the last read, begun
+    // at 4,550 ms, run long past the deadline.
     expect(ctl.readTimeouts.length).toBeGreaterThan(1)
-    let left = 5
-    for (const timeout of ctl.readTimeouts) {
-      expect(timeout).toBeGreaterThan(0)
-      expect(timeout).toBeLessThanOrEqual(left)
-      left = Number(timeout)
-    }
+    for (const { timeoutSec, at } of ctl.readTimeouts)
+      expect(Number(timeoutSec) * 1000).toBeCloseTo(
+        started + 5000 - at,
+      )
   })
   test("a start waiting for the TV PIN is kept though the app was not seen in front", async () => {
     ctl.staysBehind = true

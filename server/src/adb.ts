@@ -47,12 +47,15 @@ function usesModernUi(): boolean {
   return isModernPlexActivity(legacy.foregroundActivity())
 }
 
-export function usesModernPlayback(
-  device: Device | null = null,
+/** The QueuePilot TV app's package (tvAppStart.ts starts queues in it). */
+export const TV_APP_PACKAGE =
+  "dev.queuepilot.player.prototype"
+
+/** Whether `device` is the one player ADB is configured for (null: that player). */
+function isAdbPlayer(
+  target: string,
+  device: Device | null,
 ): boolean {
-  const target = ADB_ENABLED ? adbTarget() : null
-  if (!target || !legacy.connect() || !usesModernUi())
-    return false
   // ADB is configured for one physical player. Never send another player's command here.
   if (!device) return true
   if (device.mode !== "client" || !device.uri) return false
@@ -63,6 +66,58 @@ export function usesModernPlayback(
   } catch {
     return false
   }
+}
+
+/**
+ * The web app's transport for a queue that QueuePilot TV plays: a card start hands the queue to
+ * the TV app, so Plex is not playing it and Companion cannot stop it. Null when QueuePilot TV
+ * is not in front on this player, so the caller controls Plex as before. Stop pauses: the app
+ * keeps the sitting to resume, as when the person leaves it, and nothing plays behind a dark TV.
+ * The app moves to its next item from its own controls only.
+ */
+export function tvAppPlayerCommand(
+  verb: "stop" | "pause" | "play" | "skipNext",
+  device: Device | null = null,
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result that test mocks build without types
+): { ok: boolean; error?: string } | null {
+  const target = ADB_ENABLED ? adbTarget() : null
+  if (
+    !target ||
+    !isAdbPlayer(target, device) ||
+    !legacy.connect()
+  )
+    return null
+  if (
+    !(legacy.foregroundActivity() || "").startsWith(
+      `${TV_APP_PACKAGE}/`,
+    )
+  )
+    return null
+  if (verb === "skipNext")
+    return {
+      ok: false,
+      error:
+        "QueuePilot TV moves to its next item from its own controls",
+    }
+  const output = legacy.run([
+    "shell",
+    `input keyevent ${verb === "play" ? "KEYCODE_MEDIA_PLAY" : "KEYCODE_MEDIA_PAUSE"}`,
+  ])
+  return output != null && !/Error:|Exception/.test(output)
+    ? { ok: true }
+    : {
+        ok: false,
+        error: "QueuePilot TV media control failed",
+      }
+}
+
+export function usesModernPlayback(
+  device: Device | null = null,
+): boolean {
+  const target = ADB_ENABLED ? adbTarget() : null
+  if (!target || !legacy.connect() || !usesModernUi())
+    return false
+  return isAdbPlayer(target, device)
 }
 
 export async function playModernQueue(

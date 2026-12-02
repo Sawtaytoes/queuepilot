@@ -17,6 +17,7 @@ vi.mock("./playback.js", () => ({
   companionReady: async () => true,
 }))
 vi.mock("./adb.js", () => ({
+  tvAppPlayerCommand: () => null,
   usesModernPlayback: () => false,
   sameProfile: (left: string, right: string) =>
     left === right,

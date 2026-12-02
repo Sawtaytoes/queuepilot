@@ -192,6 +192,47 @@ describe("Plex UI adapter routing", () => {
     )
   })
 
+  test("sends the web app's transport to QueuePilot TV when it plays the queue", () => {
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    // Stop pauses: the app keeps the sitting, and nothing plays behind a dark TV.
+    for (const [verb, key] of [
+      ["stop", "KEYCODE_MEDIA_PAUSE"],
+      ["pause", "KEYCODE_MEDIA_PAUSE"],
+      ["play", "KEYCODE_MEDIA_PLAY"],
+    ] as const) {
+      ctl.calls = []
+      expect(adb.tvAppPlayerCommand(verb)?.ok).toBe(true)
+      expect(ctl.calls).toEqual([
+        ["run", "shell", `input keyevent ${key}`],
+      ])
+    }
+    ctl.calls = []
+    expect(adb.tvAppPlayerCommand("skipNext")?.ok).toBe(
+      false,
+    )
+    expect(ctl.calls).toEqual([])
+  })
+
+  test("leaves the transport to Plex when QueuePilot TV is not in front, or for another player", () => {
+    ctl.activity =
+      "com.plexapp.android/tv.plex.app.MainActivity"
+    expect(adb.tvAppPlayerCommand("stop")).toBeNull()
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    expect(
+      adb.tvAppPlayerCommand("stop", {
+        id: "other",
+        name: "Other TV",
+        machineIdentifier: "other",
+        uri: "http://192.0.2.31:32500",
+        mode: "client",
+        default: false,
+      }),
+    ).toBeNull()
+    expect(ctl.calls).toEqual([])
+  })
+
   test("refuses transport commands if another app owns media buttons", () => {
     ctl.activity =
       "com.plexapp.android/tv.plex.app.MainActivity"

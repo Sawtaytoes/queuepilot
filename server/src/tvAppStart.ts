@@ -34,8 +34,7 @@ import { providerIdForSet } from "./providers/blocks.js"
 import { providerFor } from "./providers/index.js"
 import type { RoutingSetCfg } from "./types.js"
 
-export const TV_APP_PACKAGE =
-  "dev.queuepilot.player.prototype"
+export const TV_APP_PACKAGE = adb.TV_APP_PACKAGE
 export const TV_APP_START_ACTION =
   "dev.queuepilot.player.action.START_QUEUE"
 export const TV_APP_QUEUE_EXTRA =

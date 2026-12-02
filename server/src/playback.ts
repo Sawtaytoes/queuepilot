@@ -1531,6 +1531,8 @@ async function playerCommandOnDevice(
   device: Device | null = null,
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result that test mocks build without types
 ): Promise<{ ok: boolean; error?: string }> {
+  const inTvApp = adb.tvAppPlayerCommand(verb, device)
+  if (inTvApp) return inTvApp
   if (adb.usesModernPlayback(device))
     return adb.modernPlayerCommand(verb)
   const client = await findClient(device)
