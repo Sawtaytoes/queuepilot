@@ -448,8 +448,8 @@ export async function createNativePlan(
   isRemoteStart = false,
   onScreen?: NativeOnScreen | null,
   // Asked with the identity of the profile the queue plays as (`nativeAccess.profileKey`; null
-  // once the queue was rebound since its access was read): after that read, after the draw
-  // before the queue's history is written, and before the session is written. A reason throws
+  // once the queue was rebound since its access was read): before the seasonal reset, after the
+  // draw before the queue's history is written, and before the session is written. A reason throws
   // `StartWithheldError` and writes no session; a seasonal reset or a history write that already
   // began stays.
   withhold?: (
@@ -551,8 +551,8 @@ async function planForQueue(
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
   // Asked with the queue's settings as saved now, since authorization read them before its Plex
-  // calls: here, after the draw before the queue's history is written, and before the session
-  // is. A queue deleted meanwhile is unavailable. A queue rebound to another profile meanwhile
+  // calls: before the seasonal reset, after the draw before the queue's history is written, and
+  // before the session is written. A queue deleted meanwhile is unavailable. A queue rebound to another profile meanwhile
   // is asked with no profile, so its start is withheld.
   const recheck = () => {
     const saved = routing.loadSets()?.sets
@@ -577,6 +577,9 @@ async function planForQueue(
       throw new Error("This queue is unavailable")
     if (device) assertUnlocked(set, device)
   }
+  // Authorization waited on Plex after it read the lock and availability: asked again before
+  // the seasonal reset, the first write.
+  await recheckAvailable()
   recheck()
   const {
     cfg,

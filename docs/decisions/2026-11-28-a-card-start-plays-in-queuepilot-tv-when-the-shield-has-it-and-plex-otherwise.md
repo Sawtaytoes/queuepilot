@@ -67,11 +67,11 @@
    on Plex for it, if another account now holds that profile's title, or if the queue is set to
    a Plex-only setting (power off when done, an audio language), the start is refused. A queue
    deleted, disabled, or out of season meanwhile is unavailable, and one locked on the TV
-   meanwhile, or whose unlock ended with a new PIN, asks for the TV PIN. The server asks after it reads
-   the queue's access, again after the draw before the queue's history is written, and last
-   before the session is written, each time with the queue's settings as saved then. A refusal
-   writes no session. A seasonal reset that ran before the draw stays, and so does a history
-   write that began before the refusal: that write is the same reconciliation with Plex's
+   meanwhile, or whose unlock ended with a new PIN, asks for the TV PIN. The server asks before the
+   seasonal reset (after authorization's Plex calls), again after the draw before the queue's
+   history is written, and last before the session is written, each time with the queue's
+   settings, lock, and availability as saved then. A refusal writes no session. A seasonal reset
+   or a history write that began before the refusal stays: that write is the same reconciliation with Plex's
    watched state that a playback report runs without playing anything. When the app is not in front five seconds after the intent, the server withdraws a
    ticket the TV has never posted and reports the start as failed, so a slow launch never plays
    it later; a ticket the TV has posted, including one waiting for the TV PIN, counts as started.

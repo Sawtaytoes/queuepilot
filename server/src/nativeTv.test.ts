@@ -1895,35 +1895,78 @@ describe("native TV PIN lock", () => {
           ticket: issueStartTicket("watch"),
         }),
       })
-    // Unlocked when the request began, then marked Locked on TV while the draw waits on Plex.
-    fixture.queues = originalQueues
-    fixture.provider.buckets.mockImplementationOnce(
-      async (...args: unknown[]) => {
-        fixture.queues = lockedQueues
-        return draw?.(...args)
-      },
-    )
-    const locked = await remoteStart()
-    expect(locked.status).toBe(423)
-    expect(await locked.json()).toMatchObject({
-      isLocked: true,
+    const lock = () => {
+      fixture.queues = lockedQueues
+    }
+    const writes = () => ({
+      resets: fixture.seasonalReset.mock.calls.length,
+      history: fixture.writeSide.mock.calls.length,
     })
-    // Unlocked by this TV, then the household PIN changes while the draw waits on Plex.
-    const { unlockToken } = (await (
-      await unlockWith("2468")
-    ).json()) as { unlockToken: string }
-    fixture.provider.buckets.mockImplementationOnce(
-      async (...args: unknown[]) => {
-        expect((await setPinTo("1357")).status).toBe(200)
-        return draw?.(...args)
-      },
-    )
-    const revoked = await remoteStart({
-      "X-QueuePilot-Unlock": unlockToken,
-    })
-    expect(revoked.status).toBe(423)
-    expect(sessions()).toBe(sessionsBefore)
+    try {
+      // Unlocked when the request began, then marked Locked on TV: while authorization waits on
+      // Plex (before the seasonal reset), while the draw does (before the history write), and
+      // after the history write (before the session).
+      for (const when of [
+        "authorization",
+        "draw",
+        "history",
+      ]) {
+        fixture.queues = originalQueues
+        const before = writes()
+        if (when === "authorization")
+          fixture.duringAuthorization = lock
+        else if (when === "draw")
+          fixture.provider.buckets.mockImplementationOnce(
+            async (...args: unknown[]) => {
+              lock()
+              return draw?.(...args)
+            },
+          )
+        else
+          fixture.writeSide.mockImplementationOnce(
+            async () => lock(),
+          )
+        const locked = await remoteStart()
+        fixture.duringAuthorization = null
+        expect(locked.status).toBe(423)
+        expect(await locked.json()).toMatchObject({
+          isLocked: true,
+        })
+        expect(writes()).toEqual(
+          when === "authorization"
+            ? before
+            : when === "draw"
+              ? { ...before, resets: before.resets + 1 }
+              : {
+                  resets: before.resets + 1,
+                  history: before.history + 1,
+                },
+        )
+      }
+      // Unlocked by this TV, then the household PIN changes while the draw waits on Plex.
+      fixture.queues = lockedQueues
+      const { unlockToken } = (await (
+        await unlockWith("2468")
+      ).json()) as { unlockToken: string }
+      const before = writes()
+      fixture.provider.buckets.mockImplementationOnce(
+        async (...args: unknown[]) => {
+          expect((await setPinTo("1357")).status).toBe(200)
+          return draw?.(...args)
+        },
+      )
+      const revoked = await remoteStart({
+        "X-QueuePilot-Unlock": unlockToken,
+      })
+      expect(revoked.status).toBe(423)
+      expect(writes().history).toBe(before.history)
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.queues = lockedQueues
+      fixture.duringAuthorization = null
+    }
   })
+
   test("refuses every route of a locked queue with 423 until the device unlocks it", async () => {
     const full = await app().request(
       "/native/queues/watch/full",
