@@ -2036,12 +2036,18 @@ describe("native TV PIN lock", () => {
 })
 
 describe("a start sent by a card or the chooser", () => {
-  const start = (body: Record<string, unknown>) =>
+  const start = (
+    body: Record<string, unknown>,
+    device = "fixture-device-0001",
+  ) =>
     nativeTvRoutes().request("/native/remote-starts", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Plex-Profile-Token": "fixture-profile",
+        ...(device
+          ? { "X-QueuePilot-Device": device }
+          : {}),
       },
       body: JSON.stringify(body),
     })
@@ -2057,7 +2063,7 @@ describe("a start sent by a card or the chooser", () => {
       isForeignStart: true,
     })
   })
-  test("passes the item the TV has on its screen, and ignores a malformed one", async () => {
+  test("passes the item the TV has on its screen, and ignores a malformed one or one from a TV with no id", async () => {
     _resetLastRewatchPicks()
     fixture.provider.buckets.mockImplementation(
       async ({
@@ -2082,17 +2088,21 @@ describe("a start sent by a card or the chooser", () => {
       })
     ).json()) as { id: string }
     const onScreen = { sessionId: first.id, index: 0 }
-    for (const [sent, lastMovieRk] of [
-      [{ ...onScreen, index: -1 }, null],
-      [onScreen, "102"],
+    for (const [sent, device, lastMovieRk] of [
+      [{ ...onScreen, index: -1 }, undefined, null],
+      [onScreen, "", null],
+      [onScreen, undefined, "102"],
     ] as const) {
       expect(
         (
-          await start({
-            setId: "watch",
-            ticket: issueStartTicket("watch"),
-            onScreen: sent,
-          })
+          await start(
+            {
+              setId: "watch",
+              ticket: issueStartTicket("watch"),
+              onScreen: sent,
+            },
+            device,
+          )
         ).status,
       ).toBe(200)
       expect(
@@ -2151,9 +2161,14 @@ describe("a start sent by a card or the chooser", () => {
 })
 
 describe("a rewatch queue started twice", () => {
-  // A card, chooser, or remote start (POST /api/native/remote-starts).
+  // A card, chooser, or remote start (POST /api/native/remote-starts) on one TV.
   const card = () =>
-    createNativePlan("watch", "fixture-profile", null, true)
+    createNativePlan(
+      "watch",
+      { proof: "fixture-profile", deviceId: "tv-a" },
+      null,
+      true,
+    )
   // The TV reports that the sitting's first item plays.
   const plays = (plan: {
     id: string
@@ -2290,15 +2305,19 @@ describe("a rewatch queue started twice", () => {
     // No "playing" reaches the server; the TV names the sitting item it shows.
     const second = await createNativePlan(
       "watch",
-      "fixture-profile",
+      { proof: "fixture-profile", deviceId: "tv-a" },
       null,
       true,
       { sessionId: first.id, index: 0 },
     )
     expect(second.items[0]?.ratingKey).toBe("103")
   })
-  test("an on-screen item of another queue, another TV, or a missing index names nothing", async () => {
+  test("an on-screen item of another TV, a TV with no id, a missing index, or no session names nothing", async () => {
     const first = await card()
+    const tvA = {
+      proof: "fixture-profile",
+      deviceId: "tv-a",
+    }
     for (const [caller, onScreen] of [
       [
         { proof: "fixture-profile", deviceId: "tv-b" },
@@ -2306,12 +2325,10 @@ describe("a rewatch queue started twice", () => {
       ],
       [
         "fixture-profile",
-        { sessionId: first.id, index: 5 },
+        { sessionId: first.id, index: 0 },
       ],
-      [
-        "fixture-profile",
-        { sessionId: "no-such-session", index: 0 },
-      ],
+      [tvA, { sessionId: first.id, index: 5 }],
+      [tvA, { sessionId: "no-such-session", index: 0 }],
     ] as const) {
       await createNativePlan(
         "watch",
@@ -2324,6 +2341,20 @@ describe("a rewatch queue started twice", () => {
         fixture.provider.buckets.mock.calls.at(-1)?.[0],
       ).toMatchObject({ lastMovieRk: null })
     }
+  })
+  test("TVs that send no device id share nothing, so their starts leave nothing out", async () => {
+    const noId = () =>
+      createNativePlan(
+        "watch",
+        "fixture-profile",
+        null,
+        true,
+      )
+    await plays(await noId())
+    await noId()
+    expect(
+      fixture.provider.buckets.mock.calls[1]?.[0],
+    ).toMatchObject({ lastMovieRk: null })
   })
   test("a start the person makes on the TV draws as before", async () => {
     await plays(await card())

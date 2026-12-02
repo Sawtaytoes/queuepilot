@@ -460,7 +460,7 @@ function filmOnScreen(
   deviceId: string,
   onScreen: NativeOnScreen | null | undefined,
 ): string | null {
-  if (!onScreen) return null
+  if (!onScreen || !deviceId) return null
   const row = prepareChecked<{ data: string }>(
     bookOfRecord(),
     "SELECT data FROM native_tv_sessions WHERE id=:id",
@@ -546,9 +546,10 @@ async function planForQueue(
   const token = home.token
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
-  // The film the TV has on its screen, else the film it last reported playing.
+  // The film the TV has on its screen, else the film it last reported playing. A TV that sent
+  // no device id is not told apart from another, so its start leaves nothing out.
   const remembered =
-    previous || !isRemoteStart
+    previous || !isRemoteStart || !device?.deviceId
       ? null
       : (filmOnScreen(
           setId,
@@ -894,6 +895,7 @@ export async function nativeEvent(
       // only at its first report, so a retried report never replaces a newer sitting's film.
       if (
         plan.isRewatch &&
+        plan.rewatchDevice &&
         event.state === "playing" &&
         !plan.startedPositions.includes(event.index) &&
         isFirstPlaying(id, event.index)

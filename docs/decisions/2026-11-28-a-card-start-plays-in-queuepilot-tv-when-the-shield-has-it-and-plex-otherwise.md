@@ -67,7 +67,10 @@
    server uses it only when that session is a live rewatch of the same queue on the same TV.
    Otherwise the server uses the film that TV first reported playing, so a start the TV
    discarded, a film skipped before it played, a report sent again, and another TV's late report
-   never count, and a lost report still leaves the on-screen film out. A start the person makes on the TV, such
+   never count, and a lost report still leaves the on-screen film out. A TV that sends no device
+   id cannot be told apart from another, so its starts leave nothing out. The TV names the film
+   it last played, not one still buffering, and a start that replaces a start still pending
+   names the same film. A start the person makes on the TV, such
    as its Resume card, draws as before. A queue
    locked on the TV asks for the TV PIN on the screen. The intent carries no token or unlock, so
    a remote start can do nothing that a person with the remote cannot.
