@@ -646,6 +646,9 @@ interface RoutingSetCfgCommon {
   movie_excludes?: string[]
   // --- optional passthroughs: ABSENT, not null, when the file omits them --------
   requires_profile?: string
+  /** True when the queue announces, as it finishes, that the room should power off. */
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- copies the YAML key of the same name
+  power_off_when_done?: true
   remove_completed_after?: string
   /**
    * `MM-DD` — the day each year this queue clears its own watched state, read on the PLAY
@@ -1421,6 +1424,18 @@ export interface PushResult {
   error?: string
   // eslint-disable-next-line @typescript-eslint/naming-convention -- a field of an MQTT payload
   cancelled?: boolean
+  /**
+   * Which app the start went to. Absent means Plex, as every start was before QueuePilot TV
+   * took remote starts (`tvAppStart.ts`).
+   */
+  app?: "queuepilot-tv"
+  /**
+   * QueuePilot TV only: the start reached the app, which plays (or asks for the TV PIN) on its
+   * own. Deliberately not `played`, which means the media is playing.
+   */
+  isDispatched?: boolean
+  /** QueuePilot TV only: the queue the app was asked to start. */
+  queue?: string
   /** driver.js internals, surfaced for the log/state payload only. */
   _profile?: string | null
   _diag?: unknown

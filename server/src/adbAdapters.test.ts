@@ -12,11 +12,15 @@ const ctl = vi.hoisted(() => ({
   onboarding: true,
   output: "",
   calls: [] as unknown[][],
+  playbackMode: "client",
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
   ADB_ENABLED: true,
   ADB_TARGET: "192.0.2.30:5555",
+  get PLAYBACK_MODE() {
+    return ctl.playbackMode
+  },
 }))
 vi.mock("./adbLegacy.js", () => ({
   foregroundActivity: () => ctl.activity,
@@ -61,9 +65,11 @@ import {
   invalidateDeviceOperations,
   withDevice,
 } from "./deviceScope.js"
+import type { Device } from "./types.js"
 
 beforeEach(() => {
   ctl.activity = ""
+  ctl.playbackMode = "client"
   ctl.connected = true
   ctl.onboarding = true
   ctl.output = ""
@@ -101,6 +107,33 @@ describe("Plex UI adapter routing", () => {
       picker: false,
     })
     expect(adb.pickerReady("Bob")).toEqual([true, "Alice"])
+  })
+  test.each([
+    "com.plexapp.android/.MainActivityDefault",
+    "com.plexapp.android/.MainActivityNeon",
+    "com.plexapp.android/com.plexapp.android.MainActivityDefault",
+  ])(
+    "routes Plex 2026.23.1's launcher alias %s to the new adapter",
+    async (activity) => {
+      ctl.activity = activity
+      const cancel = { isSet: () => false }
+      expect(
+        await adb.switchTo("Alice", cancel, "Bob"),
+      ).toEqual([true, "modern"])
+      expect(ctl.calls).toEqual([
+        ["modern", "Alice", cancel],
+      ])
+    },
+  )
+  test.each([
+    "com.plexapp.android/.HomeActivityTV",
+    "com.plexapp.android/tv.vizbee.api.RemoteActivity",
+    "com.example.plex/.MainActivityDefault",
+    "com.plexapp.android/.MainActivity.Extra",
+  ])("keeps %s off the new adapter", async (activity) => {
+    ctl.activity = activity
+    await adb.switchTo("Bob")
+    expect(ctl.calls[0]?.[0]).toBe("legacy")
   })
   test("does not mistake an unrelated MainActivity for the new Plex UI", async () => {
     ctl.activity = "com.example.launcher/.MainActivity"
@@ -163,6 +196,108 @@ describe("Plex UI adapter routing", () => {
     expect(ctl.calls[1]?.[2]).toContain(
       "containerKey=%2FplayQueues%2F42",
     )
+  })
+
+  test("sends the web app's transport to QueuePilot TV when it plays the queue", () => {
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    ctl.output =
+      "  Media button session is dev.queuepilot.player.prototype/androidx.media3.session.id. (userId=0)"
+    // Stop leaves the app: it pauses a sitting and cancels a start still preparing.
+    ctl.calls = []
+    expect(adb.tvAppPlayerCommand("stop")?.ok).toBe(true)
+    expect(ctl.calls).toEqual([
+      ["run", "shell", "input keyevent KEYCODE_HOME"],
+    ])
+    for (const [verb, key] of [
+      ["pause", "KEYCODE_MEDIA_PAUSE"],
+      ["play", "KEYCODE_MEDIA_PLAY"],
+    ] as const) {
+      ctl.calls = []
+      expect(adb.tvAppPlayerCommand(verb)?.ok).toBe(true)
+      expect(ctl.calls).toEqual([
+        ["run", "shell", "dumpsys media_session"],
+        ["run", "shell", `input keyevent ${key}`],
+      ])
+    }
+    ctl.calls = []
+    expect(adb.tvAppPlayerCommand("skipNext")?.ok).toBe(
+      false,
+    )
+    expect(ctl.calls).toEqual([])
+  })
+
+  test("leaves the transport to Plex when QueuePilot TV is not in front, or for another player", () => {
+    ctl.activity =
+      "com.plexapp.android/tv.plex.app.MainActivity"
+    expect(adb.tvAppPlayerCommand("stop")).toBeNull()
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    expect(
+      adb.tvAppPlayerCommand("stop", {
+        id: "other",
+        name: "Other TV",
+        machineIdentifier: "other",
+        uri: "http://192.0.2.31:32500",
+        mode: "client",
+        default: false,
+      }),
+    ).toBeNull()
+    expect(ctl.calls).toEqual([])
+  })
+
+  test("a command for the registry's default entry reaches the ADB Shield, also with no Companion URI", async () => {
+    const { withDevice } = await import("./deviceScope.js")
+    const shield = {
+      id: "shield",
+      name: "Shield",
+      machineIdentifier: "",
+      uri: null,
+      mode: "client",
+      default: true,
+    } as unknown as Device
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    // As the web app's control runs it, in the device's scope.
+    expect(
+      withDevice(shield, () =>
+        adb.tvAppPlayerTarget(shield),
+      ),
+    ).toBe("192.0.2.30:5555")
+    expect(
+      withDevice(shield, () =>
+        adb.tvAppPlayerCommand("stop", shield),
+      )?.ok,
+    ).toBe(true)
+    expect(ctl.calls).toEqual([
+      ["run", "shell", "input keyevent KEYCODE_HOME"],
+    ])
+  })
+
+  test("sends no media key while QueuePilot TV is in front without a player", () => {
+    // At its Home or PIN prompt, the media buttons still belong to the app played before.
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    ctl.output =
+      "  Media button session is com.plexapp.android/native (userId=0)"
+    for (const verb of ["pause", "play"] as const) {
+      ctl.calls = []
+      expect(adb.tvAppPlayerCommand(verb)).toEqual({
+        ok: false,
+        error: "QueuePilot TV is not playing anything",
+      })
+      expect(ctl.calls).toEqual([
+        ["run", "shell", "dumpsys media_session"],
+      ])
+    }
+  })
+
+  test("with Cast as the default, an untargeted command never goes to QueuePilot TV on the ADB Shield", () => {
+    ctl.playbackMode = "cast"
+    ctl.activity =
+      "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
+    expect(adb.tvAppPlayerCommand("stop")).toBeNull()
+    expect(ctl.calls).toEqual([])
   })
 
   test("refuses transport commands if another app owns media buttons", () => {

@@ -22,6 +22,7 @@ import {
 import { isSetAvailable } from "../season.js"
 import * as sets from "../sets.js"
 import { lastNow } from "../sse.js"
+import * as tvAppStart from "../tvAppStart.js"
 import type { Device } from "../types.js"
 import { binaryResponse } from "./binaryResponse.js"
 import { readBody } from "./readBody.js"
@@ -157,6 +158,14 @@ export function playbackRoutes(): Hono {
     const { action, offset, target } =
       await readBody(context)
     const act = String(action || "")
+    const isStopping = act === "stop" || act === "power_off"
+    // A Stop or Power Off that names no player is for the sitting being started, wherever it
+    // goes (the retained state can still name the last sitting's player, or one that has left
+    // the registry), so it stops every start still on its way to QueuePilot TV first.
+    if (isStopping && !target)
+      tvAppStart.stopPendingStarts(null, {
+        isEveryStart: true,
+      })
     // Same resolution mqttd.handleStart() does for a start command's `target`: the UI
     // sends the registry ID, playback wants the announced ENTRY (it reads .uri/.mode/.name).
     const targetId =
@@ -193,6 +202,12 @@ export function playbackRoutes(): Hono {
       // A failed stop does NOT cancel the power-off: the owner pressed a button that says
       // end this, and a Shield that has already dropped off the network is the common way
       // the stop fails. The error is reported alongside so the toast can say what happened.
+      // A start still on its way to that player's QueuePilot TV is stopped first, so it never
+      // opens the queue after the person stopped it or the room went dark.
+      if (isStopping && target)
+        withDevice(dev, () =>
+          tvAppStart.stopPendingStarts(dev),
+        )
       if (act === "power_off") {
         return withDevice(dev, async () => {
           const st = mqttc.lastState()
@@ -200,6 +215,7 @@ export function playbackRoutes(): Hono {
           const stopped = await playback.transport(
             "stop",
             dev,
+            { isViewerCommand: true },
           )
           if (deviceOperationCancelled())
             return context.json(
@@ -232,6 +248,7 @@ export function playbackRoutes(): Hono {
       const transportResult = await playback.transport(
         act,
         dev,
+        { isViewerCommand: true },
       )
       return transportResult.ok
         ? context.json({ ok: true })

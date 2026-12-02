@@ -1,0 +1,449 @@
+import { beforeEach, expect, test, vi } from "vitest"
+
+const ctl = vi.hoisted(() => ({
+  route: {
+    app: "queuepilot-tv",
+    playsAs: "Older Kids",
+    profileKey: "Older Kids",
+  } as
+    | {
+        app: "queuepilot-tv"
+        playsAs: string
+        profileKey: string
+      }
+    | { app: "plex"; reason: string },
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- the device-command result shape tvAppStart returns
+  started: { ok: true } as { ok: boolean; error?: string },
+  requests: [] as unknown[],
+  starts: [] as string[],
+  // The `isSuperseded` callback each start handed the TV app.
+  supersededChecks: [] as (() => boolean)[],
+  stopMarks: [] as number[],
+  boundProfiles: [] as string[],
+  deviceDuringDispatch: [] as unknown[],
+  routing: [] as string[],
+  plexOpened: 0,
+  // Runs while Plex comes forward: an edit saved during that wait.
+  onPlexOpen: null as (() => void) | null,
+  holiday: {} as Record<string, unknown>,
+  isRegistryUnreadable: false,
+  // The file reads, but a field cannot be normalized: the real loader throws.
+  isRegistryMalformed: false,
+  buckets: 0,
+  states: [] as Record<string, unknown>[],
+  // The order of the steps that touch the Shield and the Plex server's log.
+  steps: [] as string[],
+  isFsm: true,
+  account: null as { title: string } | null,
+}))
+vi.mock("./env.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./env.js")>()),
+  ADB_ENABLED: true,
+  get PLAYBACK_FSM() {
+    return ctl.isFsm
+  },
+}))
+vi.mock("./mqttc.js", () => ({
+  lastState: () => null,
+  onNowPlaying: vi.fn(),
+  offNowPlaying: vi.fn(),
+}))
+vi.mock("./engine/routing.js", () => ({
+  // Read afresh each call, as the real loader parses the file each call.
+  // Null: the file is absent or unreadable, which the real loader reports as null.
+  loadSets: () => {
+    if (ctl.isRegistryMalformed)
+      throw new TypeError("sections.map is not a function")
+    return ctl.isRegistryUnreadable
+      ? null
+      : { sets: { holiday: { ...ctl.holiday } } }
+  },
+  bindingFor: () => ({}),
+  channelFor: () => null,
+}))
+vi.mock("./adb.js", () => ({
+  TV_APP_PACKAGE: "dev.queuepilot.player.prototype",
+  ensurePlexOpen: async () => {
+    ctl.plexOpened += 1
+    ctl.steps.push("open Plex")
+    ctl.onPlexOpen?.()
+    return true
+  },
+  switchTo: async () => [false, "no picker in this test"],
+}))
+vi.mock("./playback.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("./playback.js")
+  >()),
+  currentAccount: async () => ctl.account,
+}))
+vi.mock("./profiles.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("./profiles.js")
+  >()),
+  // Nothing signs in, so each Plex path stops at its profile check.
+  waitForProfile: async () => {
+    ctl.steps.push("watch the Plex log")
+    return null
+  },
+}))
+vi.mock("./tvAppStart.js", () => ({
+  stopMark: () => {
+    ctl.routing.push("stop mark")
+    return 7
+  },
+  routeStart: async (request: unknown) => {
+    ctl.requests.push(request)
+    ctl.routing.push("route")
+    return ctl.route
+  },
+  startInTvApp: async (
+    setName: string,
+    isSuperseded: () => boolean,
+    stopMark: number,
+    profileKey: string,
+  ) => {
+    ctl.starts.push(setName)
+    // What a Stop with no target resolves to during the dispatch.
+    ctl.deviceDuringDispatch.push(
+      ctl.states.at(-1)?.deviceId ?? null,
+    )
+    ctl.stopMarks.push(stopMark)
+    ctl.boundProfiles.push(profileKey)
+    ctl.supersededChecks.push(isSuperseded)
+    return ctl.started
+  },
+}))
+vi.mock("./providers/index.js", () => ({
+  providerFor: () => ({
+    profileBinding: async (binding: object) => binding,
+    buckets: async () => {
+      ctl.buckets += 1
+      throw new Error("stop here: the Plex path was taken")
+    },
+  }),
+}))
+vi.mock("./providers/profileToken.js", () => ({
+  profileTokenOf: async () => "token",
+}))
+
+import {
+  SESSION,
+  setPublishers,
+  startSession,
+} from "./session.js"
+
+beforeEach(() => {
+  ctl.route = {
+    app: "queuepilot-tv",
+    playsAs: "Older Kids",
+    profileKey: "older-kids-profile",
+  }
+  ctl.started = { ok: true }
+  ctl.requests = []
+  ctl.starts = []
+  ctl.supersededChecks = []
+  ctl.stopMarks = []
+  ctl.boundProfiles = []
+  ctl.deviceDuringDispatch = []
+  ctl.routing = []
+  ctl.plexOpened = 0
+  ctl.onPlexOpen = null
+  ctl.isRegistryUnreadable = false
+  ctl.isRegistryMalformed = false
+  ctl.holiday = {
+    id: "holiday",
+    label: "Holiday",
+    source: "queue",
+    enabled: true,
+    requires_profile: "Older Kids",
+  }
+  ctl.buckets = 0
+  ctl.states = []
+  ctl.steps = []
+  ctl.isFsm = true
+  ctl.account = null
+  // A Plex sitting is running when the card is tapped.
+  SESSION.playQueueID = 42
+  SESSION.queue = [{ ratingKey: "1" }]
+  SESSION.set = "earlier"
+  SESSION.queuedTotal = 1
+  setPublishers({
+    state: (extra) => {
+      ctl.states.push(extra as Record<string, unknown>)
+    },
+  })
+})
+
+test("a card for a queue QueuePilot TV plays starts there, and never opens Plex", async () => {
+  expect(
+    await startSession({
+      set: "holiday",
+      kind: "picks",
+      profile: "Older Kids",
+    }),
+  ).toEqual({
+    ok: true,
+    playback: {
+      isDispatched: true,
+      app: "queuepilot-tv",
+      queue: "holiday",
+    },
+    set: "holiday",
+    count: 0,
+  })
+  expect(ctl.requests).toEqual([
+    {
+      setName: "holiday",
+      cfg: expect.objectContaining({ id: "holiday" }),
+      isAuto: false,
+      only: null,
+      cardProfile: "Older Kids",
+      target: null,
+    },
+  ])
+  expect(ctl.starts).toEqual(["holiday"])
+  // The Stop mark is taken before the routing check, which can wait on Plex, and goes with
+  // the start, so a Stop during that wait stops it.
+  expect(ctl.stopMarks).toEqual([7])
+  // The ticket is bound to the profile the native API approved.
+  expect(ctl.boundProfiles).toEqual(["older-kids-profile"])
+  expect(ctl.plexOpened).toBe(0)
+  expect(ctl.buckets).toBe(0)
+  expect(ctl.routing).toEqual(["stop mark", "route"])
+  expect(ctl.steps).toEqual([])
+  // The app owns the sitting. No Plex sitting is left for advance or top-up to extend, or for
+  // the Plex completion watcher to announce or reconcile.
+  expect(SESSION.playQueueID).toBeNull()
+  expect(SESSION.queue).toEqual([])
+  expect(SESSION.set).toBeNull()
+  expect(SESSION.device).toBeNull()
+  expect(SESSION.queuedTotal).toBe(0)
+  const last = ctl.states.at(-1)
+  expect(last).toMatchObject({
+    playback: { app: "queuepilot-tv", isDispatched: true },
+    set: null,
+  })
+  // A dispatch is never reported as playing: the app may still ask for the TV PIN.
+  expect(last?.playback).not.toHaveProperty("played")
+})
+
+test("the handoff keeps the player it was sent to, so the web app's controls reach that TV", async () => {
+  const den = {
+    id: "den",
+    name: "Den TV",
+    machineIdentifier: "den-player",
+    uri: "http://192.0.2.31:32500",
+    mode: "client",
+    default: false,
+  }
+  // The last sitting played on another player.
+  SESSION.device = {
+    ...den,
+    id: "living",
+    name: "Living Room TV",
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+      target: den,
+    }),
+  ).toMatchObject({ ok: true })
+  // While the start is on its way, the state already names this player, so a Stop with no
+  // target stops this start, not one on the player the last sitting used.
+  expect(ctl.deviceDuringDispatch).toEqual(["den"])
+  // The route is chosen for that player: a Cast receiver or another TV stays on Plex.
+  expect(ctl.requests).toEqual([
+    expect.objectContaining({ target: den }),
+  ])
+  expect(SESSION.device).toEqual(den)
+  expect(ctl.states.at(-1)).toMatchObject({
+    deviceId: "den",
+    playback: { app: "queuepilot-tv" },
+    set: null,
+  })
+})
+
+test("a newer start makes the TV refuse the replaced start's unposted ticket", async () => {
+  const tickets = await vi.importActual<
+    typeof import("./tvAppStart.js")
+  >("./tvAppStart.js")
+  await startSession({
+    set: "holiday",
+    profile: "Older Kids",
+  })
+  const [isFirstSuperseded] = ctl.supersededChecks
+  // The ticket the TV app would bring back, issued with the callback the session handed it.
+  const ticket = tickets.issueStartTicket(
+    "holiday",
+    isFirstSuperseded,
+  )
+  expect(isFirstSuperseded?.()).toBe(false)
+  await startSession({
+    set: "holiday",
+    profile: "Older Kids",
+  })
+  expect(isFirstSuperseded?.()).toBe(true)
+  // The replaced start's TV session arrives late and is refused.
+  expect(tickets.claimStartTicket(ticket, "holiday")).toBe(
+    false,
+  )
+})
+
+test("a start the TV app refused is a stated error, not a silent Plex play", async () => {
+  ctl.started = {
+    ok: false,
+    error: "QueuePilot TV did not come to the front",
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+    }),
+  ).toEqual({ error: "queuepilot tv start" })
+  expect(ctl.plexOpened).toBe(0)
+  expect(
+    ctl.states.some((state) =>
+      String(state.error).includes(
+        "'Holiday' could not start in QueuePilot TV",
+      ),
+    ),
+  ).toBe(true)
+})
+
+test("a start routed to Plex opens Plex and takes the Plex path", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  expect(ctl.starts).toEqual([])
+  expect(ctl.plexOpened).toBe(1)
+  expect(ctl.buckets).toBe(1)
+  expect(ctl.steps).toEqual(["open Plex"])
+})
+
+test("a start routed to Plex reads the queue again after Plex comes forward", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  // Disabled while the Shield woke and Plex came forward.
+  ctl.onPlexOpen = () => {
+    ctl.holiday = { ...ctl.holiday, enabled: false }
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+    }),
+  ).toEqual({ error: "disabled" })
+  // Given another required profile meanwhile: the card's profile no longer agrees.
+  ctl.holiday = { ...ctl.holiday, enabled: true }
+  ctl.onPlexOpen = () => {
+    ctl.holiday = {
+      ...ctl.holiday,
+      requires_profile: "Younger Kids",
+    }
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+    }),
+  ).toEqual({ error: "profile mismatch" })
+  expect(ctl.plexOpened).toBe(2)
+  expect(ctl.buckets).toBe(0)
+})
+
+// The paths that read the Plex server's log are as they were: Plex opens, then the watch starts.
+test("set auto opens Plex before it reads the profile from the Plex log", async () => {
+  expect(await startSession({ set: "auto" })).toEqual({
+    error: "no profile",
+  })
+  expect(ctl.steps).toEqual([
+    "open Plex",
+    "watch the Plex log",
+  ])
+  expect(ctl.requests).toEqual([])
+})
+
+test("the log-based profile gate (PLAYBACK_FSM off) opens Plex before it watches", async () => {
+  ctl.isFsm = false
+  ctl.route = { app: "plex", reason: "no remote start" }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+    }),
+  ).toEqual({ error: "profile gate" })
+  expect(ctl.steps).toEqual([
+    "open Plex",
+    "watch the Plex log",
+  ])
+  expect(ctl.buckets).toBe(0)
+})
+
+test("a card whose profile disagrees with the queue never reaches QueuePilot TV, and is refused after Plex comes forward, as on main", async () => {
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Alice",
+    }),
+  ).toEqual({ error: "profile mismatch" })
+  expect(ctl.requests).toEqual([])
+  expect(ctl.plexOpened).toBe(1)
+  expect(ctl.buckets).toBe(0)
+})
+
+test("a registry unreadable when a named card is read goes the Plex way, and plays once it reads again", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  ctl.isRegistryUnreadable = true
+  ctl.onPlexOpen = () => {
+    ctl.isRegistryUnreadable = false
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  expect(ctl.requests).toEqual([])
+  expect(ctl.plexOpened).toBe(1)
+})
+
+test("a registry that fails to read when a named card is read goes the Plex way, and plays once corrected", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  ctl.isRegistryMalformed = true
+  ctl.onPlexOpen = () => {
+    ctl.isRegistryMalformed = false
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  expect(ctl.requests).toEqual([])
+  expect(ctl.plexOpened).toBe(1)
+})
+
+test("a queue corrected or enabled while Plex comes forward plays, as on main", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  // The card's profile disagreed, and the queue was corrected while the Shield woke.
+  ctl.holiday = {
+    ...ctl.holiday,
+    requires_profile: "Alice",
+  }
+  ctl.onPlexOpen = () => {
+    ctl.holiday = {
+      ...ctl.holiday,
+      requires_profile: "Older Kids",
+    }
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  // Disabled when the card was read, and enabled while the Shield woke.
+  ctl.holiday = { ...ctl.holiday, enabled: false }
+  ctl.onPlexOpen = () => {
+    ctl.holiday = { ...ctl.holiday, enabled: true }
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  // Neither first read reached the QueuePilot TV routing check.
+  expect(ctl.requests).toEqual([])
+  expect(ctl.buckets).toBe(2)
+})

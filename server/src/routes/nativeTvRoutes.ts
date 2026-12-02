@@ -1,4 +1,4 @@
-import { Hono } from "hono"
+import { type Context, Hono } from "hono"
 import { NativeRequestError } from "../nativeAccess.js"
 import {
   clearPin,
@@ -13,6 +13,7 @@ import {
   createNativePlan,
   type NativeCaller,
   type NativeEvent,
+  type NativeOnScreen,
   nativeAddToQueue,
   nativeAvatar,
   nativeEvent,
@@ -22,8 +23,16 @@ import {
   nativeUnlock,
   nativeWatchHistory,
   readNativePlan,
+  StartWithheldError,
 } from "../nativeTv.js"
 import { readPersonPhoto } from "../store/db/personPhotos.js"
+import {
+  claimStartTicket,
+  plexOnlySetting,
+  releaseStartTicket,
+  startTicketRefusal,
+  takeStartTicket,
+} from "../tvAppStart.js"
 import { photoResponse } from "./photoResponse.js"
 import { readBody } from "./readBody.js"
 
@@ -149,36 +158,102 @@ export function nativeTvRoutes(): Hono {
       return context.body(null, 404)
     }
   })
-  app.post("/native/sessions", async (context) => {
-    try {
-      const body = await readBody(context),
-        proof =
-          context.req.header("X-Plex-Profile-Token") || ""
-      context.header("Cache-Control", "no-store")
-      const start = startFrom(body.start)
-      if (start === "invalid")
-        return context.json(
-          {
-            error:
-              "start needs an entryKey, a ratingKey, and a mode of continue or only",
-          },
-          400,
-        )
-      return context.json(
-        await createNativePlan(
-          String(body.setId || ""),
+  // A start from a card or the chooser comes to its own route with this server's one-time
+  // ticket (tvAppStart.ts). A server without the route answers 404, so a TV connected to
+  // another QueuePilot server, of any version, never plays that server's queue of the same id.
+  // A remote start's `onScreen` names the sitting item the TV shows; a malformed one names nothing.
+  const onScreenFrom = (
+    value: unknown,
+  ): NativeOnScreen | null => {
+    const { sessionId, index } = (value ?? {}) as {
+      sessionId?: unknown
+      index?: unknown
+    }
+    return typeof sessionId === "string" &&
+      sessionId.length > 0 &&
+      sessionId.length <= 64 &&
+      Number.isInteger(index) &&
+      (index as number) >= 0
+      ? { sessionId, index: index as number }
+      : null
+  }
+  const startSession =
+    (isRemoteStart: boolean) =>
+    async (context: Context) => {
+      let ticket: string | null = null
+      try {
+        const body = await readBody(context),
+          proof =
+            context.req.header("X-Plex-Profile-Token") || ""
+        context.header("Cache-Control", "no-store")
+        const start = startFrom(body.start)
+        if (start === "invalid")
+          return context.json(
+            {
+              error:
+                "start needs an entryKey, a ratingKey, and a mode of continue or only",
+            },
+            400,
+          )
+        const setId = String(body.setId || "")
+        if (isRemoteStart) {
+          const offered =
+            typeof body.ticket === "string"
+              ? body.ticket
+              : ""
+          // Claimed before any wait, so two requests with one ticket never both start.
+          if (!claimStartTicket(offered, setId))
+            return context.json(
+              {
+                error:
+                  "This start came from another QueuePilot server, expired, or was already used. Start the queue again.",
+                isForeignStart: true,
+              },
+              409,
+            )
+          ticket = offered
+        }
+        const plan = await createNativePlan(
+          setId,
           { ...callerOf(context), proof },
           start,
-        ),
-      )
-    } catch (error) {
-      const { body, status } = refusal(
-        error,
-        "Native playback could not start",
-      )
-      return context.json(body, status)
+          isRemoteStart,
+          isRemoteStart
+            ? onScreenFrom(body.onScreen)
+            : null,
+          ticket == null
+            ? undefined
+            : (profileKeyNow, cfg, isHandoff) => {
+                const reason =
+                  startTicketRefusal(
+                    String(ticket),
+                    profileKeyNow,
+                  ) ??
+                  (plexOnlySetting(cfg)
+                    ? "This queue now plays only in Plex. Start it again."
+                    : null)
+                // The last check before the session is written uses the ticket up, so a Stop
+                // after it finds no start to refuse and no session is left behind.
+                if (isHandoff && !reason)
+                  takeStartTicket(String(ticket))
+                return reason
+              },
+        )
+        return context.json(plan)
+      } catch (error) {
+        // A refusal (the TV PIN's 423 among them) leaves the ticket for the retry.
+        if (ticket != null) releaseStartTicket(ticket)
+        if (error instanceof StartWithheldError)
+          return context.json({ error: error.message }, 409)
+        const { body, status } = refusal(
+          error,
+          "Native playback could not start",
+        )
+        return context.json(body, status)
+      }
     }
-  })
+  app.post("/native/sessions", startSession(false))
+  app.post("/native/remote-starts", startSession(true))
   app.get("/native/queues/:setId/full", async (context) => {
     try {
       context.header("Cache-Control", "no-store")

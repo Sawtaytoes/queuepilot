@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest"
 const state = vi.hoisted(() => ({
   deviceId: "den" as string | null,
   set: "original-queue",
+  stopScopes: [] as (string | null)[],
 }))
 const device = {
   id: "den",
@@ -31,9 +32,22 @@ vi.mock("../playback.js", () => ({
   stopPlayback: vi.fn(async () => true),
 }))
 
+vi.mock("../tvAppStart.js", async () => {
+  const scope = await import("../deviceScope.js")
+  return {
+    // Records the device scope it runs in: the ADB endpoint a Stop reaches is read there.
+    stopPendingStarts: vi.fn(() => {
+      state.stopScopes.push(
+        scope.scopedDevice()?.id ?? null,
+      )
+    }),
+  }
+})
+
 import { invalidateDeviceOperations } from "../deviceScope.js"
 import * as mqttc from "../mqttc.js"
 import * as playback from "../playback.js"
+import * as tvAppStart from "../tvAppStart.js"
 import { playbackRoutes } from "./playbackRoutes.js"
 
 const request = (path: string, body: unknown) =>
@@ -54,6 +68,7 @@ test("routes omitted control targets to the active sitting, including seek and p
   expect(playback.transport).toHaveBeenCalledWith(
     "pause",
     device,
+    { isViewerCommand: true },
   )
   await request("/control", {
     action: "seek",
@@ -66,6 +81,7 @@ test("routes omitted control targets to the active sitting, including seek and p
   expect(playback.transport).toHaveBeenCalledWith(
     "stop",
     device,
+    { isViewerCommand: true },
   )
   expect(mqttc.endActivity).toHaveBeenCalledWith(
     expect.objectContaining({ target: "den" }),
@@ -131,4 +147,53 @@ test("rejects unknown explicit start and control targets without changing a play
   ).toBe(400)
   expect(playback.transport).not.toHaveBeenCalled()
   expect(mqttc.play).not.toHaveBeenCalled()
+})
+
+test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause does not", async () => {
+  await request("/control", { action: "pause" })
+  expect(
+    tvAppStart.stopPendingStarts,
+  ).not.toHaveBeenCalled()
+  // A control that names no player is for the sitting being started, wherever it goes: the
+  // state can still name the last sitting's player.
+  for (const action of ["stop", "power_off"]) {
+    vi.mocked(tvAppStart.stopPendingStarts).mockClear()
+    await request("/control", { action })
+    expect(
+      vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
+    ).toEqual([[null, { isEveryStart: true }]])
+  }
+  // Before the stop itself, so a start that lands meanwhile cannot open the queue.
+  expect(
+    vi.mocked(tvAppStart.stopPendingStarts).mock
+      .invocationCallOrder[0],
+  ).toBeLessThan(
+    vi
+      .mocked(playback.transport)
+      .mock.invocationCallOrder.at(-1) ?? 0,
+  )
+})
+test("an untargeted Stop or Power Off stops pending starts even when the retained player left the registry", async () => {
+  state.deviceId = "gone"
+  for (const action of ["stop", "power_off"]) {
+    vi.mocked(tvAppStart.stopPendingStarts).mockClear()
+    expect(
+      (await request("/control", { action })).status,
+    ).toBe(400)
+    expect(
+      vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
+    ).toEqual([[null, { isEveryStart: true }]])
+  }
+})
+test("a Stop that names its player stops only the starts on that player", async () => {
+  state.stopScopes = []
+  for (const action of ["stop", "power_off"]) {
+    vi.mocked(tvAppStart.stopPendingStarts).mockClear()
+    await request("/control", { action, target: "den" })
+    expect(
+      vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
+    ).toEqual([[device]])
+  }
+  // In that player's scope, where its own ADB endpoint is read.
+  expect(state.stopScopes).toEqual(["den", "den"])
 })

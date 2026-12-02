@@ -25,6 +25,8 @@ import { wireKindForSet } from "./kind.js"
 import {
   authorizeQueue,
   NativeRequestError,
+  playsAsKey,
+  profileKeyOf,
   profileNameOf,
   queuePlayAs,
 } from "./nativeAccess.js"
@@ -40,6 +42,7 @@ import {
   shownSeed,
 } from "./nativeLineup.js"
 import {
+  assertUnlocked,
   isQueueLocked,
   isUnlocked,
   type NativeDevice,
@@ -90,7 +93,10 @@ import {
 } from "./store/db/people.js"
 import * as queueHistory from "./store/db/queueEntryHistory.js"
 import { membersByQueue } from "./store/db/queuePeople.js"
-import type { PlexPlayItem } from "./types.js"
+import type {
+  PlexPlayItem,
+  RoutingSetCfg,
+} from "./types.js"
 import * as watchedReset from "./watchedReset.js"
 
 export interface NativeItem extends PlexPlayItem {
@@ -105,6 +111,10 @@ export interface NativeItem extends PlexPlayItem {
 }
 export interface NativePlan {
   id: string
+  /** A rewatch sitting: each film it starts playing is remembered (`lastRewatchPick`). */
+  isRewatch?: boolean
+  /** A rewatch sitting's TV (`X-QueuePilot-Device`), whose last film `lastRewatchPick` keeps. */
+  rewatchDevice?: string
   /** Epoch ms. Absent on a plan written before 2026-10-22; read `expiresAt - 24h` then. */
   createdAt?: number
   setId: string
@@ -416,26 +426,207 @@ async function grantForPlan(
   return server
 }
 
+/**
+ * `isRemoteStart`: a card, chooser, or remote start (`POST /api/native/remote-starts`). Only such a
+ * start leaves out the rewatch film the queue's last new sitting began with: a second scan should
+ * not start the film that is still playing, but a person who chooses the queue on the TV, such as
+ * its Resume card, gets the draw they had before this rule.
+ */
+/** The sitting item a TV has on its screen when a remote start reaches it. */
+export interface NativeOnScreen {
+  sessionId: string
+  index: number
+}
+
+/**
+ * A queue's saved settings as one comparable string. The routing loader keeps rating limits as
+ * Sets, which `JSON.stringify` alone writes as `{}`, so Sets and Maps are written as their sorted
+ * contents.
+ */
+export function settingsFingerprint(
+  cfg: RoutingSetCfg,
+): string {
+  return JSON.stringify(cfg, (_key, value: unknown) =>
+    value instanceof Set
+      ? { set: [...value].map(String).sort() }
+      : value instanceof Map
+        ? {
+            map: [...value.entries()]
+              .map(([key, entry]) => [String(key), entry])
+              .sort(([left], [right]) =>
+                String(left).localeCompare(String(right)),
+              ),
+          }
+        : value,
+  )
+}
+
+/** A start the server withholds before it writes its session (`tvAppStart.startTicketRefusal`). */
+export class StartWithheldError extends Error {}
+
 export async function createNativePlan(
   setId: string,
   caller: NativeCaller | string,
   start?: NativeStart | null,
+  isRemoteStart = false,
+  onScreen?: NativeOnScreen | null,
+  // Asked with the identity of the profile the queue plays as (`nativeAccess.profileKey`; null
+  // once the queue was rebound since its access was read): before the seasonal reset, after the
+  // draw before the queue's history is written, and before the session is written. A reason throws
+  // `StartWithheldError` and writes no session; a seasonal reset or a history write that already
+  // began stays.
+  withhold?: (
+    profileKey: string | null,
+    cfg: RoutingSetCfg,
+    isHandoff: boolean,
+  ) => string | null,
 ): Promise<NativePlanResponse> {
   return planForQueue(
     setId,
     await nativeDevice(caller),
     undefined,
     start,
+    isRemoteStart,
+    onScreen,
+    withhold,
   )
 }
-/** `device` null: a continuation of a sitting its session key already authorized. */
+
+/**
+ * The film a TV says it has on its screen, from the rewatch sitting the server made for that
+ * TV and queue, or null. It needs no "playing" report, so it holds while the TV's reports cannot
+ * reach the server. Anything else (another queue, another TV, an expired sitting, an index the
+ * sitting does not have) names nothing.
+ */
+function filmOnScreen(
+  setId: string,
+  deviceId: string,
+  onScreen: NativeOnScreen | null | undefined,
+): string | null {
+  if (!onScreen || !deviceId) return null
+  const row = prepareChecked<{ data: string }>(
+    bookOfRecord(),
+    "SELECT data FROM native_tv_sessions WHERE id=:id",
+  ).get({ id: onScreen.sessionId })
+  if (!row) return null
+  const plan = JSON.parse(row.data) as NativePlan
+  const item = plan.items[onScreen.index]
+  return plan.setId === setId &&
+    plan.isRewatch &&
+    (plan.rewatchDevice ?? "") === deviceId &&
+    plan.expiresAt > Date.now() &&
+    item
+    ? String(item.ratingKey)
+    : null
+}
+/**
+ * The film each rewatch queue last started playing on each TV. A new sitting has no previous
+ * plan to name its last film, so this keeps a second card scan from drawing the film that is
+ * still playing, as `SESSION.lastMovieRk` does on the Plex path. It is remembered when a film
+ * first reports "playing" (`nativeEvent`), not when a plan is made: the TV plays only its newest
+ * start, so a superseded or failed start, which never plays, never replaces it, whatever order
+ * the requests arrived in. Kept per TV, so another TV's report, which can arrive late from its
+ * outbox, never replaces this TV's film. In memory, like `SESSION.lastMovieRk`.
+ */
+const lastRewatchPick = new Map<string, string>()
+const rewatchKey = (setId: string, deviceId: string) =>
+  `${setId}\n${deviceId}`
+/**
+ * When each sitting's item (`<session id>:<index>`) first reported "playing". The plan's
+ * `startedPositions` is saved only after the Plex calls succeed, so a retry of a "playing" whose
+ * Plex call failed would otherwise count as a first play again and replace a newer sitting's film.
+ * Kept a day past a session's longest life, then dropped.
+ */
+const firstPlaying = new Map<string, number>()
+const FIRST_PLAYING_KEPT_MS = 48 * 60 * 60 * 1000
+function isFirstPlaying(
+  sessionId: string,
+  index: number,
+): boolean {
+  const now = Date.now()
+  for (const [key, at] of firstPlaying)
+    if (now - at > FIRST_PLAYING_KEPT_MS)
+      firstPlaying.delete(key)
+  const key = `${sessionId}:${index}`
+  if (firstPlaying.has(key)) return false
+  firstPlaying.set(key, now)
+  return true
+}
+export function _resetLastRewatchPicks(): void {
+  lastRewatchPick.clear()
+  firstPlaying.clear()
+}
+
+/**
+ * `device` null: a continuation of a sitting its session key already authorized.
+ * `isRemoteStart`: see `createNativePlan`.
+ */
 async function planForQueue(
   setId: string,
   device: NativeDevice | null,
   previous?: NativePlan,
   start?: NativeStart | null,
+  isRemoteStart = false,
+  onScreen?: NativeOnScreen | null,
+  withhold?: (
+    profileKey: string | null,
+    cfg: RoutingSetCfg,
+    isHandoff: boolean,
+  ) => string | null,
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
+  // Asked with the queue's settings as saved now, since authorization read them before its Plex
+  // calls: before the seasonal reset, after the draw before the queue's history is written, and
+  // before the session is written. A queue deleted meanwhile is unavailable. A queue rebound to another profile meanwhile
+  // is asked with no profile, so its start is withheld.
+  const authorizedSettings = settingsFingerprint(
+    queueAccess.cfg,
+  )
+  // `isHandoff`: the last check, right before the session is written. It also asks `withhold`
+  // to hand the start over (a ticket is used up there), so nothing can refuse it between.
+  const recheck = (isHandoff = false) => {
+    const saved = routing.loadSets()?.sets
+    // Unreadable now: nothing can be checked, so nothing more is written.
+    if (!saved)
+      throw new NativeRequestError(
+        "This queue's settings could not be read. Start it again.",
+        409,
+      )
+    const current = saved[setId]
+    if (!current)
+      throw new Error("This queue is unavailable")
+    const approvedKey =
+      playsAsKey(current) === playsAsKey(queueAccess.cfg)
+        ? profileKeyOf(queueAccess.profile)
+        : null
+    const withheld = withhold?.(approvedKey, current, false)
+    if (withheld) throw new StartWithheldError(withheld)
+    // Any other change since authorization read the settings (its provider, a profile binding,
+    // its rules): the access and the draw used the old ones. `loadSets` parses afresh, so the
+    // authorized object kept what authorization read.
+    if (settingsFingerprint(current) !== authorizedSettings)
+      throw new NativeRequestError(
+        "This queue's settings changed while it started. Start it again.",
+        409,
+      )
+    if (isHandoff) {
+      const late = withhold?.(approvedKey, current, true)
+      if (late) throw new StartWithheldError(late)
+    }
+  }
+  // A queue disabled or out of season since its access was read plays nothing more, and one
+  // locked on the TV since then, or whose unlock ended with a new PIN, asks for the PIN (423).
+  // The registry read awaits, so each later `recheck()` runs after it, next to its write.
+  const recheckAvailable = async () => {
+    const set = await sets.getSet(setId)
+    if (!set || !isSetAvailable(set))
+      throw new Error("This queue is unavailable")
+    if (device) assertUnlocked(set, device)
+  }
+  // Authorization waited on Plex after it read the lock and availability: asked again before
+  // the seasonal reset, the first write.
+  await recheckAvailable()
+  recheck()
   const {
     cfg,
     binding,
@@ -455,25 +646,52 @@ async function planForQueue(
   const token = home.token
   if (cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, cfg)
+  // The film the TV has on its screen, else the film it last reported playing. A TV that sent
+  // no device id is not told apart from another, so its start leaves nothing out.
+  const remembered =
+    previous || !isRemoteStart || !device?.deviceId
+      ? null
+      : (filmOnScreen(
+          setId,
+          device?.deviceId ?? "",
+          onScreen,
+        ) ??
+        lastRewatchPick.get(
+          rewatchKey(setId, device?.deviceId ?? ""),
+        ) ??
+        null)
   // A first start draws under the seed this TV's full queue showed, if one is fresh, so it
   // plays what the page showed when nothing has changed since: Continue plays Up next, and a
   // start from a chosen item plays the window and the rest of the lineup the row showed
   // (nativeLineup.ts). A refill draws afresh.
-  let result = await drawWithSeed(
-    previous ? null : shownSeed(device?.deviceId, setId),
-    () =>
+  const seed = previous
+    ? null
+    : shownSeed(device?.deviceId, setId)
+  const draw = (lastMovieRk: string | null) =>
+    drawWithSeed(seed, () =>
       selector.buckets({
         setName: setId,
         cfg,
         binding,
         token,
         kind: wireKindForSet(cfg),
-        lastMovieRk: previous?.items.at(-1)?.ratingKey
-          ? String(previous.items.at(-1)?.ratingKey)
-          : null,
+        lastMovieRk,
       }),
+    )
+  let result = await draw(
+    previous
+      ? previous.items.at(-1)?.ratingKey
+        ? String(previous.items.at(-1)?.ratingKey)
+        : null
+      : remembered,
   )
+  // A rewatch queue with one film left to draw plays it again rather than nothing.
+  if (remembered && result.isRewatch && !result.play.length)
+    result = await draw(null)
   if (cfg.source === "queue") {
+    // The draw waited on Plex: Stop may have been pressed meanwhile.
+    await recheckAvailable()
+    recheck()
     await finished.applyQueueWriteSide(setId, cfg, result)
     if (!result.play.length && cfg.restart_when_exhausted)
       result = await selector.buckets({
@@ -609,6 +827,17 @@ async function planForQueue(
     sequence: 0,
     started: false,
     startedPositions: [],
+    // Its films are remembered as they start playing (nativeEvent): a start that fails or never
+    // plays keeps the film that last played.
+    ...(result.isRewatch
+      ? {
+          isRewatch: true,
+          rewatchDevice:
+            device?.deviceId ??
+            previous?.rewatchDevice ??
+            "",
+        }
+      : {}),
     binding: {
       ...binding,
       allowed_ratings: binding.allowed_ratings
@@ -636,16 +865,6 @@ async function planForQueue(
         (previous?.handed || 0) + items.length < target),
     createdAt: Date.now(),
   }
-  const sessionKey = randomBytes(32).toString("base64url")
-  prepareChecked(
-    bookOfRecord(),
-    "INSERT INTO native_tv_sessions (id, key_hash, data) VALUES (:id, :key_hash, :data)",
-  ).run({
-    id: plan.id,
-    key_hash: hash(sessionKey),
-    data: JSON.stringify(plan),
-  })
-  grants.set(plan.id, { proof: credential, servers })
   const playback: NativePlaybackGrant[] = []
   for (const serverId of new Set([
     home.id,
@@ -658,11 +877,25 @@ async function planForQueue(
       token: access.token,
     })
   }
+  const planLanguages = await languages
+  await recheckAvailable()
+  // The last wait is over: the start is handed over here, and the session written next.
+  recheck(true)
+  const sessionKey = randomBytes(32).toString("base64url")
+  prepareChecked(
+    bookOfRecord(),
+    "INSERT INTO native_tv_sessions (id, key_hash, data) VALUES (:id, :key_hash, :data)",
+  ).run({
+    id: plan.id,
+    key_hash: hash(sessionKey),
+    data: JSON.stringify(plan),
+  })
+  grants.set(plan.id, { proof: credential, servers })
   return {
     ...plan,
     sessionKey,
     grants: playback,
-    languages: await languages,
+    languages: planLanguages,
   }
 }
 
@@ -764,6 +997,20 @@ export async function nativeEvent(
         }
       validateNativeEvent(plan, event)
       const item = defined(plan.items[event.index])
+      // Remembered before any Plex call, so the film counts as playing whatever Plex answers;
+      // the item that reports playing, so a film skipped before it played never counts; and
+      // only at its first report, so a retried report never replaces a newer sitting's film.
+      if (
+        plan.isRewatch &&
+        plan.rewatchDevice &&
+        event.state === "playing" &&
+        !plan.startedPositions.includes(event.index) &&
+        isFirstPlaying(id, event.index)
+      )
+        lastRewatchPick.set(
+          rewatchKey(plan.setId, plan.rewatchDevice ?? ""),
+          String(item.ratingKey),
+        )
       const access = await grantForPlan(
         plan,
         item.plexServer || plan.homeServerId || "",

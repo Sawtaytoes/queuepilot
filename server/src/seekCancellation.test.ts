@@ -53,6 +53,7 @@ vi.mock("undici", async (original) => ({
   ),
 }))
 vi.mock("./adb.js", () => ({
+  tvAppPlayerCommand: () => null,
   usesModernPlayback: () => true,
   modernPlayerCommand: vi.fn(() => ({ ok: true })),
   playModernQueue: vi.fn(async () => ({ ok: true })),

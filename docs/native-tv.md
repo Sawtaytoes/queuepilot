@@ -53,6 +53,31 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   explicitly linked Plex account when unambiguous. Missing artwork returns 404. Image
   redirects are restricted to HTTPS Plex image hosts and Gravatar; credentials are not
   forwarded.
+- `POST /api/native/remote-starts`, body `{setId, ticket, start?, onScreen?}`: the same session
+  for a card or chooser start. `onScreen` is `{sessionId, index}`, the item the TV last saw playing,
+  whether or not its report reached the server; a rewatch queue leaves that film out when the session is a live rewatch of the same
+  queue on the same TV, even if the TV's playing report never arrived. `ticket` is the one-time ticket the server sent the TV with the queue id
+  (`tvAppStart.ts`). It is accepted only by the server that sent it, for that queue, within ten
+  minutes; a request claims it before any wait, a refusal (the TV PIN's 423 among them) returns
+  it, and the last check before a session is written uses it up (a Stop after that check finds
+  no start to refuse, and no refused start leaves a session behind). A start that a newer start replaced before the TV posted its
+  ticket is refused the same way, and so is any ticket after the web app's Stop or Power Off for
+  that TV, a TV PIN retry among them. Those refusals are 409 with `isForeignStart: true`. A
+  start that would play as another profile than it was approved for (the queue was rebound
+  meanwhile, including while the server waits on Plex, or another Plex account now holds that
+  profile's title), one whose queue now has a setting only Plex carries out, or one stopped
+  before its session is made, is refused with 409 and only `error`; so is one whose queue's
+  settings changed in any other way (its provider, a profile binding, its rules) since the
+  server read them for this request. A queue deleted, disabled,
+  or out of season meanwhile is unavailable (403 with `error`), and one locked on the TV
+  meanwhile, or whose unlock ended with a new PIN, asks for the TV PIN (423). The server asks
+  before the seasonal reset (after authorization's Plex calls), after the draw before the queue's
+  history is written, and before it writes the session, with the queue's settings, lock, and
+  availability as saved then. A refusal writes no session; a seasonal reset or a history write
+  that began before the refusal stays (the same reconciliation with Plex's watched state that a playback
+  report runs). A server
+  without this route answers 404, so a TV connected to another QueuePilot server never plays that
+  server's queue of the same id.
 - `POST /api/native/sessions`, body `{setId, start?}`, requires `X-Plex-Profile-Token` from Plex PIN
   authorization. Plex verifies the actual account UUID belongs to the household. The session
   plays as the queue's own profile (`profileName`, `profileUuid` in the plan). The response contains ordered media identities, resume/section positions, the

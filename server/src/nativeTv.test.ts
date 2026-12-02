@@ -11,6 +11,9 @@ import { defined } from "./defined.js"
 import { SCHEMA_SQL } from "./store/schema.generated.js"
 
 const fixture = vi.hoisted(() => ({
+  duringAuthorization: null as
+    | (() => Promise<void> | void)
+    | null,
   db: null as unknown as DatabaseSync,
   queues: [
     {
@@ -39,6 +42,8 @@ const fixture = vi.hoisted(() => ({
   reconcile: vi.fn(),
   timeline: vi.fn(),
   seasonalReset: vi.fn(async (..._args: unknown[]) => null),
+  /** The queue's history write after a draw (`finished.applyQueueWriteSide`). */
+  writeSide: vi.fn(async (..._args: unknown[]) => {}),
   listSet: vi.fn(
     async (
       ..._args: unknown[]
@@ -75,6 +80,8 @@ const fixture = vi.hoisted(() => ({
       enabled: true,
     },
   } as Record<string, Record<string, unknown>>,
+  /** The settings file is absent or unreadable: the real loader then returns null. */
+  isRoutingUnreadable: false,
   /** Which Home profile each mint was asked for (null = the owner). */
   scopeProof: vi.fn(async (uuid: string | null) =>
     uuid ? `fixture-switched-${uuid}` : "fixture-owner",
@@ -122,7 +129,11 @@ vi.mock("./sets.js", () => ({
     fixture.queues.find((queue) => queue.id === id),
 }))
 vi.mock("./engine/routing.js", () => ({
-  loadSets: () => ({ sets: fixture.routing }),
+  // Null routing: the file is absent or unreadable, which the real loader reports as null.
+  loadSets: () =>
+    fixture.isRoutingUnreadable
+      ? null
+      : { sets: fixture.routing },
   // A queue gated by `requires_profile` carries no account of its own until `profileBinding`
   // resolves the title; an ungated one is the owner's.
   bindingFor: (cfg?: { requires_profile?: string }) =>
@@ -179,21 +190,25 @@ vi.mock("./providers/plex.js", () => ({
   plexProvider: () => fixture.provider,
 }))
 vi.mock("./nativePlex.js", () => ({
-  nativeHomeUsers: async () => [
-    {
-      id: 1,
-      uuid: null,
-      admin: true,
-      name: "Ada",
-      username: "ada",
-    },
-    {
-      id: 2,
-      uuid: "grace-uuid",
-      admin: false,
-      name: "Grace",
-    },
-  ],
+  nativeHomeUsers: async () => {
+    // A test's hook into authorization's Plex calls, after it read the queue's settings.
+    await fixture.duringAuthorization?.()
+    return [
+      {
+        id: 1,
+        uuid: null,
+        admin: true,
+        name: "Ada",
+        username: "ada",
+      },
+      {
+        id: 2,
+        uuid: "grace-uuid",
+        admin: false,
+        name: "Grace",
+      },
+    ]
+  },
   nativeVerifiedProfile: async (proof: string) => {
     if (!proof) throw new Error("Plex sign-in is required")
     // A Plex account outside the owner's Home, exactly as `nativeVerifiedProfile` refuses it.
@@ -256,7 +271,8 @@ vi.mock("./nativePlex.js", () => ({
     fetch(...args),
 }))
 vi.mock("./finished.js", () => ({
-  applyQueueWriteSide: async () => {},
+  applyQueueWriteSide: (...args: unknown[]) =>
+    fixture.writeSide(...args),
   finalizeQueueProgress: fixture.finalize,
   reconcileQueue: fixture.reconcile,
 }))
@@ -303,6 +319,7 @@ vi.mock("./queueItemAdd.js", () => ({
 }))
 
 import { drawRandom } from "./drawRandom.js"
+import { profileKey } from "./nativeAccess.js"
 import {
   clearShownSeeds,
   SHOWN_LINEUP_MS,
@@ -310,6 +327,7 @@ import {
 import { LOCKOUT_MS, resetLockState } from "./nativeLock.js"
 import { layoutFor } from "./nativeQueueDetail.js"
 import {
+  _resetLastRewatchPicks,
   continueNativePlan,
   createNativePlan,
   type NativeEvent,
@@ -326,6 +344,10 @@ import {
   nativeTvRoutes,
   tvLockRoutes,
 } from "./routes/nativeTvRoutes.js"
+import {
+  hasStartTicket,
+  issueStartTicket,
+} from "./tvAppStart.js"
 
 const event = (sequence = 1): NativeEvent => ({
   id: `event-${sequence}-fixture`,
@@ -337,6 +359,7 @@ const event = (sequence = 1): NativeEvent => ({
 })
 beforeEach(() => {
   fixture.viewCount = 1
+  fixture.isRoutingUnreadable = false
   fixture.db = new DatabaseSync(":memory:")
   fixture.db.exec(SCHEMA_SQL)
   fixture.members.clear()
@@ -1831,6 +1854,129 @@ describe("native TV PIN lock", () => {
     ).toEqual({ hasPin: true })
   })
 
+  test("a card's start keeps its ticket while the TV PIN is asked, so the unlocked retry plays", async () => {
+    const ticket = issueStartTicket("watch")
+    const locked = await app().request(
+      "/native/remote-starts",
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ setId: "watch", ticket }),
+      },
+    )
+    expect(locked.status).toBe(423)
+    const { unlockToken } = (await (
+      await unlockWith("2468")
+    ).json()) as { unlockToken: string }
+    const opened = await app().request(
+      "/native/remote-starts",
+      {
+        method: "POST",
+        headers: headers({
+          "X-QueuePilot-Unlock": unlockToken,
+        }),
+        body: JSON.stringify({ setId: "watch", ticket }),
+      },
+    )
+    expect(opened.status).toBe(200)
+  })
+
+  test("a queue locked, or a PIN changed, while a card's start is made asks for the PIN", async () => {
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const lockedQueues = fixture.queues
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    const remoteStart = (
+      extra: Record<string, string> = {},
+    ) =>
+      app().request("/native/remote-starts", {
+        method: "POST",
+        headers: headers(extra),
+        body: JSON.stringify({
+          setId: "watch",
+          ticket: issueStartTicket("watch"),
+        }),
+      })
+    const lock = () => {
+      fixture.queues = lockedQueues
+    }
+    const writes = () => ({
+      resets: fixture.seasonalReset.mock.calls.length,
+      history: fixture.writeSide.mock.calls.length,
+    })
+    try {
+      // Unlocked when the request began, then marked Locked on TV: while authorization waits on
+      // Plex (before the seasonal reset), while the draw does (before the history write), and
+      // after the history write (before the session).
+      for (const when of [
+        "authorization",
+        "draw",
+        "history",
+      ]) {
+        fixture.queues = originalQueues
+        const before = writes()
+        if (when === "authorization")
+          fixture.duringAuthorization = lock
+        else if (when === "draw")
+          fixture.provider.buckets.mockImplementationOnce(
+            async (...args: unknown[]) => {
+              lock()
+              return draw?.(...args)
+            },
+          )
+        else
+          fixture.writeSide.mockImplementationOnce(
+            async () => lock(),
+          )
+        const locked = await remoteStart()
+        fixture.duringAuthorization = null
+        expect(locked.status).toBe(423)
+        expect(await locked.json()).toMatchObject({
+          isLocked: true,
+        })
+        expect(writes()).toEqual(
+          when === "authorization"
+            ? before
+            : when === "draw"
+              ? { ...before, resets: before.resets + 1 }
+              : {
+                  resets: before.resets + 1,
+                  history: before.history + 1,
+                },
+        )
+      }
+      // Unlocked by this TV, then the household PIN changes while the draw waits on Plex.
+      fixture.queues = lockedQueues
+      const { unlockToken } = (await (
+        await unlockWith("2468")
+      ).json()) as { unlockToken: string }
+      const before = writes()
+      fixture.provider.buckets.mockImplementationOnce(
+        async (...args: unknown[]) => {
+          expect((await setPinTo("1357")).status).toBe(200)
+          return draw?.(...args)
+        },
+      )
+      const revoked = await remoteStart({
+        "X-QueuePilot-Unlock": unlockToken,
+      })
+      expect(revoked.status).toBe(423)
+      expect(writes().history).toBe(before.history)
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.queues = lockedQueues
+      fixture.duringAuthorization = null
+    }
+  })
+
   test("refuses every route of a locked queue with 423 until the device unlocks it", async () => {
     const full = await app().request(
       "/native/queues/watch/full",
@@ -2003,5 +2149,887 @@ describe("native TV PIN lock", () => {
     await expect(
       continueNativePlan(plan.id, plan.sessionKey),
     ).resolves.toBeDefined()
+  })
+})
+
+describe("a start sent by a card or the chooser", () => {
+  const start = (
+    body: Record<string, unknown>,
+    device = "fixture-device-0001",
+  ) =>
+    nativeTvRoutes().request("/native/remote-starts", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Plex-Profile-Token": "fixture-profile",
+        ...(device
+          ? { "X-QueuePilot-Device": device }
+          : {}),
+      },
+      body: JSON.stringify(body),
+    })
+  test("plays with this server's ticket, once", async () => {
+    const ticket = issueStartTicket("watch")
+    expect(
+      (await start({ setId: "watch", ticket })).status,
+    ).toBe(200)
+    // The intent is used: replaying it starts nothing.
+    const again = await start({ setId: "watch", ticket })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({
+      isForeignStart: true,
+    })
+  })
+  test("passes the item the TV has on its screen, and ignores a malformed one or one from a TV with no id", async () => {
+    _resetLastRewatchPicks()
+    fixture.provider.buckets.mockImplementation(
+      async ({
+        lastMovieRk,
+      }: {
+        lastMovieRk?: string | null
+      }) => ({
+        play: [
+          { ratingKey: "102", title: "The signal" },
+          { ratingKey: "103", title: "The return" },
+        ]
+          .filter((item) => item.ratingKey !== lastMovieRk)
+          .slice(0, 1),
+        led: [],
+        isRewatch: true,
+      }),
+    )
+    const first = (await (
+      await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+    ).json()) as { id: string }
+    const onScreen = { sessionId: first.id, index: 0 }
+    for (const [sent, device, lastMovieRk] of [
+      [{ ...onScreen, index: -1 }, undefined, null],
+      [onScreen, "", null],
+      [onScreen, undefined, "102"],
+    ] as const) {
+      expect(
+        (
+          await start(
+            {
+              setId: "watch",
+              ticket: issueStartTicket("watch"),
+              onScreen: sent,
+            },
+            device,
+          )
+        ).status,
+      ).toBe(200)
+      expect(
+        fixture.provider.buckets.mock.calls.at(-1)?.[0],
+      ).toMatchObject({ lastMovieRk })
+    }
+  })
+  test("Stop for this TV refuses its start, also while the session is being made", async () => {
+    let isStopped = false
+    const ticket = issueStartTicket(
+      "watch",
+      () => false,
+      () => isStopped,
+    )
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    fixture.provider.buckets.mockImplementationOnce(
+      async (...args: unknown[]) => {
+        // Stop is pressed in the web app while the server makes the TV's session.
+        isStopped = true
+        return draw?.(...args)
+      },
+    )
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const writesBefore = fixture.writeSide.mock.calls.length
+    const stopped = await start({ setId: "watch", ticket })
+    expect(stopped.status).toBe(409)
+    expect(await stopped.json()).not.toHaveProperty(
+      "isForeignStart",
+    )
+    // Stopped while the draw waited on Plex: the queue's history and the sessions are untouched.
+    expect(fixture.writeSide.mock.calls.length).toBe(
+      writesBefore,
+    )
+    expect(sessions()).toBe(sessionsBefore)
+    // Stopped after the history was written: that write stays, and no session is made.
+    let isStoppedLate = false
+    fixture.writeSide.mockImplementationOnce(async () => {
+      isStoppedLate = true
+    })
+    const late = await start({
+      setId: "watch",
+      ticket: issueStartTicket(
+        "watch",
+        () => false,
+        () => isStoppedLate,
+      ),
+    })
+    expect(late.status).toBe(409)
+    expect(fixture.writeSide.mock.calls.length).toBe(
+      writesBefore + 1,
+    )
+    expect(sessions()).toBe(sessionsBefore)
+    // Stop lands as the session is written: the start was handed over just before, and used its
+    // ticket up, so the plan goes to the TV and no refused start leaves a session behind.
+    let isStoppedAtWrite = false
+    const prepare = fixture.db.prepare.bind(fixture.db)
+    const watching = vi
+      .spyOn(fixture.db, "prepare")
+      .mockImplementation((sql: string) => {
+        const statement = prepare(sql)
+        if (
+          !sql.startsWith("INSERT INTO native_tv_sessions")
+        )
+          return statement
+        const run = statement.run.bind(statement)
+        return Object.assign(statement, {
+          run: (...args: Parameters<typeof run>) => {
+            isStoppedAtWrite = true
+            return run(...args)
+          },
+        })
+      })
+    const handedTicket = issueStartTicket(
+      "watch",
+      () => false,
+      () => isStoppedAtWrite,
+    )
+    const handed = await start({
+      setId: "watch",
+      ticket: handedTicket,
+    })
+    watching.mockRestore()
+    expect(isStoppedAtWrite).toBe(true)
+    expect(handed.status).toBe(200)
+    expect(sessions()).toBe(sessionsBefore + 1)
+    // The ticket is used up, not merely claimed: posting it again starts nothing.
+    expect(hasStartTicket(handedTicket, "watch")).toBe(
+      false,
+    )
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: handedTicket,
+        })
+      ).status,
+    ).toBe(409)
+    expect(sessions()).toBe(sessionsBefore + 1)
+    // A ticket from before a Stop is refused outright, a TV PIN retry among them.
+    const later = issueStartTicket(
+      "watch",
+      () => false,
+      () => true,
+    )
+    expect(
+      (await start({ setId: "watch", ticket: later }))
+        .status,
+    ).toBe(409)
+  })
+  test("a start whose queue now plays as another profile than routing approved is not handed over", async () => {
+    const plan = (await (
+      await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+    ).json()) as {
+      profileName: string
+      profileUuid: string | null
+    }
+    const approved = profileKey(
+      plan.profileUuid,
+      plan.profileName,
+    )
+    const bound = (key: string) =>
+      issueStartTicket(
+        "watch",
+        () => false,
+        () => false,
+        key,
+      )
+    const resetsBefore =
+      fixture.seasonalReset.mock.calls.length
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: bound(approved),
+        })
+      ).status,
+    ).toBe(200)
+    // An accepted start runs the queue's seasonal reset; the refused one below must not.
+    expect(fixture.seasonalReset.mock.calls.length).toBe(
+      resetsBefore + 1,
+    )
+    // Routing approved another profile; the queue was rebound before the TV posted.
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const drawsBefore =
+      fixture.provider.buckets.mock.calls.length
+    const rebound = await start({
+      setId: "watch",
+      ticket: bound(
+        profileKey(
+          plan.profileUuid,
+          `${plan.profileName}-before`,
+        ),
+      ),
+    })
+    expect(rebound.status).toBe(409)
+    expect(await rebound.json()).toEqual({
+      error:
+        "This queue now plays as another profile. Start it again.",
+    })
+    // Another account took the approved profile's title: the same name, another account.
+    const retitled = await start({
+      setId: "watch",
+      ticket: bound(
+        profileKey(
+          "another-account-uuid",
+          plan.profileName,
+        ),
+      ),
+    })
+    expect(retitled.status).toBe(409)
+    expect(await retitled.json()).toEqual({
+      error:
+        "This queue now plays as another profile. Start it again.",
+    })
+    // Withheld before anything is written: no draw (which reconciles the queue's history) and
+    // no session.
+    expect(fixture.provider.buckets.mock.calls.length).toBe(
+      drawsBefore,
+    )
+    expect(sessions()).toBe(sessionsBefore)
+    expect(fixture.seasonalReset.mock.calls.length).toBe(
+      resetsBefore + 1,
+    )
+  })
+  test("a queue rebound to another profile while the server waits on Plex is not handed over", async () => {
+    const plan = (await (
+      await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+    ).json()) as {
+      profileName: string
+      profileUuid: string | null
+    }
+    const saved = fixture.routing
+    const rebound = {
+      ...saved,
+      watch: { ...saved.watch, requires_profile: "Grace" },
+    }
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const writesBefore = fixture.writeSide.mock.calls.length
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    try {
+      // While authorization's Plex calls are pending, and while the draw waits on Plex.
+      for (const isDuringDraw of [false, true]) {
+        if (isDuringDraw)
+          fixture.provider.buckets.mockImplementationOnce(
+            async (...args: unknown[]) => {
+              fixture.routing = rebound
+              return draw?.(...args)
+            },
+          )
+        else
+          fixture.duringAuthorization = () => {
+            fixture.routing = rebound
+          }
+        const refused = await start({
+          setId: "watch",
+          ticket: issueStartTicket(
+            "watch",
+            () => false,
+            () => false,
+            profileKey(plan.profileUuid, plan.profileName),
+          ),
+        })
+        expect(refused.status).toBe(409)
+        expect(await refused.json()).toEqual({
+          error:
+            "This queue now plays as another profile. Start it again.",
+        })
+        fixture.routing = saved
+        fixture.duringAuthorization = null
+      }
+      expect(fixture.writeSide.mock.calls.length).toBe(
+        writesBefore,
+      )
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.routing = saved
+      fixture.duringAuthorization = null
+    }
+  })
+  test("a queue deleted or disabled while its TV start was made plays nothing", async () => {
+    const savedRouting = fixture.routing
+    const savedQueues = fixture.queues
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const writesBefore = fixture.writeSide.mock.calls.length
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    const disable = () => {
+      fixture.queues = savedQueues.map((queue) =>
+        queue.id === "watch"
+          ? { ...queue, enabled: false }
+          : queue,
+      )
+    }
+    const remove = () => {
+      const { watch: _removed, ...rest } = savedRouting
+      fixture.routing = rest
+    }
+    try {
+      // While the draw waits on Plex, and after the queue's history is written.
+      for (const [change, isDuringDraw] of [
+        [disable, true],
+        [remove, true],
+        [disable, false],
+        [remove, false],
+      ] as const) {
+        if (isDuringDraw)
+          fixture.provider.buckets.mockImplementationOnce(
+            async (...args: unknown[]) => {
+              change()
+              return draw?.(...args)
+            },
+          )
+        else
+          fixture.writeSide.mockImplementationOnce(
+            async () => {
+              change()
+            },
+          )
+        const refused = await start({
+          setId: "watch",
+          ticket: issueStartTicket("watch"),
+        })
+        expect(refused.status).toBe(403)
+        expect(await refused.json()).toEqual({
+          error: "This queue is unavailable",
+        })
+        fixture.routing = savedRouting
+        fixture.queues = savedQueues
+      }
+      // Only the two refusals after the history write wrote it.
+      expect(fixture.writeSide.mock.calls.length).toBe(
+        writesBefore + 2,
+      )
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.routing = savedRouting
+      fixture.queues = savedQueues
+    }
+  })
+  test("a queue whose settings change while its TV start is made plays nothing", async () => {
+    const saved = fixture.routing
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    const writes = () => ({
+      resets: fixture.seasonalReset.mock.calls.length,
+      history: fixture.writeSide.mock.calls.length,
+    })
+    try {
+      // A later profile binding row now names another account, while authorization waits on
+      // Plex: the play-as stays the first row's, so only the whole settings tell.
+      const rebinding = {
+        ...saved,
+        watch: {
+          ...saved.watch,
+          profiles: [
+            { plex_user: "Ada", account_id: 1 },
+            { plex_user: "ada", account_id: 7 },
+          ],
+        },
+      }
+      let before = writes()
+      fixture.duringAuthorization = () => {
+        fixture.routing = rebinding
+      }
+      const rebound = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.duringAuthorization = null
+      fixture.routing = saved
+      expect(rebound.status).toBe(409)
+      expect(await rebound.json()).toEqual({
+        error:
+          "This queue's settings changed while it started. Start it again.",
+      })
+      expect(writes()).toEqual(before)
+      // A rating limit narrows while the draw waits on Plex: the loader keeps it as a Set.
+      fixture.routing = {
+        ...saved,
+        watch: {
+          ...saved.watch,
+          allowed_ratings: new Set(["TV-PG"]),
+        },
+      }
+      const limited = fixture.routing
+      before = writes()
+      fixture.provider.buckets.mockImplementationOnce(
+        async (...args: unknown[]) => {
+          fixture.routing = {
+            ...limited,
+            watch: {
+              ...limited.watch,
+              allowed_ratings: new Set(["TV-Y"]),
+            },
+          }
+          return draw?.(...args)
+        },
+      )
+      const narrowed = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.routing = saved
+      expect(narrowed.status).toBe(409)
+      expect(writes().history).toBe(before.history)
+      // The settings file cannot be read after authorization: nothing more is written.
+      before = writes()
+      fixture.duringAuthorization = () => {
+        fixture.isRoutingUnreadable = true
+      }
+      const unreadable = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.duringAuthorization = null
+      fixture.isRoutingUnreadable = false
+      expect(unreadable.status).toBe(409)
+      expect(await unreadable.json()).toEqual({
+        error:
+          "This queue's settings could not be read. Start it again.",
+      })
+      expect(writes()).toEqual(before)
+      // The queue moves to another provider while the draw waits on Plex.
+      before = writes()
+      fixture.provider.buckets.mockImplementationOnce(
+        async (...args: unknown[]) => {
+          fixture.routing = {
+            ...saved,
+            watch: { ...saved.watch, provider: "kavita" },
+          }
+          return draw?.(...args)
+        },
+      )
+      const moved = await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+      fixture.routing = saved
+      expect(moved.status).toBe(409)
+      expect(writes()).toEqual({
+        ...before,
+        resets: before.resets + 1,
+      })
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.routing = saved
+      fixture.duringAuthorization = null
+    }
+  })
+  test("a queue set to play only in Plex while its TV start waited is not made in the TV", async () => {
+    const saved = fixture.routing
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const drawsBefore =
+      fixture.provider.buckets.mock.calls.length
+    const sessionsBefore = sessions()
+    try {
+      // Before the TV posts its ticket (a PIN wait), and while authorization's Plex calls are
+      // pending, after it read the queue's settings.
+      for (const isDuringAuthorization of [false, true]) {
+        const changed = {
+          ...saved,
+          watch: {
+            ...saved.watch,
+            power_off_when_done: true,
+          },
+        }
+        if (isDuringAuthorization)
+          fixture.duringAuthorization = () => {
+            fixture.routing = changed
+          }
+        else fixture.routing = changed
+        const refused = await start({
+          setId: "watch",
+          ticket: issueStartTicket("watch"),
+        })
+        expect(refused.status).toBe(409)
+        expect(await refused.json()).toEqual({
+          error:
+            "This queue now plays only in Plex. Start it again.",
+        })
+        fixture.routing = saved
+        fixture.duringAuthorization = null
+      }
+      expect(
+        fixture.provider.buckets.mock.calls.length,
+      ).toBe(drawsBefore)
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.routing = saved
+      fixture.duringAuthorization = null
+    }
+  })
+  test("two requests with one ticket start one session", async () => {
+    const ticket = issueStartTicket("watch")
+    const statuses = (
+      await Promise.all([
+        start({ setId: "watch", ticket }),
+        start({ setId: "watch", ticket }),
+      ])
+    ).map((response) => response.status)
+    expect(statuses.sort()).toEqual([200, 409])
+    expect(fixture.provider.buckets).toHaveBeenCalledOnce()
+  })
+  test("refuses a ticket another QueuePilot server sent, one for another queue, or none", async () => {
+    // Another server's card for a queue that has the same id here.
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: "6f1c8a52-0d0e-4a43-9a51-3b7c2f0e9d11",
+        })
+      ).status,
+    ).toBe(409)
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: issueStartTicket("kids"),
+        })
+      ).status,
+    ).toBe(409)
+    expect((await start({ setId: "watch" })).status).toBe(
+      409,
+    )
+    expect(fixture.provider.buckets).not.toHaveBeenCalled()
+  })
+  test("a person's own start on the TV needs no ticket", async () => {
+    const own = await nativeTvRoutes().request(
+      "/native/sessions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Plex-Profile-Token": "fixture-profile",
+        },
+        body: JSON.stringify({ setId: "watch" }),
+      },
+    )
+    expect(own.status).toBe(200)
+  })
+})
+
+describe("a rewatch queue started twice", () => {
+  // A card, chooser, or remote start (POST /api/native/remote-starts) on one TV.
+  const card = () =>
+    createNativePlan(
+      "watch",
+      { proof: "fixture-profile", deviceId: "tv-a" },
+      null,
+      true,
+    )
+  // The TV reports that the sitting's first item plays.
+  const plays = (plan: {
+    id: string
+    sessionKey: string
+  }) => nativeEvent(plan.id, plan.sessionKey, event())
+  const twoFilms = async ({
+    lastMovieRk,
+  }: {
+    lastMovieRk?: string | null
+  }) => ({
+    play: [
+      ["102", "The signal"],
+      ["103", "The return"],
+    ]
+      .filter(([ratingKey]) => ratingKey !== lastMovieRk)
+      .slice(0, 1)
+      .map(([ratingKey, title]) => ({ ratingKey, title })),
+    led: [],
+    isRewatch: true,
+  })
+  beforeEach(() => {
+    _resetLastRewatchPicks()
+    fixture.provider.buckets.mockImplementation(twoFilms)
+  })
+  test("a second card scan does not draw the film that is playing", async () => {
+    await plays(await card())
+    expect(
+      fixture.provider.buckets.mock.calls[0]?.[0],
+    ).toMatchObject({ lastMovieRk: null })
+    expect((await card()).items[0]?.ratingKey).toBe("103")
+    expect(
+      fixture.provider.buckets.mock.calls[1]?.[0],
+    ).toMatchObject({ lastMovieRk: "102" })
+  })
+  test("a sitting that never played is not remembered", async () => {
+    await card()
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls[1]?.[0],
+    ).toMatchObject({ lastMovieRk: null })
+  })
+  test("a start that arrives after the newer one, and never plays, never replaces its film", async () => {
+    // The TV numbered the starts A then B and plays only B, but B's request arrived first.
+    const newer = await card()
+    expect(newer.items[0]?.ratingKey).toBe("102")
+    await plays(newer)
+    // A arrives late, draws 103, and the TV discards it.
+    expect((await card()).items[0]?.ratingKey).toBe("103")
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "102" })
+  })
+  test("a film skipped before it played is not the one remembered", async () => {
+    fixture.provider.buckets.mockImplementation(
+      async () => ({
+        play: [
+          { ratingKey: "102", title: "The signal" },
+          { ratingKey: "103", title: "The return" },
+        ],
+        led: [],
+        isRewatch: true,
+      }),
+    )
+    const plan = await card()
+    await nativeEvent(plan.id, plan.sessionKey, {
+      ...event(1),
+      state: "skip",
+    })
+    await nativeEvent(plan.id, plan.sessionKey, {
+      ...event(2),
+      index: 1,
+    })
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "103" })
+  })
+  test("the film counts as playing when Plex cannot take its timeline", async () => {
+    const plan = await card()
+    fixture.timeline.mockImplementationOnce(() => {
+      throw new Error("Plex timed out")
+    })
+    await expect(plays(plan)).rejects.toThrow()
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "102" })
+  })
+  test("a retried report of an older sitting never replaces the newer sitting's film", async () => {
+    // TV A plays 102, but Plex cannot take the timeline, so A keeps the report to send again.
+    const older = await card()
+    fixture.timeline.mockImplementationOnce(() => {
+      throw new Error("Plex timed out")
+    })
+    await expect(plays(older)).rejects.toThrow()
+    // TV B's scan leaves out 102 and plays 103.
+    const newer = await card()
+    expect(newer.items[0]?.ratingKey).toBe("103")
+    await plays(newer)
+    // A's report arrives again, and the next scan still leaves out what B plays.
+    await plays(older)
+    await card()
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "103" })
+  })
+  test("another TV's late first report never replaces this TV's film", async () => {
+    const onTv = (deviceId: string) =>
+      createNativePlan(
+        "watch",
+        { proof: "fixture-profile", deviceId },
+        null,
+        true,
+      )
+    // TV A starts 102, but its "playing" waits in its outbox while it is offline.
+    const onA = await onTv("tv-a")
+    expect(onA.items[0]?.ratingKey).toBe("102")
+    // TV B plays 102, and its next scan plays 103.
+    await plays(await onTv("tv-b"))
+    const onB = await onTv("tv-b")
+    expect(onB.items[0]?.ratingKey).toBe("103")
+    await plays(onB)
+    // A's report of 102 arrives late; B's next scan still leaves out 103, which B plays.
+    await plays(onA)
+    await onTv("tv-b")
+    expect(
+      fixture.provider.buckets.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ lastMovieRk: "103" })
+  })
+  test("the film the TV has on its screen is left out even when its reports never arrive", async () => {
+    const first = await card()
+    expect(first.items[0]?.ratingKey).toBe("102")
+    // No "playing" reaches the server; the TV names the sitting item it shows.
+    const second = await createNativePlan(
+      "watch",
+      { proof: "fixture-profile", deviceId: "tv-a" },
+      null,
+      true,
+      { sessionId: first.id, index: 0 },
+    )
+    expect(second.items[0]?.ratingKey).toBe("103")
+  })
+  test("an on-screen item of another TV, a TV with no id, a missing index, or no session names nothing", async () => {
+    const first = await card()
+    const tvA = {
+      proof: "fixture-profile",
+      deviceId: "tv-a",
+    }
+    for (const [caller, onScreen] of [
+      [
+        { proof: "fixture-profile", deviceId: "tv-b" },
+        { sessionId: first.id, index: 0 },
+      ],
+      [
+        "fixture-profile",
+        { sessionId: first.id, index: 0 },
+      ],
+      [tvA, { sessionId: first.id, index: 5 }],
+      [tvA, { sessionId: "no-such-session", index: 0 }],
+    ] as const) {
+      await createNativePlan(
+        "watch",
+        caller,
+        null,
+        true,
+        onScreen,
+      )
+      expect(
+        fixture.provider.buckets.mock.calls.at(-1)?.[0],
+      ).toMatchObject({ lastMovieRk: null })
+    }
+  })
+  test("TVs that send no device id share nothing, so their starts leave nothing out", async () => {
+    const noId = () =>
+      createNativePlan(
+        "watch",
+        "fixture-profile",
+        null,
+        true,
+      )
+    const first = await noId()
+    await plays(first)
+    await noId()
+    // Nor does an on-screen item when the sitting and the start both lack an id.
+    await createNativePlan(
+      "watch",
+      "fixture-profile",
+      null,
+      true,
+      { sessionId: first.id, index: 0 },
+    )
+    for (const call of fixture.provider.buckets.mock.calls.slice(
+      1,
+    ))
+      expect(call[0]).toMatchObject({ lastMovieRk: null })
+  })
+  test("a start the person makes on the TV draws as before", async () => {
+    await plays(await card())
+    // The Resume card on the same TV's Home starts the queue with POST /api/native/sessions.
+    await createNativePlan("watch", {
+      proof: "fixture-profile",
+      deviceId: "tv-a",
+    })
+    expect(
+      fixture.provider.buckets.mock.calls[1]?.[0],
+    ).toMatchObject({ lastMovieRk: null })
+  })
+  test("a rewatch queue with one film plays it again rather than nothing", async () => {
+    // The picker's rule: the excluded film is never drawn, so one film excluded leaves none.
+    fixture.provider.buckets.mockImplementation(
+      async ({
+        lastMovieRk,
+      }: {
+        lastMovieRk?: string | null
+      }) => ({
+        play:
+          lastMovieRk === "102"
+            ? []
+            : [{ ratingKey: "102", title: "The signal" }],
+        led: [],
+        isRewatch: true,
+      }),
+    )
+    await plays(await card())
+    expect(
+      (await card()).items.map((item) => item.ratingKey),
+    ).toEqual(["102"])
+  })
+  test("a start that fails keeps the film the last sitting that played began with", async () => {
+    try {
+      await plays(await card())
+      // Plex cannot read the second film for a moment, so the second start fails.
+      fixture.metadata = { "/library/metadata/103": null }
+      await expect(card()).rejects.toThrow()
+      fixture.metadata = {}
+      const third = await card()
+      expect(
+        fixture.provider.buckets.mock.calls[2]?.[0],
+      ).toMatchObject({ lastMovieRk: "102" })
+      expect(third.items[0]?.ratingKey).toBe("103")
+    } finally {
+      fixture.metadata = {}
+    }
   })
 })

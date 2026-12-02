@@ -1529,8 +1529,17 @@ export async function verifyAccount(
 async function playerCommandOnDevice(
   verb: "stop" | "pause" | "play" | "skipNext",
   device: Device | null = null,
+  // Only a person's button goes to QueuePilot TV when it is in front. The server's own commands
+  // (the wrong-account stop, a stop-at advance) are about a Plex sitting and stay on Plex.
+  {
+    isViewerCommand = false,
+  }: { isViewerCommand?: boolean } = {},
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result that test mocks build without types
 ): Promise<{ ok: boolean; error?: string }> {
+  const inTvApp = isViewerCommand
+    ? adb.tvAppPlayerCommand(verb, device)
+    : null
+  if (inTvApp) return inTvApp
   if (adb.usesModernPlayback(device))
     return adb.modernPlayerCommand(verb)
   const client = await findClient(device)
@@ -1584,6 +1593,8 @@ export async function stopPlayback(
 export async function transport(
   action: "stop" | "pause" | "resume" | "next",
   device: Device | null = null,
+  // True for the web app's buttons: they reach QueuePilot TV when it plays the queue.
+  options: { isViewerCommand?: boolean } = {},
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result that test mocks build without types
 ): Promise<{ ok: boolean; error?: string }> {
   // `resume` is Companion's `play`. The app's vocabulary is pause/resume because the bar
@@ -1594,7 +1605,7 @@ export async function transport(
       : action === "next"
         ? "skipNext"
         : action
-  const outcome = await playerCommand(verb, device)
+  const outcome = await playerCommand(verb, device, options)
   if (!outcome.ok)
     console.log(
       `[playback] ${action} failed: ${outcome.error}`,

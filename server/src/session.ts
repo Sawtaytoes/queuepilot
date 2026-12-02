@@ -51,6 +51,7 @@ import {
   seasonReturnLabel,
 } from "./season.js"
 import * as section from "./section.js"
+import * as tvAppStart from "./tvAppStart.js"
 import type {
   CancelFlag,
   Device,
@@ -60,6 +61,7 @@ import type {
   PlexPlayItem,
   ProviderArtifact,
   PublishedStateExtra,
+  RoutingSetCfg,
   SessionStartPayload,
   SessionState,
 } from "./types.js"
@@ -262,6 +264,92 @@ function lastPlayedFromItem(
   }
 }
 
+/** Best-effort: bring Plex forward over ADB. Never force-stops; see `ensurePlexOpen`. */
+async function openPlex(): Promise<void> {
+  if (!ADB_ENABLED) return
+  try {
+    await adb.ensurePlexOpen()
+  } catch (error) {
+    console.log(
+      `[session] ensurePlexOpen: ${errMessage(error)}`,
+    )
+  }
+}
+
+/**
+ * Hand a named queue to QueuePilot TV (`tvAppStart.ts`). The app starts its own native session,
+ * so this server keeps NO Plex sitting for it: no set, playQueue, lineup, resume plan or section
+ * plan. It keeps only the player the start was sent to, so the web app's controls reach it. Advance and top-up have nothing to extend, and the Plex completion watcher
+ * (`finished.ts`) has no sitting to announce or reconcile; the app continues the queue itself.
+ *
+ * The result says the start was DISPATCHED, never that it played: the app can still ask for the
+ * TV PIN, ask for sign-in, or find the queue empty, and it reports those on its own screen.
+ */
+async function startInQueuePilotTv(
+  setName: string,
+  cfg: RoutingSetCfg,
+  // The route's answer: whom the queue plays as, and the approved profile the ticket binds.
+  {
+    playsAs,
+    profileKey,
+  }: { playsAs: string; profileKey: string },
+  isSuperseded: () => boolean,
+  // The player the start was sent to (null: the default one).
+  target: Device | null,
+  // `tvAppStart.stopMark()` from before the routing check.
+  stopMark: number,
+): Promise<SessionResult> {
+  const label = cfg.label || setName
+  console.log(
+    `[session] ${setName}: starting in QueuePilot TV as '${playsAs}'`,
+  )
+  // Published before the dispatch: a Stop with no target during the wake or the foreground
+  // wait resolves to this player, not the one the last sitting played on.
+  SESSION.device = target
+  _publishState({
+    awaiting: "queuepilot-tv",
+    ...SESSION.asDict(),
+  })
+  const started = await tvAppStart.startInTvApp(
+    setName,
+    isSuperseded,
+    stopMark,
+    profileKey,
+  )
+  if (isSuperseded()) return { cancelled: true }
+  if (!started.ok) {
+    _publishState({
+      error: `'${label}' could not start in QueuePilot TV: ${started.error}`,
+      ...SESSION.asDict(),
+    })
+    return { error: "queuepilot tv start" }
+  }
+  resume.disarm()
+  section.disarm()
+  section.forgetBoundaries()
+  Object.assign(SESSION, {
+    // Kept: the state names the player, so the web app's controls and a power-off reach the
+    // TV that plays the queue, also when it is not the default one.
+    device: target,
+    kind: null,
+    set: null,
+    profile: null,
+    queue: [],
+    cursor: 0,
+    userUuid: null,
+    playQueueID: null,
+    queuedTotal: 0,
+    target: null,
+  })
+  const playback: HandoffResult = {
+    isDispatched: true,
+    app: "queuepilot-tv",
+    queue: setName,
+  }
+  _publishState({ playback, ...SESSION.asDict() })
+  return { ok: true, playback, set: setName, count: 0 }
+}
+
 /**
  * Start a session from an MQTT/API payload.
  */
@@ -281,16 +369,6 @@ async function startSessionOnDevice(
   const isSuperseded = (): boolean =>
     isCancelled(cancel) || deviceOperationCancelled()
 
-  if (ADB_ENABLED) {
-    try {
-      await adb.ensurePlexOpen()
-    } catch (error) {
-      console.log(
-        `[session] ensurePlexOpen: ${errMessage(error)}`,
-      )
-    }
-  }
-
   if (isSuperseded()) return { cancelled: true }
   let setName: string | null = payload.set || "auto"
   const cardProfile = payload.profile || null
@@ -308,12 +386,20 @@ async function startSessionOnDevice(
   })
   let profileTitle: string | null = null
   let detectedProfile: string | null = null
+  // Plex comes forward before anything else on the auto path, which reads its signed-in
+  // profile. A named queue decides its app first (below): it may play in QueuePilot TV.
+  if (isAuto) {
+    await openPlex()
+    if (isSuperseded()) return { cancelled: true }
+  }
 
   // NOTE (found, not fixed): `loadSets()` returns null for "keep the current sets" — the file
   // was absent, unreadable or empty — and this function has never handled that; it reads
   // `reg.sets` straight away and throws. `defined` keeps that throw rather than inventing
   // an error path that mqttd would then publish differently.
-  const reg = routing.loadSets()
+  // Read here only on the auto path, after Plex came forward, as before. A named start reads it
+  // below, where a read that fails sends it the Plex way.
+  const reg = isAuto ? routing.loadSets() : null
 
   if (isAuto) {
     _publishState({
@@ -364,43 +450,120 @@ async function startSessionOnDevice(
     profileTitle = cardProfile
   }
 
-  const cfg = defined(reg, "the sets registry").sets[
-    setName
-  ]
-  // AVAILABLE, which is `enabled` AND in season — one predicate, shared with the five other
-  // places that used to ask `cfg.enabled === false` on its own. The season half is evaluated
-  // HERE, on this read, because a card tapped in June must be refused in June
-  // (decision `2026-09-08-a-season-window-gates-the-existing-enabled-flag`).
-  if (!cfg || !isSetAvailable(cfg)) {
-    // The two refusals are said apart on purpose. A card that stops working is the one thing
-    // in this app with no screen attached to it — the theater simply does not start — so the
-    // one line anybody ever reads has to name which of the two it was, and when the queue
-    // comes back.
-    const returns = cfg ? seasonReturnLabel(cfg) : null
+  const queueName = setName
+  // The queue's settings, its availability, and the profile it requires. Read again after Plex
+  // comes forward on a named start that plays in Plex, since that waits on the Shield.
+  const readQueue = (
+    registry: typeof reg,
+  ):
+    | { cfg: RoutingSetCfg; required: string | null }
+    | { refused: SessionResult; message: string } => {
+    const cfg = defined(registry, "the sets registry").sets[
+      queueName
+    ]
+    // AVAILABLE, which is `enabled` AND in season — one predicate, shared with the five other
+    // places that used to ask `cfg.enabled === false` on its own. The season half is evaluated
+    // HERE, on this read, because a card tapped in June must be refused in June
+    // (decision `2026-09-08-a-season-window-gates-the-existing-enabled-flag`).
+    if (!cfg || !isSetAvailable(cfg)) {
+      // The two refusals are said apart on purpose. A card that stops working is the one thing
+      // in this app with no screen attached to it — the theater simply does not start — so the
+      // one line anybody ever reads has to name which of the two it was, and when the queue
+      // comes back.
+      const returns = cfg ? seasonReturnLabel(cfg) : null
 
+      return {
+        message: returns
+          ? `set '${queueName}' is out of season — it returns ${returns}`
+          : `set '${queueName}' not enabled`,
+        refused: {
+          error: returns ? "out of season" : "disabled",
+        },
+      }
+    }
+
+    let required: string | null =
+      cfg.requires_profile || null
+    if (
+      required &&
+      cardProfile &&
+      cardProfile !== required &&
+      !isAuto
+    ) {
+      return {
+        message: `card asks for profile '${cardProfile}' but set '${cfg.label || queueName}' requires '${required}'`,
+        refused: { error: "profile mismatch" },
+      }
+    }
+    if (!required && !isAuto) required = cardProfile
+    return { cfg, required }
+  }
+  // A named start reads the registry here to choose its app, before Plex comes forward. A
+  // registry absent, unreadable, or malformed now goes the Plex way, as on main: Plex comes
+  // forward, and the read after that decides, its errors included.
+  const firstRead = isAuto
+    ? null
+    : (() => {
+        try {
+          const registry = routing.loadSets()
+          return registry ? readQueue(registry) : null
+        } catch (error) {
+          console.log(
+            `[session] ${setName}: the queue settings did not read before Plex (${errMessage(error)})`,
+          )
+          return null
+        }
+      })()
+  let queue: ReturnType<typeof readQueue>
+
+  if (isAuto) queue = readQueue(reg)
+  else {
+    // A queue the first read accepts may play in QueuePilot TV. One it refuses goes the Plex way
+    // as on main: Plex comes forward, and only the read after that refuses it.
+    if (firstRead && !("refused" in firstRead)) {
+      const accepted = firstRead
+      const target =
+        typeof payload.target === "object"
+          ? (payload.target ?? null)
+          : null
+      // Before the routing check, which can wait on Plex: a Stop meanwhile stops this start.
+      const stopMark = tvAppStart.stopMark()
+      const route = await tvAppStart.routeStart({
+        setName,
+        cfg: accepted.cfg,
+        isAuto,
+        only,
+        cardProfile,
+        target,
+      })
+      if (isSuperseded()) return { cancelled: true }
+      if (route.app === "queuepilot-tv")
+        return startInQueuePilotTv(
+          setName,
+          accepted.cfg,
+          route,
+          isSuperseded,
+          target,
+          stopMark,
+        )
+      console.log(
+        `[session] ${setName}: playing in Plex (${route.reason})`,
+      )
+    }
+    await openPlex()
+    if (isSuperseded()) return { cancelled: true }
+    // The queue as saved now: it may have been disabled, enabled, or given another profile
+    // while the Shield woke.
+    queue = readQueue(routing.loadSets())
+  }
+  if ("refused" in queue) {
     _publishState({
-      error: returns
-        ? `set '${setName}' is out of season — it returns ${returns}`
-        : `set '${setName}' not enabled`,
+      error: queue.message,
       ...SESSION.asDict(),
     })
-    return { error: returns ? "out of season" : "disabled" }
+    return queue.refused
   }
-
-  let required: string | null = cfg.requires_profile || null
-  if (
-    required &&
-    cardProfile &&
-    cardProfile !== required &&
-    !isAuto
-  ) {
-    _publishState({
-      error: `card asks for profile '${cardProfile}' but set '${cfg.label || setName}' requires '${required}'`,
-      ...SESSION.asDict(),
-    })
-    return { error: "profile mismatch" }
-  }
-  if (!required && !isAuto) required = cardProfile
+  const { cfg, required } = queue
 
   if (PLAYBACK_FSM) {
     if (required && !profileTitle) profileTitle = required
