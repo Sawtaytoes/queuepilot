@@ -641,6 +641,7 @@ async function startSessionOnDevice(
   // Priority entries that LED this lineup on a once-per-window lead. Stamped only after the
   // handoff succeeds — see `BucketsResult.led`.
   let ledKeys: string[] = []
+  let ledItems: Record<string, string[]> = {}
 
   // UNGUARDED on purpose, and `profileTokenOf` says so: `profileToken` is OPTIONAL on the
   // `Provider` interface (every other optional member is called behind a `typeof … ===
@@ -721,6 +722,7 @@ async function startSessionOnDevice(
     playItems = res.play
     resumeMs = res.offset || 0
     ledKeys = res.led || []
+    ledItems = res.ledItems || {}
     if (res.suppressed?.length) {
       console.log(
         `[session] ${setName} held back by a lead window: ${res.suppressed}`,
@@ -1081,16 +1083,19 @@ async function startSessionOnDevice(
   SESSION.playQueueID =
     (result as { playQueueID?: number | string | null })
       .playQueueID ?? null
-  // Playback started, so the promises this lineup made are now spent. Every earlier `return`
-  // above this line is a sitting that did NOT play — a profile gate that never opened, a
-  // cancel, a Plex error — and none of them may consume a 24h window.
-  for (const key of ledKeys) {
-    await promote.recordLead(setName, key)
-    if (isSuperseded()) return { cancelled: true }
-    console.log(
-      `[session] ${setName}: '${key}' led — its window restarts now`,
-    )
-  }
+  // The handoff succeeded. Every earlier `return` above this line is a sitting that did NOT
+  // play — a profile gate that never opened, a cancel, a Plex error — and none of them may
+  // consume a window. Neither may this one yet: Plex accepting a playQueue is not evidence
+  // that anybody watched a frame (2026-09-23, a client that died after the handoff). So the
+  // lead is PENDING, and the next scan stamps it as of now once it sees what was handed off
+  // watched (decision
+  // `2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched`).
+  await promote.recordHandoffLeads(
+    setName,
+    ledKeys,
+    ledItems,
+  )
+  if (isSuperseded()) return { cancelled: true }
   _publishState({ playback: result, ...SESSION.asDict() })
   return {
     ok: true,

@@ -7,6 +7,10 @@
 - **Superseded by:** [2026-09-08-a-priority-cooldown-is-spent-only-when-priority-leads](2026-09-08-a-priority-cooldown-is-spent-only-when-priority-leads.md)
   — only the broad interpretation of which eligible entries count as having led. The
   post-handoff stamp and engine/store boundary remain unchanged.
+  Then [2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched](2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched.md)
+  — the stamp at the handoff. A handoff now records a pending lead, and a later scan stamps
+  it as of the dispatch once it sees a handed-off item watched. The engine/store boundary
+  remains unchanged.
 - **Builds on:** [kind-is-picks-or-rules](2026-08-23-kind-is-picks-or-rules.md) §4.2
 
 ## Decision

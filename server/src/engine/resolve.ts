@@ -362,6 +362,12 @@ export interface QueueResult {
    * watched (decision `2026-08-26-the-lead-window-is-stamped-when-playback-starts`).
    */
   led?: string[]
+  /**
+   * For each key in `led` that can be settled later, the ratingKeys it contributed to this
+   * lineup. The caller records them as a PENDING lead rather than spending the window at the
+   * handoff. A key in `led` with no entry here is stamped at the handoff.
+   */
+  ledItems?: Record<string, string[]>
   /** Priority entries held back by an unexpired lead window, as `key` strings. */
   suppressed?: string[]
 }
@@ -1689,6 +1695,13 @@ export async function buildReel(
 export type LeadGate = (
   entryKey: string,
   windowMs: number,
+  /**
+   * The ratingKeys this entry resolves to on THIS scan. The real gate settles a pending lead
+   * against them first: a handed-off item that no longer resolves was watched, so the window
+   * it promised is spent (decision
+   * `2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched`).
+   */
+  itemKeys: readonly string[],
 ) => Promise<boolean>
 
 /** The lead cooldown for one entry: entry > set > product default. `0` = no window. */
@@ -2042,7 +2055,11 @@ export async function nextQueue(
     // No gate injected (the parity corpus, a unit test) means "nothing has ever led" — the
     // deterministic answer, and the one that keeps the engine runnable without the store.
     const isLeadAllowed = canLead
-      ? await canLead(batch.desc.key as string, windowMs)
+      ? await canLead(
+          batch.desc.key as string,
+          windowMs,
+          batch.items.map((item) => String(item.ratingKey)),
+        )
       : true
     if (isLeadAllowed) {
       priority.push(batch)
@@ -2088,7 +2105,12 @@ export async function nextQueue(
   // set is what makes a queue with nothing promoted bit-for-bit what it was.
   const cap = initialQueueSize(playbackLength(cfg))
   let playItems: ResolvedItem[]
-  const contributingBatches = new Set<Batch>()
+  // Each batch's CONTRIBUTION, not its whole resolve: a random-order cap can take the first
+  // items of a batch and leave the rest, and only what was handed off can be watched.
+  const contributingBatches = new Map<
+    Batch,
+    ResolvedItem[]
+  >()
   if (isRandomOrder(cfg)) {
     playItems = []
     for (const batch of ordered) {
@@ -2097,14 +2119,14 @@ export async function nextQueue(
         cap - playItems.length,
       )
       if (contribution.length)
-        contributingBatches.add(batch)
+        contributingBatches.set(batch, contribution)
       playItems.push(...contribution)
       if (playItems.length >= cap) break
     }
   } else {
     playItems = []
     for (const batch of ordered.slice(0, cap)) {
-      contributingBatches.add(batch)
+      contributingBatches.set(batch, batch.items)
       playItems.push(...batch.items)
     }
   }
@@ -2127,6 +2149,20 @@ export async function nextQueue(
             (batch) => ledCandidates.get(batch) as string,
           )
       : []
+  // What each led entry HANDED OFF, so the caller can record a pending lead that a later scan
+  // settles. A SECTION entry is left out on purpose: it replays the same item every sitting,
+  // so its handoff can never be seen as watched, and the caller stamps it at the handoff as
+  // every entry was stamped before
+  // (decision `2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched`).
+  const ledItems: Record<string, string[]> = {}
+  for (const [batch, contribution] of contributingBatches) {
+    const key = ledCandidates.get(batch)
+    if (!key || !led.includes(key) || sectionOf(batch.desc))
+      continue
+    ledItems[key] = contribution.map((item) =>
+      String(item.ratingKey),
+    )
+  }
 
   logLineup(setName, cfg, {
     addAs,
@@ -2168,6 +2204,7 @@ export async function nextQueue(
     // Only the entries that actually LED — the caller stamps their cooldown once playback
     // starts, never here (see `QueueResult.led`).
     led,
+    ledItems,
     suppressed,
   }
 }

@@ -55,7 +55,12 @@ const SHOWS = [
   SHOW,
   { ratingKey: "6", title: "Foxtrot" },
   { ratingKey: "7", title: "Golf" },
+  // The only show with TWO episodes, so that case 10 can watch one and still resolve the
+  // entry. Every other show has one, which is what keeps every older title list unchanged.
+  { ratingKey: "8", title: "Hotel" },
 ]
+/** Hotel's episode ratingKeys that Plex reports as watched (case 10). */
+const hotelWatched = new Set<string>()
 /** viewOffset (ms) for `showResumeKey`'s first episode; 0 = not started. */
 let showResumeMs = 0
 /** WHICH show `showResumeMs` belongs to. `Echo` unless a case says otherwise. */
@@ -100,6 +105,25 @@ const clientWith = (): PlexClient =>
       const show = leaves
         ? SHOWS.find((show) => show.ratingKey === leaves[1])
         : null
+      if (show?.ratingKey === "8") {
+        return {
+          Metadata: ["81", "82"].map(
+            (ratingKey, index) => ({
+              ratingKey,
+              title: `Hotel E${index + 1}`,
+              grandparentTitle: show.title,
+              parentIndex: 1,
+              index: index + 1,
+              type: "episode",
+              duration: 1_400_000,
+              viewOffset: 0,
+              viewCount: hotelWatched.has(ratingKey)
+                ? 1
+                : 0,
+            }),
+          ),
+        }
+      }
       if (show) {
         return {
           Metadata: [
@@ -185,7 +209,8 @@ const run = (
     "set1",
     cfg,
     entries,
-    new Set(),
+    // The watched set a scan reads. Empty in every case but 10.
+    new Set(hotelWatched),
     null,
     reversingRng,
     gate,
@@ -605,6 +630,121 @@ check(
   asked,
   [57_600_000],
 )
+
+// ── 10. A DISPATCH THAT NOBODY WATCHED SPENDS NO WINDOW ───────────────────────────────────
+// The rest of the bug of 2026-09-23. Rank 1 was handed off, Plex accepted the playQueue, and
+// the client died before it played a frame or pushed any `viewOffset`. Stamping the window at
+// the handoff took Rank 1's rank away on the rescan. Case 4b closed it for a film by never
+// asking the gate; this closes it for everything that does ask — a show, and a film told
+// `lead: once` — by spending the window only once a later scan SEES what was handed off
+// watched (decision
+// `2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched`).
+//
+// The gate and the handoff below are the two `promote` functions production binds
+// (`providers/plex.ts`) and calls (`session.ts` after a successful handoff), over a real book
+// of record — not a stub that answers true.
+const realGate: LeadGate = (key, ms, items) =>
+  promote.canLeadAfterSettling("set1", key, ms, items)
+const rankedHotel = [
+  entry("1"),
+  entry("8", { placement: "priority" }),
+  entry("2"),
+]
+const dispatchOf = async (
+  entries: EntryDescriptor[],
+  at: Date,
+) => {
+  const lineup = await run(POOL, entries, realGate)
+  await promote.recordHandoffLeads(
+    "set1",
+    lineup.led ?? [],
+    lineup.ledItems ?? {},
+    at,
+  )
+  return lineup
+}
+
+// A minute ago, so "as of the dispatch" and "as of the scan" are different numbers.
+const hotelDispatchedAt = new Date(Date.now() - 60_000)
+const hotelDispatch = await dispatchOf(
+  rankedHotel,
+  hotelDispatchedAt,
+)
+check(
+  "the dispatch names the items the ranked show handed off",
+  hotelDispatch.ledItems,
+  { "rk:8": ["81"] },
+)
+// Playback failed: nothing was watched, so the rescan must find Rank 1 still leading.
+const afterFailedShow = await run(
+  POOL,
+  rankedHotel,
+  realGate,
+)
+check(
+  "a ranked show whose dispatch nobody watched keeps its rank",
+  titles(afterFailedShow)[0],
+  "Hotel E1",
+)
+check(
+  "and keeps its lead, so it is not suppressed",
+  [afterFailedShow.suppressed, afterFailedShow.led],
+  [[], ["rk:8"]],
+)
+check(
+  "and its window is not spent",
+  await promote.lastLedAt("set1", "rk:8"),
+  null,
+)
+
+// The same entry, delivered: E1 is watched, so the next scan stamps the window AS OF the
+// dispatch and the show yields — which is what the window is for. Without this half, the
+// change above would be "never spend a window", and a ranked show would lead every sitting.
+hotelWatched.add("81")
+const afterWatchedShow = await run(
+  POOL,
+  rankedHotel,
+  realGate,
+)
+check(
+  "once a handed-off episode shows as watched, the window is spent",
+  afterWatchedShow.suppressed,
+  ["rk:8"],
+)
+check(
+  "and it is stamped as of the dispatch, not as of the scan that saw it",
+  (await promote.lastLedAt("set1", "rk:8"))?.getTime(),
+  Math.floor(hotelDispatchedAt.getTime() / 1000) * 1000,
+)
+hotelWatched.clear()
+await promote.clearLead("set1", "rk:8")
+
+// A FILM TOLD `lead: once`, the 2026-09-23 case exactly: Rank 1 dispatched, playback failed,
+// the rescan finds no `viewOffset` and no watch. It keeps Rank 1 and its lead.
+const filmDispatch = await dispatchOf(
+  filmToldOnce,
+  new Date(),
+)
+check(
+  "the film led the dispatch",
+  [titles(filmDispatch)[0], filmDispatch.led],
+  ["Charlie", ["rk:3"]],
+)
+const afterFailedFilm = await run(
+  POOL,
+  filmToldOnce,
+  realGate,
+)
+check(
+  "a Rank 1 film whose dispatch nobody watched keeps its rank and its lead",
+  [
+    titles(afterFailedFilm)[0],
+    afterFailedFilm.suppressed,
+    afterFailedFilm.led,
+  ],
+  ["Charlie", [], ["rk:3"]],
+)
+await promote.clearLead("set1", "rk:3")
 
 console.log(
   failed ? `\n${failed} FAILURE(S)` : "\nALL PASS",

@@ -58,6 +58,89 @@ export async function recordLead(
   }
 }
 
+/**
+ * Record that this entry was HANDED OFF at the head of a sitting, without spending its window.
+ *
+ * A playQueue Plex accepted is not evidence that anybody watched a frame (2026-09-23: the
+ * client died after the handoff, and the stamp took a Rank 1 entry's rank away). So the
+ * handoff writes a pending row, and `settlePendingLead` turns it into a `lead_cooldown`
+ * stamp AS OF `at` once a later scan sees what was handed off watched
+ * (decision 2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched).
+ * A second dispatch of the same entry replaces the first.
+ */
+export async function recordPendingLead(
+  setId: string,
+  entryKey: string,
+  itemKeys: readonly string[],
+  at: Date = new Date(),
+): Promise<void> {
+  try {
+    stmt(`
+      INSERT INTO pending_lead (set_id, entry_key, dispatched_at, item_keys)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT (set_id, entry_key) DO UPDATE SET
+        dispatched_at = excluded.dispatched_at,
+        item_keys = excluded.item_keys
+    `).run(
+      setId,
+      entryKey,
+      Math.floor(at.getTime() / 1000),
+      JSON.stringify(itemKeys.map(String)),
+    )
+  } catch (error) {
+    console.log(
+      `[promote] recordPendingLead failed: ${errMessage(error)}`,
+    )
+  }
+}
+
+/**
+ * Settle this entry's pending lead against the items it resolves to NOW.
+ *
+ * DELIVERED when any item the handoff carried is no longer among `currentItemKeys` — it was
+ * watched, or skipped, which counts as dealt with everywhere else in the engine. The window
+ * is then stamped as of the dispatch (never moved earlier than a stamp already there) and
+ * the pending row goes. While every handed-off item is still owed, nothing changes: the row
+ * stays, because a scan seconds after the handoff cannot tell a dead client from a live one
+ * whose progress Plex has not written yet. Returns whether it stamped.
+ */
+export async function settlePendingLead(
+  setId: string,
+  entryKey: string,
+  currentItemKeys: readonly string[],
+): Promise<boolean> {
+  try {
+    const row = stmt(
+      "SELECT dispatched_at, item_keys FROM pending_lead WHERE set_id = ? AND entry_key = ?",
+    ).get(setId, entryKey) as
+      | { dispatched_at?: unknown; item_keys?: unknown }
+      | undefined
+    if (!row) return false
+    const handedOff = JSON.parse(
+      String(row.item_keys ?? "[]"),
+    ) as unknown[]
+    const current = new Set(currentItemKeys.map(String))
+    const isDelivered = handedOff.some(
+      (key) => !current.has(String(key)),
+    )
+    if (!isDelivered) return false
+    stmt(`
+      INSERT INTO lead_cooldown (set_id, entry_key, led_at) VALUES (?, ?, ?)
+      ON CONFLICT (set_id, entry_key) DO UPDATE SET
+        led_at = MAX(lead_cooldown.led_at, excluded.led_at)
+    `).run(setId, entryKey, Number(row.dispatched_at))
+    stmt(
+      "DELETE FROM pending_lead WHERE set_id = ? AND entry_key = ?",
+    ).run(setId, entryKey)
+    return true
+  } catch (error) {
+    console.log(
+      `[promote] settlePendingLead failed: ${errMessage(error)}`,
+    )
+    return false
+  }
+}
+
 /** When did this entry last lead? `null` if never (or store unavailable). */
 export async function lastLedAt(
   setId: string,
@@ -106,7 +189,53 @@ export async function canLeadOnce(
   return now.getTime() - last.getTime() >= windowMs
 }
 
-/** Drop one entry's cooldown (demote / remove / tests). */
+/**
+ * The lead gate `providers/plex.ts` binds: settle the pending lead against this scan's
+ * resolve FIRST, so a handoff whose items are now watched spends its window before the gate
+ * reads it.
+ */
+export async function canLeadAfterSettling(
+  setId: string,
+  entryKey: string,
+  windowMs: number,
+  itemKeys: readonly string[],
+): Promise<boolean> {
+  await settlePendingLead(setId, entryKey, itemKeys)
+  return canLeadOnce(setId, entryKey, windowMs)
+}
+
+/**
+ * What a successful handoff records for the entries that led it (`QueueResult.led`).
+ *
+ * An entry the engine named handed-off items for gets a PENDING lead, which a later scan
+ * stamps as of `at` once it sees one of them watched. An entry with none (a section entry,
+ * which replays the same item every sitting and so can never be seen as watched) is stamped
+ * at `at`, as every entry was before
+ * (decision 2026-12-02-a-lead-window-is-spent-when-the-next-scan-sees-the-dispatch-watched).
+ */
+export async function recordHandoffLeads(
+  setId: string,
+  led: readonly string[],
+  ledItems: Readonly<Record<string, readonly string[]>>,
+  at: Date = new Date(),
+): Promise<void> {
+  for (const key of led) {
+    const items = ledItems[key]
+    if (items?.length) {
+      await recordPendingLead(setId, key, items, at)
+      console.log(
+        `[promote] ${setId}: '${key}' led — its window is spent once a handed-off item shows as watched`,
+      )
+    } else {
+      await recordLead(setId, key, at)
+      console.log(
+        `[promote] ${setId}: '${key}' led — its window restarts now`,
+      )
+    }
+  }
+}
+
+/** Drop one entry's cooldown and pending lead (demote / remove / tests). */
 export async function clearLead(
   setId: string,
   entryKey: string,
@@ -114,6 +243,9 @@ export async function clearLead(
   try {
     stmt(
       "DELETE FROM lead_cooldown WHERE set_id = ? AND entry_key = ?",
+    ).run(setId, entryKey)
+    stmt(
+      "DELETE FROM pending_lead WHERE set_id = ? AND entry_key = ?",
     ).run(setId, entryKey)
   } catch (error) {
     console.log(
@@ -123,7 +255,7 @@ export async function clearLead(
 }
 
 /**
- * Drop EVERY cooldown this set holds, and say how many went.
+ * Drop EVERY cooldown and pending lead this set holds, and say how many cooldowns went.
  *
  * The third of the three things a seasonal reset clears
  * (decision 2026-09-08-a-queue-can-clear-its-own-watched-state-on-a-date-each-year). Without
@@ -140,6 +272,11 @@ export async function clearSetLeads(
   const result = stmt(
     "DELETE FROM lead_cooldown WHERE set_id = ?",
   ).run(setId)
+  // A pending lead is a window that has not been spent yet, so it is not counted — but it goes
+  // too, or a dispatch from last season would stamp a window in the new one.
+  stmt("DELETE FROM pending_lead WHERE set_id = ?").run(
+    setId,
+  )
   return Number(result.changes)
 }
 

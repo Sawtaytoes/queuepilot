@@ -422,11 +422,12 @@ export function plexProvider({
           watched,
           token,
           defaultRng,
-          (entryKey, windowMs) =>
-            promote.canLeadOnce(
+          (entryKey, windowMs, itemKeys) =>
+            promote.canLeadAfterSettling(
               setName,
               entryKey,
               windowMs,
+              itemKeys,
             ),
           (entryKey) =>
             queueEntryHistory.progressFor(
