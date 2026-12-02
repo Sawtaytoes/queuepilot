@@ -230,8 +230,8 @@ export function takeStartTicket(
 
 /**
  * Why a session for `ticket`, playing as `planProfile`, must not be made or handed to the TV, or
- * null. Asked again right after the queue's access is read and before anything is written, so a
- * withheld start changes no queue or history.
+ * null. Asked again after the queue's access is read, after the draw, and before the session is
+ * written (`nativeTv.planForQueue`), so a withheld start writes no queue history and no session.
  */
 export function startTicketRefusal(
   ticket: string,

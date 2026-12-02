@@ -102,6 +102,19 @@ export const profileNameOf = (
  * this Plex Home any more — a stated refusal, never a silent fallback to the owner, because the
  * owner's history is the wrong place for a queue configured to play as somebody else.
  */
+/**
+ * What `queuePlayAs` reads from a queue's settings. Two settings with one key play as one
+ * profile, so a start can tell that its queue was rebound while it waited on Plex.
+ */
+export function playsAsKey(cfg: RoutingSetCfg): string {
+  const binding = routing.bindingFor(cfg)
+  return JSON.stringify([
+    cfg.requires_profile || null,
+    binding.user_uuid || null,
+    binding.account_id ?? null,
+  ])
+}
+
 export function queuePlayAs(
   cfg: RoutingSetCfg,
   users: readonly plex.HomeUser[],

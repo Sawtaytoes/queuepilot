@@ -42,6 +42,8 @@ const fixture = vi.hoisted(() => ({
   reconcile: vi.fn(),
   timeline: vi.fn(),
   seasonalReset: vi.fn(async (..._args: unknown[]) => null),
+  /** The queue's history write after a draw (`finished.applyQueueWriteSide`). */
+  writeSide: vi.fn(async (..._args: unknown[]) => {}),
   listSet: vi.fn(
     async (
       ..._args: unknown[]
@@ -263,7 +265,8 @@ vi.mock("./nativePlex.js", () => ({
     fetch(...args),
 }))
 vi.mock("./finished.js", () => ({
-  applyQueueWriteSide: async () => {},
+  applyQueueWriteSide: (...args: unknown[]) =>
+    fixture.writeSide(...args),
   finalizeQueueProgress: fixture.finalize,
   reconcileQueue: fixture.reconcile,
 }))
@@ -2133,11 +2136,44 @@ describe("a start sent by a card or the chooser", () => {
         return draw?.(...args)
       },
     )
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const writesBefore = fixture.writeSide.mock.calls.length
     const stopped = await start({ setId: "watch", ticket })
     expect(stopped.status).toBe(409)
     expect(await stopped.json()).not.toHaveProperty(
       "isForeignStart",
     )
+    // Stopped while the draw waited on Plex: the queue's history and the sessions are untouched.
+    expect(fixture.writeSide.mock.calls.length).toBe(
+      writesBefore,
+    )
+    expect(sessions()).toBe(sessionsBefore)
+    // Stopped after the history was written: that write stays, and no session is made.
+    let isStoppedLate = false
+    fixture.writeSide.mockImplementationOnce(async () => {
+      isStoppedLate = true
+    })
+    const late = await start({
+      setId: "watch",
+      ticket: issueStartTicket(
+        "watch",
+        () => false,
+        () => isStoppedLate,
+      ),
+    })
+    expect(late.status).toBe(409)
+    expect(fixture.writeSide.mock.calls.length).toBe(
+      writesBefore + 1,
+    )
+    expect(sessions()).toBe(sessionsBefore)
     // A ticket from before a Stop is refused outright, a TV PIN retry among them.
     const later = issueStartTicket(
       "watch",
@@ -2207,6 +2243,70 @@ describe("a start sent by a card or the chooser", () => {
     expect(fixture.seasonalReset.mock.calls.length).toBe(
       resetsBefore + 1,
     )
+  })
+  test("a queue rebound to another profile while the server waits on Plex is not handed over", async () => {
+    const plan = (await (
+      await start({
+        setId: "watch",
+        ticket: issueStartTicket("watch"),
+      })
+    ).json()) as { profileName: string }
+    const saved = fixture.routing
+    const rebound = {
+      ...saved,
+      watch: { ...saved.watch, requires_profile: "Grace" },
+    }
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const writesBefore = fixture.writeSide.mock.calls.length
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    try {
+      // While authorization's Plex calls are pending, and while the draw waits on Plex.
+      for (const isDuringDraw of [false, true]) {
+        if (isDuringDraw)
+          fixture.provider.buckets.mockImplementationOnce(
+            async (...args: unknown[]) => {
+              fixture.routing = rebound
+              return draw?.(...args)
+            },
+          )
+        else
+          fixture.duringAuthorization = () => {
+            fixture.routing = rebound
+          }
+        const refused = await start({
+          setId: "watch",
+          ticket: issueStartTicket(
+            "watch",
+            () => false,
+            () => false,
+            plan.profileName,
+          ),
+        })
+        expect(refused.status).toBe(409)
+        expect(await refused.json()).toEqual({
+          error:
+            "This queue now plays as another profile. Start it again.",
+        })
+        fixture.routing = saved
+        fixture.duringAuthorization = null
+      }
+      expect(fixture.writeSide.mock.calls.length).toBe(
+        writesBefore,
+      )
+      expect(sessions()).toBe(sessionsBefore)
+    } finally {
+      fixture.routing = saved
+      fixture.duringAuthorization = null
+    }
   })
   test("a queue set to play only in Plex while its TV start waited is not made in the TV", async () => {
     const saved = fixture.routing

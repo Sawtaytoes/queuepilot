@@ -25,6 +25,7 @@ import { wireKindForSet } from "./kind.js"
 import {
   authorizeQueue,
   NativeRequestError,
+  playsAsKey,
   profileNameOf,
   queuePlayAs,
 } from "./nativeAccess.js"
@@ -435,7 +436,7 @@ export interface NativeOnScreen {
   index: number
 }
 
-/** A start the server withholds before it writes anything (`tvAppStart.startTicketRefusal`). */
+/** A start the server withholds before it writes its session (`tvAppStart.startTicketRefusal`). */
 export class StartWithheldError extends Error {}
 
 export async function createNativePlan(
@@ -444,11 +445,12 @@ export async function createNativePlan(
   start?: NativeStart | null,
   isRemoteStart = false,
   onScreen?: NativeOnScreen | null,
-  // Asked with the profile the queue plays as, after its access is read and before any write.
-  // A reason throws `StartWithheldError`, and the queue, its history, and the sessions stay as
-  // they were.
+  // Asked with the profile the queue plays as (null once the queue was rebound since its access
+  // was read): after that read, after the draw before the queue's history is written, and before
+  // the session is written. A reason throws `StartWithheldError`; only a seasonal reset that ran
+  // before the draw stays.
   withhold?: (
-    profileName: string,
+    profileName: string | null,
     cfg: RoutingSetCfg,
   ) => string | null,
 ): Promise<NativePlanResponse> {
@@ -540,17 +542,27 @@ async function planForQueue(
   isRemoteStart = false,
   onScreen?: NativeOnScreen | null,
   withhold?: (
-    profileName: string,
+    profileName: string | null,
     cfg: RoutingSetCfg,
   ) => string | null,
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
-  // The queue's settings as saved now: authorization read them before its Plex calls.
-  const withheld = withhold?.(
-    queueAccess.profileName,
-    routing.loadSets()?.sets[setId] ?? queueAccess.cfg,
-  )
-  if (withheld) throw new StartWithheldError(withheld)
+  // Asked with the queue's settings as saved now, since authorization read them before its Plex
+  // calls: here, before the queue's history is written, and before the session is. A queue
+  // rebound to another profile meanwhile is asked with no profile, so its start is withheld.
+  const recheck = () => {
+    if (!withhold) return
+    const current =
+      routing.loadSets()?.sets[setId] ?? queueAccess.cfg
+    const withheld = withhold(
+      playsAsKey(current) === playsAsKey(queueAccess.cfg)
+        ? queueAccess.profileName
+        : null,
+      current,
+    )
+    if (withheld) throw new StartWithheldError(withheld)
+  }
+  recheck()
   const {
     cfg,
     binding,
@@ -613,6 +625,8 @@ async function planForQueue(
   if (remembered && result.isRewatch && !result.play.length)
     result = await draw(null)
   if (cfg.source === "queue") {
+    // The draw waited on Plex: Stop may have been pressed meanwhile.
+    recheck()
     await finished.applyQueueWriteSide(setId, cfg, result)
     if (!result.play.length && cfg.restart_when_exhausted)
       result = await selector.buckets({
@@ -786,16 +800,6 @@ async function planForQueue(
         (previous?.handed || 0) + items.length < target),
     createdAt: Date.now(),
   }
-  const sessionKey = randomBytes(32).toString("base64url")
-  prepareChecked(
-    bookOfRecord(),
-    "INSERT INTO native_tv_sessions (id, key_hash, data) VALUES (:id, :key_hash, :data)",
-  ).run({
-    id: plan.id,
-    key_hash: hash(sessionKey),
-    data: JSON.stringify(plan),
-  })
-  grants.set(plan.id, { proof: credential, servers })
   const playback: NativePlaybackGrant[] = []
   for (const serverId of new Set([
     home.id,
@@ -808,11 +812,24 @@ async function planForQueue(
       token: access.token,
     })
   }
+  const planLanguages = await languages
+  // The last wait is over: nothing awaits between this check and the caller's handoff.
+  recheck()
+  const sessionKey = randomBytes(32).toString("base64url")
+  prepareChecked(
+    bookOfRecord(),
+    "INSERT INTO native_tv_sessions (id, key_hash, data) VALUES (:id, :key_hash, :data)",
+  ).run({
+    id: plan.id,
+    key_hash: hash(sessionKey),
+    data: JSON.stringify(plan),
+  })
+  grants.set(plan.id, { proof: credential, servers })
   return {
     ...plan,
     sessionKey,
     grants: playback,
-    languages: await languages,
+    languages: planLanguages,
   }
 }
 
