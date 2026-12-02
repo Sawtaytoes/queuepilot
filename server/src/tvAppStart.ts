@@ -71,7 +71,15 @@ export const TV_APP_TICKET_CATEGORY =
 const START_TICKET_MS = 10 * 60 * 1000
 const startTickets = new Map<
   string,
-  { setName: string; expiresAt: number; isClaimed: boolean }
+  {
+    setName: string
+    expiresAt: number
+    // A request holds it now.
+    isClaimed: boolean
+    // The TV has posted it at least once, so the start reached the app (a refusal such as the
+    // TV PIN's 423 returns the ticket for the retry, and the start is still the TV's).
+    hasReachedTv: boolean
+  }
 >()
 
 export function issueStartTicket(setName: string): string {
@@ -84,6 +92,7 @@ export function issueStartTicket(setName: string): string {
     setName,
     expiresAt: now + START_TICKET_MS,
     isClaimed: false,
+    hasReachedTv: false,
   })
   return ticket
 }
@@ -116,6 +125,7 @@ export function claimStartTicket(
   )
     return false
   pending.isClaimed = true
+  pending.hasReachedTv = true
   return true
 }
 
@@ -131,14 +141,15 @@ export function takeStartTicket(ticket: string): void {
 }
 
 /**
- * Withdraws `ticket` unless the TV has claimed or used it, and says whether it did. A start the
- * caller hears failed can then never play later; one the TV already took goes on.
+ * Withdraws `ticket` unless the TV has posted or used it, and says whether it did. A start the
+ * caller hears failed can then never play later; one the TV already took goes on, including one
+ * waiting for the TV PIN.
  */
 export function withdrawStartTicket(
   ticket: string,
 ): boolean {
   const pending = startTickets.get(ticket)
-  if (!pending || pending.isClaimed) return false
+  if (!pending || pending.hasReachedTv) return false
   startTickets.delete(ticket)
   return true
 }

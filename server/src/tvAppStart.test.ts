@@ -454,7 +454,8 @@ describe("startInTvApp", () => {
     ctl.staysBehind = true
     vi.useFakeTimers()
     try {
-      ctl.readMs = 300
+      // 400 ms reads with 250 ms pauses leave 50 ms after the last read: the pause is cut to fit.
+      ctl.readMs = 400
       const started = Date.now()
       let ended = 0
       const pending = startInTvApp("holiday").then(
@@ -465,8 +466,7 @@ describe("startInTvApp", () => {
       )
       await vi.advanceTimersByTimeAsync(6000)
       expect((await pending).ok).toBe(false)
-      // At most the one read that the deadline cut short runs past five seconds.
-      expect(ended - started).toBeLessThanOrEqual(5300)
+      expect(ended - started).toBe(5000)
     } finally {
       vi.useRealTimers()
     }
@@ -476,6 +476,23 @@ describe("startInTvApp", () => {
       expect(timeout).toBeGreaterThan(0)
       expect(timeout).toBeLessThanOrEqual(left)
       left = Number(timeout)
+    }
+  })
+  test("a start waiting for the TV PIN is kept though the app was not seen in front", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      const pending = startInTvApp("holiday")
+      await vi.advanceTimersByTimeAsync(1000)
+      const ticket = String(ctl.calls.at(-1)?.[16])
+      // The TV posts the ticket, the queue is locked (423), and the ticket waits for the PIN.
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+      releaseStartTicket(ticket)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await pending).toEqual({ ok: true })
+      expect(claimStartTicket(ticket, "holiday")).toBe(true)
+    } finally {
+      vi.useRealTimers()
     }
   })
   test("a start the TV already took counts as started though the app was not seen in front", async () => {

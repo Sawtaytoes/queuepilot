@@ -56,8 +56,8 @@
    minutes. A request claims the ticket before any wait, so two requests with one ticket start
    one session; a refusal such as the TV PIN's 423 returns it for the retry, and a session uses
    it up. When the app is not in front five seconds after the intent, the server withdraws a
-   ticket the TV has not claimed and reports the start as failed, so a slow launch never plays
-   it later; a ticket the TV already claimed counts as started. The TV app is connected to one QueuePilot server in its Settings, which need not be the
+   ticket the TV has never posted and reports the start as failed, so a slow launch never plays
+   it later; a ticket the TV has posted, including one waiting for the TV PIN, counts as started. The TV app is connected to one QueuePilot server in its Settings, which need not be the
    one that read the card. Another server refuses the ticket (409, `isForeignStart`), and a server
    without the route answers 404, so whatever its version it never plays its own queue of the
    same id or writes its history; the TV says the start was refused. A start the person makes on
