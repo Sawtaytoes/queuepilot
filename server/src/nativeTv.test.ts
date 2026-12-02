@@ -1871,6 +1871,59 @@ describe("native TV PIN lock", () => {
     expect(opened.status).toBe(200)
   })
 
+  test("a queue locked, or a PIN changed, while a card's start is made asks for the PIN", async () => {
+    const sessions = () =>
+      (
+        fixture.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM native_tv_sessions",
+          )
+          .get() as { n: number }
+      ).n
+    const sessionsBefore = sessions()
+    const lockedQueues = fixture.queues
+    const draw =
+      fixture.provider.buckets.getMockImplementation()
+    const remoteStart = (
+      extra: Record<string, string> = {},
+    ) =>
+      app().request("/native/remote-starts", {
+        method: "POST",
+        headers: headers(extra),
+        body: JSON.stringify({
+          setId: "watch",
+          ticket: issueStartTicket("watch"),
+        }),
+      })
+    // Unlocked when the request began, then marked Locked on TV while the draw waits on Plex.
+    fixture.queues = originalQueues
+    fixture.provider.buckets.mockImplementationOnce(
+      async (...args: unknown[]) => {
+        fixture.queues = lockedQueues
+        return draw?.(...args)
+      },
+    )
+    const locked = await remoteStart()
+    expect(locked.status).toBe(423)
+    expect(await locked.json()).toMatchObject({
+      isLocked: true,
+    })
+    // Unlocked by this TV, then the household PIN changes while the draw waits on Plex.
+    const { unlockToken } = (await (
+      await unlockWith("2468")
+    ).json()) as { unlockToken: string }
+    fixture.provider.buckets.mockImplementationOnce(
+      async (...args: unknown[]) => {
+        expect((await setPinTo("1357")).status).toBe(200)
+        return draw?.(...args)
+      },
+    )
+    const revoked = await remoteStart({
+      "X-QueuePilot-Unlock": unlockToken,
+    })
+    expect(revoked.status).toBe(423)
+    expect(sessions()).toBe(sessionsBefore)
+  })
   test("refuses every route of a locked queue with 423 until the device unlocks it", async () => {
     const full = await app().request(
       "/native/queues/watch/full",
@@ -2390,8 +2443,8 @@ describe("a start sent by a card or the chooser", () => {
           setId: "watch",
           ticket: issueStartTicket("watch"),
         })
-        expect(refused.status).not.toBe(200)
-        expect(await refused.json()).toMatchObject({
+        expect(refused.status).toBe(403)
+        expect(await refused.json()).toEqual({
           error: "This queue is unavailable",
         })
         fixture.routing = savedRouting

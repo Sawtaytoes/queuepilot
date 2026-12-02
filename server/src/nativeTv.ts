@@ -42,6 +42,7 @@ import {
   shownSeed,
 } from "./nativeLineup.js"
 import {
+  assertUnlocked,
   isQueueLocked,
   isUnlocked,
   type NativeDevice,
@@ -567,12 +568,14 @@ async function planForQueue(
     )
     if (withheld) throw new StartWithheldError(withheld)
   }
-  // A queue disabled or out of season since its access was read plays nothing more. The
-  // registry read awaits, so each later `recheck()` runs after it, next to its write.
+  // A queue disabled or out of season since its access was read plays nothing more, and one
+  // locked on the TV since then, or whose unlock ended with a new PIN, asks for the PIN (423).
+  // The registry read awaits, so each later `recheck()` runs after it, next to its write.
   const recheckAvailable = async () => {
     const set = await sets.getSet(setId)
     if (!set || !isSetAvailable(set))
       throw new Error("This queue is unavailable")
+    if (device) assertUnlocked(set, device)
   }
   recheck()
   const {

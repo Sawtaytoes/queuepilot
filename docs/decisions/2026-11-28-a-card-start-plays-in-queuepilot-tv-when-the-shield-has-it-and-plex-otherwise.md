@@ -66,7 +66,8 @@
    if the queue is rebound to another profile before the TV posts it or while the server waits
    on Plex for it, if another account now holds that profile's title, or if the queue is set to
    a Plex-only setting (power off when done, an audio language), the start is refused. A queue
-   deleted, disabled, or out of season meanwhile is unavailable. The server asks after it reads
+   deleted, disabled, or out of season meanwhile is unavailable, and one locked on the TV
+   meanwhile, or whose unlock ended with a new PIN, asks for the TV PIN. The server asks after it reads
    the queue's access, again after the draw before the queue's history is written, and last
    before the session is written, each time with the queue's settings as saved then. A refusal
    writes no session. A seasonal reset that ran before the draw stays, and so does a history
