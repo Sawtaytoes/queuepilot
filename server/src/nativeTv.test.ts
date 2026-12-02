@@ -344,7 +344,10 @@ import {
   nativeTvRoutes,
   tvLockRoutes,
 } from "./routes/nativeTvRoutes.js"
-import { issueStartTicket } from "./tvAppStart.js"
+import {
+  hasStartTicket,
+  issueStartTicket,
+} from "./tvAppStart.js"
 
 const event = (sequence = 1): NativeEvent => ({
   id: `event-${sequence}-fixture`,
@@ -2278,6 +2281,52 @@ describe("a start sent by a card or the chooser", () => {
       writesBefore + 1,
     )
     expect(sessions()).toBe(sessionsBefore)
+    // Stop lands as the session is written: the start was handed over just before, and used its
+    // ticket up, so the plan goes to the TV and no refused start leaves a session behind.
+    let isStoppedAtWrite = false
+    const prepare = fixture.db.prepare.bind(fixture.db)
+    const watching = vi
+      .spyOn(fixture.db, "prepare")
+      .mockImplementation((sql: string) => {
+        const statement = prepare(sql)
+        if (
+          !sql.startsWith("INSERT INTO native_tv_sessions")
+        )
+          return statement
+        const run = statement.run.bind(statement)
+        return Object.assign(statement, {
+          run: (...args: Parameters<typeof run>) => {
+            isStoppedAtWrite = true
+            return run(...args)
+          },
+        })
+      })
+    const handedTicket = issueStartTicket(
+      "watch",
+      () => false,
+      () => isStoppedAtWrite,
+    )
+    const handed = await start({
+      setId: "watch",
+      ticket: handedTicket,
+    })
+    watching.mockRestore()
+    expect(isStoppedAtWrite).toBe(true)
+    expect(handed.status).toBe(200)
+    expect(sessions()).toBe(sessionsBefore + 1)
+    // The ticket is used up, not merely claimed: posting it again starts nothing.
+    expect(hasStartTicket(handedTicket, "watch")).toBe(
+      false,
+    )
+    expect(
+      (
+        await start({
+          setId: "watch",
+          ticket: handedTicket,
+        })
+      ).status,
+    ).toBe(409)
+    expect(sessions()).toBe(sessionsBefore + 1)
     // A ticket from before a Stop is refused outright, a TV PIN retry among them.
     const later = issueStartTicket(
       "watch",

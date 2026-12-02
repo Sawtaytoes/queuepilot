@@ -397,7 +397,9 @@ async function startSessionOnDevice(
   // was absent, unreadable or empty — and this function has never handled that; it reads
   // `reg.sets` straight away and throws. `defined` keeps that throw rather than inventing
   // an error path that mqttd would then publish differently.
-  const reg = routing.loadSets()
+  // Read here only on the auto path, after Plex came forward, as before. A named start reads it
+  // below, where a read that fails sends it the Plex way.
+  const reg = isAuto ? routing.loadSets() : null
 
   if (isAuto) {
     _publishState({
@@ -496,9 +498,22 @@ async function startSessionOnDevice(
     if (!required && !isAuto) required = cardProfile
     return { cfg, required }
   }
-  // The auto path read the registry after Plex came forward. A named start reads it here to
-  // choose its app; a registry that cannot be read now goes the Plex way, as on main.
-  const firstRead = !isAuto && reg ? readQueue(reg) : null
+  // A named start reads the registry here to choose its app, before Plex comes forward. A
+  // registry absent, unreadable, or malformed now goes the Plex way, as on main: Plex comes
+  // forward, and the read after that decides, its errors included.
+  const firstRead = isAuto
+    ? null
+    : (() => {
+        try {
+          const registry = routing.loadSets()
+          return registry ? readQueue(registry) : null
+        } catch (error) {
+          console.log(
+            `[session] ${setName}: the queue settings did not read before Plex (${errMessage(error)})`,
+          )
+          return null
+        }
+      })()
   let queue: ReturnType<typeof readQueue>
 
   if (isAuto) queue = readQueue(reg)

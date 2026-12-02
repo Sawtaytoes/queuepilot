@@ -221,7 +221,8 @@ export function releaseStartTicket(ticket: string): void {
 }
 
 /**
- * Uses a ticket once its native session exists, so the intent cannot start a second one. Returns
+ * Uses a ticket up: the native plan's last check, right before its session is written, calls this
+ * through the route's `withhold`, so the intent cannot start a second one. Returns
  * why the session must not be handed to the TV, or null: Stop was pressed for its Shield
  * meanwhile, or the queue now plays as another profile than the one routing approved.
  */

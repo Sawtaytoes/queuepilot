@@ -59,7 +59,8 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   queue on the same TV, even if the TV's playing report never arrived. `ticket` is the one-time ticket the server sent the TV with the queue id
   (`tvAppStart.ts`). It is accepted only by the server that sent it, for that queue, within ten
   minutes; a request claims it before any wait, a refusal (the TV PIN's 423 among them) returns
-  it, and a session uses it up. A start that a newer start replaced before the TV posted its
+  it, and the last check before a session is written uses it up (a Stop after that check finds
+  no start to refuse, and no refused start leaves a session behind). A start that a newer start replaced before the TV posted its
   ticket is refused the same way, and so is any ticket after the web app's Stop or Power Off for
   that TV, a TV PIN retry among them. Those refusals are 409 with `isForeignStart: true`. A
   start that would play as another profile than it was approved for (the queue was rebound

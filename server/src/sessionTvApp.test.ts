@@ -27,6 +27,8 @@ const ctl = vi.hoisted(() => ({
   onPlexOpen: null as (() => void) | null,
   holiday: {} as Record<string, unknown>,
   isRegistryUnreadable: false,
+  // The file reads, but a field cannot be normalized: the real loader throws.
+  isRegistryMalformed: false,
   buckets: 0,
   states: [] as Record<string, unknown>[],
   // The order of the steps that touch the Shield and the Plex server's log.
@@ -49,10 +51,13 @@ vi.mock("./mqttc.js", () => ({
 vi.mock("./engine/routing.js", () => ({
   // Read afresh each call, as the real loader parses the file each call.
   // Null: the file is absent or unreadable, which the real loader reports as null.
-  loadSets: () =>
-    ctl.isRegistryUnreadable
+  loadSets: () => {
+    if (ctl.isRegistryMalformed)
+      throw new TypeError("sections.map is not a function")
+    return ctl.isRegistryUnreadable
       ? null
-      : { sets: { holiday: { ...ctl.holiday } } },
+      : { sets: { holiday: { ...ctl.holiday } } }
+  },
   bindingFor: () => ({}),
   channelFor: () => null,
 }))
@@ -145,6 +150,7 @@ beforeEach(() => {
   ctl.plexOpened = 0
   ctl.onPlexOpen = null
   ctl.isRegistryUnreadable = false
+  ctl.isRegistryMalformed = false
   ctl.holiday = {
     id: "holiday",
     label: "Holiday",
@@ -392,6 +398,19 @@ test("a registry unreadable when a named card is read goes the Plex way, and pla
   ctl.isRegistryUnreadable = true
   ctl.onPlexOpen = () => {
     ctl.isRegistryUnreadable = false
+  }
+  await expect(
+    startSession({ set: "holiday", profile: "Older Kids" }),
+  ).rejects.toThrow("the Plex path was taken")
+  expect(ctl.requests).toEqual([])
+  expect(ctl.plexOpened).toBe(1)
+})
+
+test("a registry that fails to read when a named card is read goes the Plex way, and plays once corrected", async () => {
+  ctl.route = { app: "plex", reason: "no remote start" }
+  ctl.isRegistryMalformed = true
+  ctl.onPlexOpen = () => {
+    ctl.isRegistryMalformed = false
   }
   await expect(
     startSession({ set: "holiday", profile: "Older Kids" }),

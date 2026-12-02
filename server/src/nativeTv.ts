@@ -478,6 +478,7 @@ export async function createNativePlan(
   withhold?: (
     profileKey: string | null,
     cfg: RoutingSetCfg,
+    isHandoff: boolean,
   ) => string | null,
 ): Promise<NativePlanResponse> {
   return planForQueue(
@@ -570,6 +571,7 @@ async function planForQueue(
   withhold?: (
     profileKey: string | null,
     cfg: RoutingSetCfg,
+    isHandoff: boolean,
   ) => string | null,
 ): Promise<NativePlanResponse> {
   const queueAccess = await authorizeQueue(setId, device)
@@ -580,7 +582,9 @@ async function planForQueue(
   const authorizedSettings = settingsFingerprint(
     queueAccess.cfg,
   )
-  const recheck = () => {
+  // `isHandoff`: the last check, right before the session is written. It also asks `withhold`
+  // to hand the start over (a ticket is used up there), so nothing can refuse it between.
+  const recheck = (isHandoff = false) => {
     const saved = routing.loadSets()?.sets
     // Unreadable now: nothing can be checked, so nothing more is written.
     if (!saved)
@@ -591,12 +595,11 @@ async function planForQueue(
     const current = saved[setId]
     if (!current)
       throw new Error("This queue is unavailable")
-    const withheld = withhold?.(
+    const approvedKey =
       playsAsKey(current) === playsAsKey(queueAccess.cfg)
         ? profileKeyOf(queueAccess.profile)
-        : null,
-      current,
-    )
+        : null
+    const withheld = withhold?.(approvedKey, current, false)
     if (withheld) throw new StartWithheldError(withheld)
     // Any other change since authorization read the settings (its provider, a profile binding,
     // its rules): the access and the draw used the old ones. `loadSets` parses afresh, so the
@@ -606,6 +609,10 @@ async function planForQueue(
         "This queue's settings changed while it started. Start it again.",
         409,
       )
+    if (isHandoff) {
+      const late = withhold?.(approvedKey, current, true)
+      if (late) throw new StartWithheldError(late)
+    }
   }
   // A queue disabled or out of season since its access was read plays nothing more, and one
   // locked on the TV since then, or whose unlock ended with a new PIN, asks for the PIN (423).
@@ -872,8 +879,8 @@ async function planForQueue(
   }
   const planLanguages = await languages
   await recheckAvailable()
-  // The last wait is over: nothing awaits between this check and the caller's handoff.
-  recheck()
+  // The last wait is over: the start is handed over here, and the session written next.
+  recheck(true)
   const sessionKey = randomBytes(32).toString("base64url")
   prepareChecked(
     bookOfRecord(),

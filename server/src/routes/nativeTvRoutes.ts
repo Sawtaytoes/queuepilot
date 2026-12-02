@@ -1,8 +1,5 @@
 import { type Context, Hono } from "hono"
-import {
-  NativeRequestError,
-  profileKey,
-} from "../nativeAccess.js"
+import { NativeRequestError } from "../nativeAccess.js"
 import {
   clearPin,
   hasPin,
@@ -226,29 +223,22 @@ export function nativeTvRoutes(): Hono {
             : null,
           ticket == null
             ? undefined
-            : (profileKeyNow, cfg) =>
-                startTicketRefusal(
-                  String(ticket),
-                  profileKeyNow,
-                ) ??
-                (plexOnlySetting(cfg)
-                  ? "This queue now plays only in Plex. Start it again."
-                  : null),
+            : (profileKeyNow, cfg, isHandoff) => {
+                const reason =
+                  startTicketRefusal(
+                    String(ticket),
+                    profileKeyNow,
+                  ) ??
+                  (plexOnlySetting(cfg)
+                    ? "This queue now plays only in Plex. Start it again."
+                    : null)
+                // The last check before the session is written uses the ticket up, so a Stop
+                // after it finds no start to refuse and no session is left behind.
+                if (isHandoff && !reason)
+                  takeStartTicket(String(ticket))
+                return reason
+              },
         )
-        // Stop was pressed for this TV while the session was made, or the queue was rebound
-        // to another profile since routing approved it: the session is not handed over.
-        const withheld =
-          ticket == null
-            ? null
-            : takeStartTicket(
-                ticket,
-                profileKey(
-                  plan.profileUuid,
-                  plan.profileName,
-                ),
-              )
-        if (withheld)
-          return context.json({ error: withheld }, 409)
         return context.json(plan)
       } catch (error) {
         // A refusal (the TV PIN's 423 among them) leaves the ticket for the retry.
