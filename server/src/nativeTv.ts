@@ -453,8 +453,8 @@ export function settingsFingerprint(
         ? {
             map: [...value.entries()]
               .map(([key, entry]) => [String(key), entry])
-              .sort(([a], [b]) =>
-                String(a).localeCompare(String(b)),
+              .sort(([left], [right]) =>
+                String(left).localeCompare(String(right)),
               ),
           }
         : value,
