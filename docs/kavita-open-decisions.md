@@ -22,12 +22,9 @@ queue can search & hold" — not a picker inside it. That part is settled and is
 layer implements. What the *control* is, is not.
 
 This is a "make this look better" task, which has a house procedure: mock it in HTML, serve it,
-let him choose, and only then build
-([runbook](../../agentic/docs/runbooks/ui-design-previews.md) ·
-[decision](../../agentic/docs/decisions/2026-07-25-preview-ui-changes-as-served-html.md)).
+let him choose, and only then build.
 
 **The mockup:** [`previews/2026-08-13-provider-blocks.html`](previews/2026-08-13-provider-blocks.html)
-· [render](previews/2026-08-13-provider-blocks.png)
 
 It covers the three states the brief asked for, plus the current state for comparison:
 
@@ -92,7 +89,7 @@ UI should already support repeating the block. So this build does exactly that:
 - **Storage takes N blocks now**, faithfully, including mixed ones — so supporting mixing later
   is an additive change rather than a migration.
 - **Runtime refuses to guess.** `resolveSingle()` in
-  [`server/src/providers/blocks.js`](../server/src/providers/blocks.js) *throws* on a mixed set,
+  [`server/src/providers/blocks.ts`](../server/src/providers/blocks.ts) *throws* on a mixed set,
   and the launcher answers `501` with a named reason. There is a test whose entire purpose is to
   fail if someone makes it return a provider instead
   (`e2e/provider-seam-test.mjs`, "a mixed set THROWS rather than silently picking a provider").

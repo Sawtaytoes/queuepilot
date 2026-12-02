@@ -94,9 +94,7 @@ rather than out of a multi-select control: each block stays homogeneous, and the
 - **The control type is UNRESOLVED and is not yours to just pick.** He withdrew the
   Listbox/Combobox call himself. This is a "make this look better" task, which has a house
   procedure: **mock it up in HTML, serve it over `devshare`, let him choose, and only then
-  build** — [`docs/runbooks/ui-design-previews.md`](../../agentic/docs/runbooks/ui-design-previews.md)
-  and [`2026-07-25-preview-ui-changes-as-served-html`](../../agentic/docs/decisions/2026-07-25-preview-ui-changes-as-served-html.md)
-  in the workspace root repo. Mock at least: one block vs three, how a block is added and removed,
+  build**. Mock at least: one block vs three, how a block is added and removed,
   and what the provider control looks like when there is only one provider installed. Whatever
   wins, it is not a native `<select>`
   ([`2026-08-07-plex-channels-pickers-are-listbox-not-native-select`](decisions/2026-08-07-plex-channels-pickers-are-listbox-not-native-select.md))

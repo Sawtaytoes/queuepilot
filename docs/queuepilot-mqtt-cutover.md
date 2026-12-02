@@ -92,9 +92,8 @@ continuing.
 
 ### 2. Migrate the Home Assistant consumers
 
-Both prefixes work now, so HA can move at its own pace, one automation at a time. The consumer
-inventory is in
-[`home-assistant/docs/2026-08-12-queuepilot-rename-ha-consumer-audit.md`](../../home-assistant/docs/2026-08-12-queuepilot-rename-ha-consumer-audit.md).
+Both prefixes work now, so HA can move at its own pace, one automation at a time. The Home
+Assistant consumers were audited separately.
 
 Two directions to keep straight:
 
@@ -236,7 +235,7 @@ its boot log still showed `[mqttd] rename bridge ON â€” also on plex-channels/â€
 
 ### Step 2 was already done, but the audit doc overstated it
 
-`home-assistant/docs/2026-08-12-queuepilot-rename-ha-consumer-audit.md` recorded all four
+The Home Assistant consumer audit recorded all four
 consumers as migrated on 2026-08-12. The live config was checked rather than trusted, and
 `/config/automations.yaml` still contained **3 `plex-channels/` hits and 2
 `plex_channels_status` hits**.
