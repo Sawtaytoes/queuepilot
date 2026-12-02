@@ -154,8 +154,14 @@ export function run(
 ): string | null {
   const target = adbTarget()
   if (!target || deviceOperationCancelled()) return null
-  const timeoutMs =
-    (timeoutSec == null ? ADB_TIMEOUT : timeoutSec) * 1000
+  // Whole milliseconds: spawnSync refuses a fractional timeout (ERR_OUT_OF_RANGE).
+  const timeoutMs = Math.max(
+    1,
+    Math.round(
+      (timeoutSec == null ? ADB_TIMEOUT : timeoutSec) *
+        1000,
+    ),
+  )
   const shown = shownArgs.join(" ")
   // adb, or the shell on the device, may echo the command in its error output, so each
   // argument the log hides is hidden there too, before the output is shortened.

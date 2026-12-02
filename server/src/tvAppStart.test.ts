@@ -24,6 +24,7 @@ const ctl = vi.hoisted(() => ({
   // The app never reaches the front, as on a slow cold launch.
   staysBehind: false,
   readMs: 0,
+  readTimeouts: [] as (number | null)[],
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
@@ -38,7 +39,8 @@ vi.mock("./adb.js", () => ({
     ctl.pressed.push(key)
     return true
   },
-  foregroundActivity: () => {
+  foregroundActivity: (timeoutSec: number | null) => {
+    ctl.readTimeouts.push(timeoutSec)
     // A read that takes this long, as a slow `dumpsys` does.
     if (ctl.readMs) vi.advanceTimersByTime(ctl.readMs)
     return ctl.foreground
@@ -156,6 +158,7 @@ beforeEach(() => {
   ctl.pressed = []
   ctl.staysBehind = false
   ctl.readMs = 0
+  ctl.readTimeouts = []
 })
 
 describe("which starts QueuePilot TV can take", () => {
@@ -446,6 +449,34 @@ describe("startInTvApp", () => {
         "holiday",
       ),
     ).toBe(false)
+  })
+  test("each read is bounded by the time left, and the reads stop at the deadline", async () => {
+    ctl.staysBehind = true
+    vi.useFakeTimers()
+    try {
+      ctl.readMs = 300
+      const started = Date.now()
+      let ended = 0
+      const pending = startInTvApp("holiday").then(
+        (result) => {
+          ended = Date.now()
+          return result
+        },
+      )
+      await vi.advanceTimersByTimeAsync(6000)
+      expect((await pending).ok).toBe(false)
+      // At most the one read that the deadline cut short runs past five seconds.
+      expect(ended - started).toBeLessThanOrEqual(5300)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(ctl.readTimeouts.length).toBeGreaterThan(1)
+    let left = 5
+    for (const timeout of ctl.readTimeouts) {
+      expect(timeout).toBeGreaterThan(0)
+      expect(timeout).toBeLessThanOrEqual(left)
+      left = Number(timeout)
+    }
   })
   test("a start the TV already took counts as started though the app was not seen in front", async () => {
     ctl.staysBehind = true
