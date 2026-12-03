@@ -34,9 +34,9 @@ const requireClient = createRequire(
   new URL("../server/node_modules/", import.meta.url)
     .pathname,
 )
-const Aedes = requireBroker(
-  "aedes",
-) as new () => AedesBroker
+const { Aedes } = requireBroker("aedes") as {
+  Aedes: { createBroker: () => Promise<AedesBroker> }
+}
 const mqtt = requireClient("mqtt") as {
   connect(opts: unknown): FakeMqttClient
 }
@@ -272,12 +272,12 @@ const nowPlayingFor = (set: string, state = "playing") => ({
   ...(NOW_BY_SET[set] || NOW_FALLBACK),
 })
 
-export function startFakeMqtt({
+export async function startFakeMqtt({
   port = PORT,
 }: {
   port?: number
 } = {}): Promise<FakeMqtt> {
-  const aedes = new Aedes()
+  const aedes = await Aedes.createBroker()
   const server = net.createServer(aedes.handle)
   // Every command payload the responder receives, for harness assertions (e.g. that a
   // preview/start carries the selected profile).
