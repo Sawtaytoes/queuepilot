@@ -437,26 +437,12 @@ const sleep = (ms: number): Promise<void> =>
   })
 
 /**
- * One QueuePilot TV start attempt.
- *
- * `isBeforePlayback` is set only when the attempt returned before the start
- * intent. A wakeup key turns the display on and does not replace playback.
- * After `am start` has been sent, a failure leaves the flag off: the activity
- * may already have replaced what was playing.
- */
-export interface TvAppStartResult {
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
-  ok: boolean
-  error?: string
-  isBeforePlayback?: true
-}
-
-/**
  * Wake the Shield and send the start intent. Resolves once QueuePilot TV is in front.
  *
  * CLEAR_TOP with SINGLE_TOP hands the intent to the running activity (`onNewIntent`) instead of
  * stacking a second one, so a queue already playing in the app is replaced the same way a
- * person starting another queue replaces it.
+ * person starting another queue replaces it. Notify the caller immediately before sending
+ * the intent, when it can no longer assume the previous sitting will continue.
  */
 export async function startInTvApp(
   setName: string,
@@ -465,44 +451,38 @@ export async function startInTvApp(
   startMark: number = stopSequence,
   // The profile routing approved (`TvAppRoute.profileKey`); the ticket is bound to it.
   profileKey: string | null = null,
-): Promise<TvAppStartResult> {
-  const failedBeforePlayback = (
-    error: string,
-  ): TvAppStartResult => ({
-    ok: false,
-    error,
-    isBeforePlayback: true,
-  })
+  onPlaybackChange?: () => void,
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
+): Promise<{ ok: boolean; error?: string }> {
   if (!SAFE_QUEUE_ID.test(setName))
-    return failedBeforePlayback(
-      "the queue id cannot be sent",
-    )
+    return {
+      ok: false,
+      error: "the queue id cannot be sent",
+    }
   const target = adbTarget()
   const isStopped = (): boolean =>
     isStoppedSince(target, startMark)
   const isCancelledOrStopped = (): boolean =>
     isCancelled() || isStopped()
-  const stoppedResult = (
-    isBeforePlayback?: true,
-  ): TvAppStartResult => ({
+  const stoppedResult = () => ({
     ok: false,
     error: isStopped()
       ? "the start was stopped"
       : "the start was cancelled",
-    ...(isBeforePlayback ? { isBeforePlayback } : {}),
   })
   // Stopped during the routing check (a Power Off among them): the Shield is not woken.
-  if (isCancelledOrStopped()) return stoppedResult(true)
+  if (isCancelledOrStopped()) return stoppedResult()
   if (!adb.connect())
-    return failedBeforePlayback(
-      `cannot reach ${adbTarget()} over adb`,
-    )
+    return {
+      ok: false,
+      error: `cannot reach ${adbTarget()} over adb`,
+    }
   if (adb.isAwake() !== true) {
     await adb.press("KEYCODE_WAKEUP")
     await sleep(1000)
   }
   // A start replaced, cancelled, or stopped during the wake must not open the queue on the TV.
-  if (isCancelledOrStopped()) return stoppedResult(true)
+  if (isCancelledOrStopped()) return stoppedResult()
   const ticket = issueStartTicket(
     setName,
     isCancelled,
@@ -533,6 +513,7 @@ export async function startInTvApp(
     "--activity-single-top",
   ]
   // A failed command is logged; the ticket stays usable for ten minutes, so the log never shows it.
+  onPlaybackChange?.()
   const out = adb.run(
     command(ticket),
     null,

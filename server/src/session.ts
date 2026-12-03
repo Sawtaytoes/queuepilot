@@ -246,6 +246,7 @@ function cancelFlag(): Required<CancelFlag> {
 
 // Only one start in flight; a newer start cancels the prior.
 let _activeCancel: CancelFlag | null = null
+let preparationId = 0
 
 function lastPlayedFromItem(
   item: PlayItem | null | undefined,
@@ -264,21 +265,20 @@ function lastPlayedFromItem(
   }
 }
 
-/** Whether this start has yet to send a command that can change playback. */
-interface PlaybackBoundary {
-  isBeforePlayback: boolean
-}
+type BeginPlaybackChange = () => void
 
 /** Best-effort: bring Plex forward over ADB. Never force-stops; see `ensurePlexOpen`. */
 async function openPlex(
-  playbackBoundary: PlaybackBoundary,
+  cancel: CancelFlag,
+  beginPlaybackChange: BeginPlaybackChange,
 ): Promise<void> {
   if (!ADB_ENABLED) return
-  // The call can replace the app on screen. A failure after this is not a
-  // verified pre-playback failure, even when Plex does not come forward.
-  playbackBoundary.isBeforePlayback = false
+  beginPlaybackChange()
   try {
-    await adb.ensurePlexOpen()
+    await withCancellation(
+      () => isCancelled(cancel),
+      () => adb.ensurePlexOpen(),
+    )
   } catch (error) {
     console.log(
       `[session] ensurePlexOpen: ${errMessage(error)}`,
@@ -308,7 +308,7 @@ async function startInQueuePilotTv(
   target: Device | null,
   // `tvAppStart.stopMark()` from before the routing check.
   stopMark: number,
-  playbackBoundary: PlaybackBoundary,
+  beginPlaybackChange: BeginPlaybackChange,
 ): Promise<SessionResult> {
   const label = cfg.label || setName
   console.log(
@@ -316,27 +316,18 @@ async function startInQueuePilotTv(
   )
   // Published before the dispatch: a Stop with no target during the wake or the foreground
   // wait resolves to this player, not the one the last sitting played on.
-  SESSION.device = target
   _publishState({
     awaiting: "queuepilot-tv",
     ...SESSION.asDict(),
+    deviceId: target?.id ?? null,
   })
-  let started: tvAppStart.TvAppStartResult
-  try {
-    started = await tvAppStart.startInTvApp(
-      setName,
-      isSuperseded,
-      stopMark,
-      profileKey,
-    )
-  } catch (error) {
-    // A throw is not a verified pre-playback return. The intent may already
-    // have been sent, so the sitting on screen is not put back.
-    playbackBoundary.isBeforePlayback = false
-    throw error
-  }
-  if (started.isBeforePlayback !== true)
-    playbackBoundary.isBeforePlayback = false
+  const started = await tvAppStart.startInTvApp(
+    setName,
+    isSuperseded,
+    stopMark,
+    profileKey,
+    beginPlaybackChange,
+  )
   if (isSuperseded()) return { cancelled: true }
   if (!started.ok) {
     _publishState({
@@ -345,23 +336,7 @@ async function startInQueuePilotTv(
     })
     return { error: "queuepilot tv start" }
   }
-  resume.disarm()
-  section.disarm()
-  section.forgetBoundaries()
-  Object.assign(SESSION, {
-    // Kept: the state names the player, so the web app's controls and a power-off reach the
-    // TV that plays the queue, also when it is not the default one.
-    device: target,
-    kind: null,
-    set: null,
-    profile: null,
-    queue: [],
-    cursor: 0,
-    userUuid: null,
-    playQueueID: null,
-    queuedTotal: 0,
-    target: null,
-  })
+  SESSION.device = target
   const playback: HandoffResult = {
     isDispatched: true,
     app: "queuepilot-tv",
@@ -375,22 +350,11 @@ async function startInQueuePilotTv(
  * Start a session from an MQTT/API payload.
  */
 async function startSessionOnDevice(
-  payload: SessionStartPayload = {},
-  opts: { cancel?: CancelFlag } = {},
-  playbackBoundary: PlaybackBoundary,
+  payload: SessionStartPayload,
+  cancel: CancelFlag,
+  isSuperseded: () => boolean,
+  beginPlaybackChange: BeginPlaybackChange,
 ): Promise<SessionResult> {
-  // `defined` rather than `.set?.()`: a flag without `set` is a caller error and threw here
-  // before, and swallowing it would leave the previous start running.
-  if (_activeCancel)
-    defined(
-      _activeCancel.set,
-      "the cancel flag's set()",
-    ).call(_activeCancel)
-  const cancel = opts.cancel || cancelFlag()
-  _activeCancel = cancel
-  const isSuperseded = (): boolean =>
-    isCancelled(cancel) || deviceOperationCancelled()
-
   if (isSuperseded()) return { cancelled: true }
   let setName: string | null = payload.set || "auto"
   const cardProfile = payload.profile || null
@@ -411,7 +375,7 @@ async function startSessionOnDevice(
   // Plex comes forward before anything else on the auto path, which reads its signed-in
   // profile. A named queue decides its app first (below): it may play in QueuePilot TV.
   if (isAuto) {
-    await openPlex(playbackBoundary)
+    await openPlex(cancel, beginPlaybackChange)
     if (isSuperseded()) return { cancelled: true }
   }
 
@@ -441,7 +405,7 @@ async function startSessionOnDevice(
         cancel,
         match: null,
       }))
-    if (isCancelled(cancel)) return { cancelled: true }
+    if (isSuperseded()) return { cancelled: true }
     if (!title) {
       _publishState({
         error:
@@ -567,13 +531,13 @@ async function startSessionOnDevice(
           isSuperseded,
           target,
           stopMark,
-          playbackBoundary,
+          beginPlaybackChange,
         )
       console.log(
         `[session] ${setName}: playing in Plex (${route.reason})`,
       )
     }
-    await openPlex(playbackBoundary)
+    await openPlex(cancel, beginPlaybackChange)
     if (isSuperseded()) return { cancelled: true }
     // The queue as saved now: it may have been disabled, enabled, or given another profile
     // while the Shield woke.
@@ -608,9 +572,10 @@ async function startSessionOnDevice(
       cancel,
       match: required,
     })
-    if (isCancelled(cancel)) return { cancelled: true }
+    if (isSuperseded()) return { cancelled: true }
     if (!title) {
       const [, why] = await switchP
+      if (isSuperseded()) return { cancelled: true }
       if (why)
         console.log(
           `[session] gate failed for '${required}' (${why})`,
@@ -650,15 +615,12 @@ async function startSessionOnDevice(
   if (isSuperseded()) return { cancelled: true }
   // Product kind on the session / retained state — never the legacy wire spellings.
   const kind = wireKindForSet(cfg)
-  SESSION.device =
+  const device =
     typeof payload.target === "object"
       ? (payload.target ?? null)
       : null
-  SESSION.kind = kind
-  SESSION.set = setName
-  SESSION.profile = profileTitle
-  SESSION.cursor = 0
-  SESSION.userUuid = binding.user_uuid || null
+  const userUuid = binding.user_uuid || null
+  let lastMovieRk = SESSION.lastMovieRk
   let resumeMs = 0
   let playItems: PlayItem[] = []
   // Priority entries that LED this lineup on a once-per-window lead. Stamped only after the
@@ -767,9 +729,8 @@ async function startSessionOnDevice(
     // `ratingKey` is `string | number` on a Plex item and absent on a Kavita one, while
     // `lastMovieRk` and `BucketsContext.lastMovieRk` are `string | null`. Assigned verbatim,
     // as before — the cast records the mismatch rather than coercing it away.
-    SESSION.lastMovieRk = (
-      playItems[0] as Partial<PlexPlayItem>
-    ).ratingKey as unknown as string
+    lastMovieRk = (playItems[0] as Partial<PlexPlayItem>)
+      .ratingKey as unknown as string
     _publishLastPlayed(lastPlayedFromItem(playItems[0]))
   } else {
     if (!res.play?.length) {
@@ -812,7 +773,7 @@ async function startSessionOnDevice(
           baselineAccess.set(
             it.plexServer,
             plexServerAccessForProfile(
-              SESSION.userUuid,
+              userUuid,
               it.plexServer,
             ),
           )
@@ -846,7 +807,7 @@ async function startSessionOnDevice(
   // `'undefined'` for a Kavita item and `season`/`episode` are simply absent. Left exactly as
   // it was — the pull path does not reach `startSession`, so this stays unreachable.
   if (isSuperseded()) return { cancelled: true }
-  SESSION.queue = playItems.map((item) => {
+  const lineup = playItems.map((item): SessionQueueItem => {
     const it = item as Partial<PlexPlayItem>
     return {
       ratingKey: String(it.ratingKey),
@@ -869,21 +830,7 @@ async function startSessionOnDevice(
     }
   })
 
-  // A scan STARTS a sitting, so the running total restarts with it — a top-up adds to this,
-  // and a finite playback length is met when it reaches the target.
-  SESSION.queuedTotal = SESSION.queue.length
-  SESSION.target = playbackLength(cfg)
-
-  const ratingKeys = SESSION.queue.map(
-    (queueItem) => queueItem.ratingKey,
-  )
-  // LATENT BUG (types.ts `SessionStartPayload.target`): this is EITHER a resolved device (the
-  // MQTT path, where mqttd.js swapped the id for the announced entry) OR a bare registry-id
-  // string (any caller that skips mqttd), and playback/driver read `.uri`/`.mode`/`.name` off
-  // it either way. The union is the honest type; resolving it here would be the fix, and the
-  // fix is a behaviour change.
-  const device: string | Device | null =
-    payload.target || null
+  const ratingKeys = lineup.map((item) => item.ratingKey)
 
   // PLAYING A SECTION IS A PROVIDER CAPABILITY, and this is the guard. Only Plex can serve one
   // — a section is a seek plus a stop on a timeline this app can command, and every other
@@ -904,18 +851,15 @@ async function startSessionOnDevice(
     hasSectionPlayback: isSectionPlaybackSupported,
   })
 
-  // Arm resume-on-advance for THIS lineup before playing: playMedia resumes only the head, so
-  // every other episode needs a seek once the player reaches it. Re-arming replaces any plan
-  // left over from the previous scan.
+  // playMedia resumes only the head, so later episodes need a seek once the player
+  // reaches them. Prepare the plans here and arm them after the handoff succeeds.
   //
   // Two plans, ONE watcher (see `section.ts`). The section plan is keyed by playQueue INDEX
   // because one queue can hold the same file twice; the resume plan stays keyed by ratingKey,
   // which is all an inferred marker has ever needed.
   //
   // `ResumeCandidate` is an index-signature shape, which an interface is never implicitly
-  // assignable to — the cast is that rule. `device` is the `SessionStartPayload.target` union
-  // noted above: resume/playback/driver all read `.uri`/`.mode`/`.name` off it, and a string
-  // id reaching them is the latent bug, not something to normalise here.
+  // assignable to — the cast is that rule.
   const plan = RESUME_ON_ADVANCE
     ? resume.resumePlan(
         playItems as resume.ResumeCandidate[],
@@ -940,22 +884,99 @@ async function startSessionOnDevice(
   let client: playback.ClientTarget | null = null
   if (plan.size || sections.size) {
     try {
-      client = await playback.findClient(
-        device as Device | null,
-      )
+      client = await playback.findClient(device)
     } catch {
       client = null
     }
   }
   if (isSuperseded()) return { cancelled: true }
+  const setLabel = cfg.label || setName
+
+  // materialize -> handoff. Both return a DESCRIPTOR of how to start this; neither performs
+  // playback itself. On Plex that is a playQueue pushed at the Shield; on a pull provider it
+  // is a URL to open. Collapsing them into one play() would hard-code the push model.
+  // NOT awaited — as it never was. `materialize()` is SYNC on Plex (it returns a descriptor)
+  // and ASYNC on Kavita (it builds a Reading List), so on a PULL provider this hands `handoff`
+  // a Promise instead of an artifact. Unreachable today for the same reason the `PlayItem`
+  // mismatch is (the pull path never reaches `startSession`); adding an `await` here is a
+  // behaviour change on the push path, so the cast records the gap instead.
+  const artifact = provider.materialize(playItems, {
+    offset: resumeMs,
+    setName,
+    setLabel,
+    binding,
+  }) as ProviderArtifact
+
+  // `cancelled` is a PUSH-result field (a pull handoff has no device to cancel), so the read
+  // below is total over both members of `HandoffResult` without widening either.
+  if (isSuperseded()) return { cancelled: true }
+  // The moment of DISPATCH, taken before the handoff rather than when it returns, so a
+  // pending lead that a later scan settles is stamped as of the dispatch it names.
+  const dispatchedAt = new Date()
+  const isFsmUsed = PLAYBACK_FSM
+  if (!isFsmUsed && required && ADB_ENABLED) {
+    // Legacy: join the ADB switch before playing.
+    try {
+      await adb.switchTo(required, cancel, null)
+    } catch (error) {
+      console.log(
+        `[session] adb switch: ${errMessage(error)}`,
+      )
+    }
+  }
+  if (isSuperseded()) return { cancelled: true }
+  // The provider can send playMedia even with ADB disabled. Its failure cannot prove
+  // that playback stayed intact, so retire the old sitting before entering the handoff.
+  beginPlaybackChange()
+  const result = await withCancellation(
+    () => isCancelled(cancel),
+    () =>
+      provider.handoff(artifact, {
+        isFsmUsed,
+        device,
+        ...(isFsmUsed
+          ? { requiredProfile: required, cancel, setLabel }
+          : {}),
+      }),
+  )
+
+  if (isSuperseded()) return { cancelled: true }
+  if (result && "cancelled" in result && result.cancelled)
+    return result
+  if (result?.error) {
+    _publishState({
+      error: result.error,
+      playback: result,
+      ...SESSION.asDict(),
+    })
+    return result
+  }
+  // Remember the queue we just pushed, so `topup` extends THIS one. Read off the handoff
+  // result because that is where it is created; a pull provider has no playQueue and leaves
+  // it null, which is exactly what topup's Plex branch checks for.
+  const playQueueID =
+    (result as { playQueueID?: number | string | null })
+      .playQueueID ?? null
+  Object.assign(SESSION, {
+    device,
+    kind,
+    set: setName,
+    profile: profileTitle,
+    queue: lineup,
+    cursor: 0,
+    lastMovieRk,
+    userUuid,
+    playQueueID,
+    queuedTotal: lineup.length,
+    target: playbackLength(cfg),
+  })
   resume.arm({
     plan,
-    device: device as Device | null,
+    device,
     setName,
     client,
   })
   section.arm({ plan: sections, setName })
-  section.forgetBoundaries() // a new sitting never inherits the last one's stop-and-advance
   if (plan.size) {
     console.log(
       `[resume] armed ${plan.size} queued episode(s) to resume on advance: ` +
@@ -984,28 +1005,28 @@ async function startSessionOnDevice(
     resume.startWatch({
       fetchSession: () =>
         playback.currentSession({
-          device: device as Device | null,
+          device,
           client,
-          playQueueID: SESSION.playQueueID,
-          userUuid: SESSION.userUuid,
+          playQueueID,
+          userUuid,
         }),
       seek: (ms: number) =>
         playback.seekTo(ms, {
-          device: device as Device | null,
+          device,
           client,
           setName,
-          userUuid: SESSION.userUuid,
-          playQueueID: SESSION.playQueueID,
+          userUuid,
+          playQueueID,
         }),
-      // WHICH OCCURRENCE is playing. Read lazily off the session because the playQueue does
-      // not exist yet — `handoff()` below is what creates it — and called by the watcher only
-      // when two pending windows name the same file, which is the only case it can settle.
+      // Only repeated files need the live queue's selected offset.
       fetchPlace: async () => {
-        const pqId = SESSION.playQueueID
-        if (pqId == null) return null
-        const live = await playback.readPlayQueue(pqId, {
-          token: tok,
-        })
+        if (playQueueID == null) return null
+        const live = await playback.readPlayQueue(
+          playQueueID,
+          {
+            token: tok,
+          },
+        )
         return live
           ? {
               index: live.selectedOffset,
@@ -1015,8 +1036,7 @@ async function startSessionOnDevice(
       },
       // The stop-at. Companion `skipNext`, NOT `advanceSession()` — that rebuilds the whole
       // playQueue and restarts playback, which `topup.ts` names as the thing to avoid.
-      advance: () =>
-        playback.transport("next", device as Device | null),
+      advance: () => playback.transport("next", device),
       // The now-playing wake-up. resume.js takes a subscriber rather than importing mqttc
       // itself, which is the same seam `fetchSession`/`seek` use: the watcher stays
       // drivable without a broker, a player or Plex.
@@ -1038,77 +1058,8 @@ async function startSessionOnDevice(
           }
         : null,
     })
-  } else {
-    resume.disarm()
-    section.disarm()
   }
-  const setLabel = cfg.label || setName
-
-  // materialize -> handoff. Both return a DESCRIPTOR of how to start this; neither performs
-  // playback itself. On Plex that is a playQueue pushed at the Shield; on a pull provider it
-  // is a URL to open. Collapsing them into one play() would hard-code the push model.
-  // NOT awaited — as it never was. `materialize()` is SYNC on Plex (it returns a descriptor)
-  // and ASYNC on Kavita (it builds a Reading List), so on a PULL provider this hands `handoff`
-  // a Promise instead of an artifact. Unreachable today for the same reason the `PlayItem`
-  // mismatch is (the pull path never reaches `startSession`); adding an `await` here is a
-  // behaviour change on the push path, so the cast records the gap instead.
-  const artifact = provider.materialize(playItems, {
-    offset: resumeMs,
-    setName,
-    setLabel,
-    binding,
-  }) as ProviderArtifact
-
-  // `cancelled` is a PUSH-result field (a pull handoff has no device to cancel), so the read
-  // below is total over both members of `HandoffResult` without widening either.
-  if (isSuperseded()) return { cancelled: true }
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- one arm of a result whose other arm is the MQTT `playback` payload
-  let result: HandoffResult & { cancelled?: boolean }
-  // The moment of DISPATCH, taken before the handoff rather than when it returns, so a
-  // pending lead that a later scan settles is stamped as of the dispatch it names.
-  const dispatchedAt = new Date()
-  if (PLAYBACK_FSM) {
-    result = await provider.handoff(artifact, {
-      isFsmUsed: true,
-      requiredProfile: required,
-      device: device as Device | null,
-      cancel,
-      setLabel,
-    })
-  } else {
-    // Legacy: join ADB switch then play
-    if (required && ADB_ENABLED) {
-      try {
-        await adb.switchTo(required, cancel, null)
-      } catch (error) {
-        console.log(
-          `[session] adb switch: ${errMessage(error)}`,
-        )
-      }
-    }
-    if (isCancelled(cancel)) return { cancelled: true }
-    result = await provider.handoff(artifact, {
-      isFsmUsed: false,
-      device: device as Device | null,
-    })
-  }
-
-  if (isSuperseded()) return { cancelled: true }
-  if (result?.cancelled) return result
-  if (result?.error) {
-    _publishState({
-      error: result.error,
-      playback: result,
-      ...SESSION.asDict(),
-    })
-    return result
-  }
-  // Remember the queue we just pushed, so `topup` extends THIS one. Read off the handoff
-  // result because that is where it is created; a pull provider has no playQueue and leaves
-  // it null, which is exactly what topup's Plex branch checks for.
-  SESSION.playQueueID =
-    (result as { playQueueID?: number | string | null })
-      .playQueueID ?? null
+  _publishState({ playback: result, ...SESSION.asDict() })
   // The handoff succeeded. Every earlier `return` above this line is a sitting that did NOT
   // play — a profile gate that never opened, a cancel, a Plex error — and none of them may
   // consume a window. Neither may this one yet: Plex accepting a playQueue is not evidence
@@ -1122,8 +1073,6 @@ async function startSessionOnDevice(
     ledItems,
     dispatchedAt,
   )
-  if (isSuperseded()) return { cancelled: true }
-  _publishState({ playback: result, ...SESSION.asDict() })
   return {
     ok: true,
     playback: result,
@@ -1187,37 +1136,28 @@ export function startSession(
         error: `unknown device '${String(payload.target)}'`,
       })
   }
-  invalidateDeviceOperations()
-  resume.stopWatch()
-  const sittingId = ++SESSION.sittingId
+  const cancel = opts.cancel || cancelFlag()
+  const previous = _activeCancel
+  const preparation = ++preparationId
   SESSION.isPreparing = true
   _preparationError = undefined
-  // The sitting already published. Taken before this start changes it.
-  const keptSitting = {
-    device: SESSION.device,
-    kind: SESSION.kind,
-    set: SESSION.set,
-    profile: SESSION.profile,
-    queue: SESSION.queue.slice(),
-    cursor: SESSION.cursor,
-    userUuid: SESSION.userUuid,
-    playQueueID: SESSION.playQueueID,
-    queuedTotal: SESSION.queuedTotal,
-    target: SESSION.target,
-  }
-  // Stays true until Plex is brought forward or the TV start intent is sent.
-  // A wakeup key and the read-only routing checks do not clear it.
-  const playbackBoundary: PlaybackBoundary = {
-    isBeforePlayback: true,
-  }
-  const settleFailedPreparation = (): void => {
-    if (SESSION.sittingId !== sittingId) return
-    if (playbackBoundary.isBeforePlayback) {
-      Object.assign(SESSION, keptSitting)
-      return
-    }
+  const isCurrent = (): boolean =>
+    preparationId === preparation
+  const isSuperseded = (): boolean =>
+    !isCurrent() ||
+    isCancelled(cancel) ||
+    deviceOperationCancelled()
+  let hasRetiredSitting = false
+  const beginPlaybackChange = (): void => {
+    if (hasRetiredSitting) return
+    hasRetiredSitting = true
+    invalidateDeviceOperations({
+      isCurrentOperationKept: true,
+    })
+    SESSION.sittingId += 1
     resume.disarm()
     section.disarm()
+    section.forgetBoundaries()
     Object.assign(SESSION, {
       device: null,
       kind: null,
@@ -1235,16 +1175,20 @@ export function startSession(
     device,
     async () => {
       try {
+        // Cancel the previous attempt even if it is still in a read-only preflight.
+        if (previous)
+          defined(
+            previous.set,
+            "the cancel flag's set()",
+          ).call(previous)
+        _activeCancel = cancel
         const result = await startSessionOnDevice(
           { ...payload, target: device },
-          opts,
-          playbackBoundary,
+          cancel,
+          isSuperseded,
+          beginPlaybackChange,
         )
-        if (
-          SESSION.sittingId === sittingId &&
-          !("ok" in result && result.ok)
-        ) {
-          settleFailedPreparation()
+        if (isCurrent() && !("ok" in result && result.ok)) {
           _publishState({
             ...("error" in result
               ? { error: _preparationError ?? result.error }
@@ -1254,11 +1198,10 @@ export function startSession(
         }
         return result
       } catch (error) {
-        settleFailedPreparation()
+        if (!isCurrent()) return { cancelled: true }
         throw error
       } finally {
-        if (SESSION.sittingId === sittingId)
-          SESSION.isPreparing = false
+        if (isCurrent()) SESSION.isPreparing = false
       }
     },
     true,
