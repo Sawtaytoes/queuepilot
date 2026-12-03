@@ -200,9 +200,15 @@ const requireClient = createRequire(
   new URL("../server/node_modules/", import.meta.url)
     .pathname,
 )
-const Aedes = requireBroker("aedes")
+const { Aedes } = requireBroker("aedes") as {
+  Aedes: {
+    createBroker: () => Promise<
+      import("./fake-mqtt.js").AedesBroker
+    >
+  }
+}
 const mqtt = requireClient("mqtt")
-const aedes = new Aedes()
+const aedes = await Aedes.createBroker()
 const broker = net.createServer(aedes.handle)
 const MQTT_PORT = 21883
 await new Promise<void>((resolve) =>

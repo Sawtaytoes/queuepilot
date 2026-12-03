@@ -44,9 +44,9 @@ const requireClient = createRequire(
     .pathname,
 )
 
-const Aedes = requireBroker(
-  "aedes",
-) as new () => AedesBroker
+const { Aedes } = requireBroker("aedes") as {
+  Aedes: { createBroker: () => Promise<AedesBroker> }
+}
 const mqtt = requireClient("mqtt") as {
   connect(url: string): {
     on(event: "connect", handler: () => void): void
@@ -95,7 +95,7 @@ process.env.MQTT_PORT = String(PORT)
 delete process.env.MQTT_USER
 delete process.env.MQTT_PASS
 
-const broker = new Aedes()
+const broker = await Aedes.createBroker()
 const subscribed: string[] = []
 broker.on("subscribe", (subs: { topic: string }[]) => {
   for (const one of subs) subscribed.push(one.topic)

@@ -82,9 +82,9 @@ const requireClient = createRequire(
     .pathname,
 )
 
-const Aedes = requireBroker(
-  "aedes",
-) as new () => AedesBroker
+const { Aedes } = requireBroker("aedes") as {
+  Aedes: { createBroker: () => Promise<AedesBroker> }
+}
 const mqtt = requireClient("mqtt") as {
   connect(opts: unknown): MqttHandle
 }
@@ -317,7 +317,7 @@ function sensorState(
 async function main(): Promise<void> {
   // ---- the broker -------------------------------------------------------------------- //
 
-  const aedes = new Aedes()
+  const aedes = await Aedes.createBroker()
 
   const broker = net.createServer(aedes.handle)
   /** Every topic the app under test subscribed to, recorded at the broker. */
