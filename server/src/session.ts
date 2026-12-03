@@ -264,9 +264,19 @@ function lastPlayedFromItem(
   }
 }
 
+/** Whether this start has yet to send a command that can change playback. */
+interface PlaybackBoundary {
+  isBeforePlayback: boolean
+}
+
 /** Best-effort: bring Plex forward over ADB. Never force-stops; see `ensurePlexOpen`. */
-async function openPlex(): Promise<void> {
+async function openPlex(
+  playbackBoundary: PlaybackBoundary,
+): Promise<void> {
   if (!ADB_ENABLED) return
+  // The call can replace the app on screen. A failure after this is not a
+  // verified pre-playback failure, even when Plex does not come forward.
+  playbackBoundary.isBeforePlayback = false
   try {
     await adb.ensurePlexOpen()
   } catch (error) {
@@ -298,6 +308,7 @@ async function startInQueuePilotTv(
   target: Device | null,
   // `tvAppStart.stopMark()` from before the routing check.
   stopMark: number,
+  playbackBoundary: PlaybackBoundary,
 ): Promise<SessionResult> {
   const label = cfg.label || setName
   console.log(
@@ -310,12 +321,22 @@ async function startInQueuePilotTv(
     awaiting: "queuepilot-tv",
     ...SESSION.asDict(),
   })
-  const started = await tvAppStart.startInTvApp(
-    setName,
-    isSuperseded,
-    stopMark,
-    profileKey,
-  )
+  let started: tvAppStart.TvAppStartResult
+  try {
+    started = await tvAppStart.startInTvApp(
+      setName,
+      isSuperseded,
+      stopMark,
+      profileKey,
+    )
+  } catch (error) {
+    // A throw is not a verified pre-playback return. The intent may already
+    // have been sent, so the sitting on screen is not put back.
+    playbackBoundary.isBeforePlayback = false
+    throw error
+  }
+  if (started.isBeforePlayback !== true)
+    playbackBoundary.isBeforePlayback = false
   if (isSuperseded()) return { cancelled: true }
   if (!started.ok) {
     _publishState({
@@ -356,6 +377,7 @@ async function startInQueuePilotTv(
 async function startSessionOnDevice(
   payload: SessionStartPayload = {},
   opts: { cancel?: CancelFlag } = {},
+  playbackBoundary: PlaybackBoundary,
 ): Promise<SessionResult> {
   // `defined` rather than `.set?.()`: a flag without `set` is a caller error and threw here
   // before, and swallowing it would leave the previous start running.
@@ -389,7 +411,7 @@ async function startSessionOnDevice(
   // Plex comes forward before anything else on the auto path, which reads its signed-in
   // profile. A named queue decides its app first (below): it may play in QueuePilot TV.
   if (isAuto) {
-    await openPlex()
+    await openPlex(playbackBoundary)
     if (isSuperseded()) return { cancelled: true }
   }
 
@@ -545,12 +567,13 @@ async function startSessionOnDevice(
           isSuperseded,
           target,
           stopMark,
+          playbackBoundary,
         )
       console.log(
         `[session] ${setName}: playing in Plex (${route.reason})`,
       )
     }
-    await openPlex()
+    await openPlex(playbackBoundary)
     if (isSuperseded()) return { cancelled: true }
     // The queue as saved now: it may have been disabled, enabled, or given another profile
     // while the Shield woke.
@@ -1169,8 +1192,30 @@ export function startSession(
   const sittingId = ++SESSION.sittingId
   SESSION.isPreparing = true
   _preparationError = undefined
-  const clearFailedPreparation = (): void => {
+  // The sitting already published. Taken before this start changes it.
+  const keptSitting = {
+    device: SESSION.device,
+    kind: SESSION.kind,
+    set: SESSION.set,
+    profile: SESSION.profile,
+    queue: SESSION.queue.slice(),
+    cursor: SESSION.cursor,
+    userUuid: SESSION.userUuid,
+    playQueueID: SESSION.playQueueID,
+    queuedTotal: SESSION.queuedTotal,
+    target: SESSION.target,
+  }
+  // Stays true until Plex is brought forward or the TV start intent is sent.
+  // A wakeup key and the read-only routing checks do not clear it.
+  const playbackBoundary: PlaybackBoundary = {
+    isBeforePlayback: true,
+  }
+  const settleFailedPreparation = (): void => {
     if (SESSION.sittingId !== sittingId) return
+    if (playbackBoundary.isBeforePlayback) {
+      Object.assign(SESSION, keptSitting)
+      return
+    }
     resume.disarm()
     section.disarm()
     Object.assign(SESSION, {
@@ -1193,12 +1238,13 @@ export function startSession(
         const result = await startSessionOnDevice(
           { ...payload, target: device },
           opts,
+          playbackBoundary,
         )
         if (
           SESSION.sittingId === sittingId &&
           !("ok" in result && result.ok)
         ) {
-          clearFailedPreparation()
+          settleFailedPreparation()
           _publishState({
             ...("error" in result
               ? { error: _preparationError ?? result.error }
@@ -1208,7 +1254,7 @@ export function startSession(
         }
         return result
       } catch (error) {
-        clearFailedPreparation()
+        settleFailedPreparation()
         throw error
       } finally {
         if (SESSION.sittingId === sittingId)

@@ -549,14 +549,33 @@ describe("startInTvApp", () => {
       () => isCancelled,
     )
     isCancelled = true
-    expect((await pending).ok).toBe(false)
+    expect(await pending).toEqual({
+      ok: false,
+      error: "the start was cancelled",
+      isBeforePlayback: true,
+    })
     expect(ctl.pressed).toEqual(["KEYCODE_WAKEUP"])
     expect(
       ctl.calls.some((args) => args.includes("am")),
     ).toBe(false)
   })
   test("never sends an id a shell would read", async () => {
-    expect((await startInTvApp("a$(x)")).ok).toBe(false)
+    expect(await startInTvApp("a$(x)")).toEqual({
+      ok: false,
+      error: "the queue id cannot be sent",
+      isBeforePlayback: true,
+    })
+    expect(ctl.calls).toEqual([])
+    expect(ctl.pressed).toEqual([])
+  })
+  test("an unreachable Shield fails before any playback command", async () => {
+    ctl.connected = false
+    expect(await startInTvApp("holiday")).toEqual({
+      ok: false,
+      error: "cannot reach 192.0.2.30:5555 over adb",
+      isBeforePlayback: true,
+    })
+    expect(ctl.pressed).toEqual([])
     expect(ctl.calls).toEqual([])
   })
   test("a start the TV never took is withdrawn when the app does not come to the front", async () => {
@@ -631,6 +650,7 @@ describe("startInTvApp", () => {
     expect(await pending).toEqual({
       ok: false,
       error: "the start was stopped",
+      isBeforePlayback: true,
     })
     expect(
       ctl.calls.some((args) => args.includes("am")),
@@ -706,7 +726,11 @@ describe("startInTvApp", () => {
     stopPendingStarts(null)
     expect(
       await startInTvApp("holiday", () => false, mark),
-    ).toEqual({ ok: false, error: "the start was stopped" })
+    ).toEqual({
+      ok: false,
+      error: "the start was stopped",
+      isBeforePlayback: true,
+    })
     expect(
       ctl.calls.some((args) => args.includes("am")),
     ).toBe(false)
@@ -717,7 +741,11 @@ describe("startInTvApp", () => {
     stopPendingStarts(null)
     expect(
       await startInTvApp("holiday", () => false, mark),
-    ).toEqual({ ok: false, error: "the start was stopped" })
+    ).toEqual({
+      ok: false,
+      error: "the start was stopped",
+      isBeforePlayback: true,
+    })
     expect(ctl.pressed).toEqual([])
     expect(ctl.calls).toEqual([])
   })
@@ -773,6 +801,7 @@ describe("startInTvApp", () => {
     expect(await again).toEqual({
       ok: false,
       error: "the start was stopped",
+      isBeforePlayback: true,
     })
   })
   test("a ticket is bound to the profile routing approved", () => {
@@ -823,6 +852,7 @@ describe("startInTvApp", () => {
     expect(await next).toEqual({
       ok: false,
       error: "the start was stopped",
+      isBeforePlayback: true,
     })
   })
   test("a Stop that names no player stops a start on any Shield, also while it routes, and never wakes it", async () => {
@@ -835,7 +865,11 @@ describe("startInTvApp", () => {
       await withDevice(otherShieldWithAdb, () =>
         startInTvApp("holiday", () => false, mark),
       ),
-    ).toEqual({ ok: false, error: "the start was stopped" })
+    ).toEqual({
+      ok: false,
+      error: "the start was stopped",
+      isBeforePlayback: true,
+    })
     expect(ctl.pressed).toEqual([])
     expect(ctl.calls).toEqual([])
     // A start after it is not stopped.

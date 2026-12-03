@@ -437,6 +437,21 @@ const sleep = (ms: number): Promise<void> =>
   })
 
 /**
+ * One QueuePilot TV start attempt.
+ *
+ * `isBeforePlayback` is set only when the attempt returned before the start
+ * intent. A wakeup key turns the display on and does not replace playback.
+ * After `am start` has been sent, a failure leaves the flag off: the activity
+ * may already have replaced what was playing.
+ */
+export interface TvAppStartResult {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
+  ok: boolean
+  error?: string
+  isBeforePlayback?: true
+}
+
+/**
  * Wake the Shield and send the start intent. Resolves once QueuePilot TV is in front.
  *
  * CLEAR_TOP with SINGLE_TOP hands the intent to the running activity (`onNewIntent`) instead of
@@ -450,37 +465,44 @@ export async function startInTvApp(
   startMark: number = stopSequence,
   // The profile routing approved (`TvAppRoute.profileKey`); the ticket is bound to it.
   profileKey: string | null = null,
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<TvAppStartResult> {
+  const failedBeforePlayback = (
+    error: string,
+  ): TvAppStartResult => ({
+    ok: false,
+    error,
+    isBeforePlayback: true,
+  })
   if (!SAFE_QUEUE_ID.test(setName))
-    return {
-      ok: false,
-      error: "the queue id cannot be sent",
-    }
+    return failedBeforePlayback(
+      "the queue id cannot be sent",
+    )
   const target = adbTarget()
   const isStopped = (): boolean =>
     isStoppedSince(target, startMark)
   const isCancelledOrStopped = (): boolean =>
     isCancelled() || isStopped()
-  const stoppedResult = () => ({
+  const stoppedResult = (
+    isBeforePlayback?: true,
+  ): TvAppStartResult => ({
     ok: false,
     error: isStopped()
       ? "the start was stopped"
       : "the start was cancelled",
+    ...(isBeforePlayback ? { isBeforePlayback } : {}),
   })
   // Stopped during the routing check (a Power Off among them): the Shield is not woken.
-  if (isCancelledOrStopped()) return stoppedResult()
+  if (isCancelledOrStopped()) return stoppedResult(true)
   if (!adb.connect())
-    return {
-      ok: false,
-      error: `cannot reach ${adbTarget()} over adb`,
-    }
+    return failedBeforePlayback(
+      `cannot reach ${adbTarget()} over adb`,
+    )
   if (adb.isAwake() !== true) {
     await adb.press("KEYCODE_WAKEUP")
     await sleep(1000)
   }
   // A start replaced, cancelled, or stopped during the wake must not open the queue on the TV.
-  if (isCancelledOrStopped()) return stoppedResult()
+  if (isCancelledOrStopped()) return stoppedResult(true)
   const ticket = issueStartTicket(
     setName,
     isCancelled,

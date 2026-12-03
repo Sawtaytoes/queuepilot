@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest"
+import type { TvAppStartResult } from "./tvAppStart.js"
 
 const ctl = vi.hoisted(() => ({
   route: {
@@ -12,8 +13,7 @@ const ctl = vi.hoisted(() => ({
         profileKey: string
       }
     | { app: "plex"; reason: string },
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- the device-command result shape tvAppStart returns
-  started: { ok: true } as { ok: boolean; error?: string },
+  started: { ok: true } as TvAppStartResult,
   requests: [] as unknown[],
   starts: [] as string[],
   // The `isSuperseded` callback each start handed the TV app.
@@ -164,10 +164,16 @@ beforeEach(() => {
   ctl.isFsm = true
   ctl.account = null
   // A Plex sitting is running when the card is tapped.
+  SESSION.device = null
+  SESSION.kind = null
   SESSION.playQueueID = 42
   SESSION.queue = [{ ratingKey: "1" }]
   SESSION.set = "earlier"
+  SESSION.profile = null
+  SESSION.cursor = 0
+  SESSION.userUuid = null
   SESSION.queuedTotal = 1
+  SESSION.target = null
   setPublishers({
     state: (extra) => {
       ctl.states.push(extra as Record<string, unknown>)
@@ -446,4 +452,89 @@ test("a queue corrected or enabled while Plex comes forward plays, as on main", 
   // Neither first read reached the QueuePilot TV routing check.
   expect(ctl.requests).toEqual([])
   expect(ctl.buckets).toBe(2)
+})
+
+const den = {
+  id: "den",
+  name: "Den TV",
+  machineIdentifier: "den-player",
+  uri: "http://192.0.2.31:32500",
+  mode: "client",
+  default: false,
+}
+
+function sittingOnDen(): void {
+  SESSION.device = den
+  SESSION.kind = "picks"
+  SESSION.set = "earlier"
+  SESSION.profile = "Older Kids"
+  SESSION.queue = [{ ratingKey: "1" }]
+  SESSION.cursor = 0
+  SESSION.userUuid = "profile-1"
+  SESSION.playQueueID = 42
+  SESSION.queuedTotal = 1
+  SESSION.target = 3
+}
+
+test("a later start that fails before the TV is reached keeps the den player already in use", async () => {
+  sittingOnDen()
+  ctl.started = {
+    ok: false,
+    error: "cannot reach den over adb",
+    isBeforePlayback: true,
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+      target: den,
+    }),
+  ).toEqual({ error: "queuepilot tv start" })
+  expect(ctl.plexOpened).toBe(0)
+  expect(ctl.deviceDuringDispatch).toEqual(["den"])
+  expect(SESSION.device).toEqual(den)
+  expect(SESSION.kind).toBe("picks")
+  expect(SESSION.set).toBe("earlier")
+  expect(SESSION.profile).toBe("Older Kids")
+  expect(SESSION.queue).toEqual([{ ratingKey: "1" }])
+  expect(SESSION.cursor).toBe(0)
+  expect(SESSION.userUuid).toBe("profile-1")
+  expect(SESSION.playQueueID).toBe(42)
+  expect(SESSION.queuedTotal).toBe(1)
+  expect(SESSION.target).toBe(3)
+  expect(ctl.states.at(-1)).toMatchObject({
+    deviceId: "den",
+    set: "earlier",
+    queue_len: 1,
+    profile: "Older Kids",
+    kind: "picks",
+    error: expect.stringContaining(
+      "'Holiday' could not start in QueuePilot TV",
+    ),
+  })
+})
+
+test("a start the TV was sent still drops the den player when that start fails", async () => {
+  sittingOnDen()
+  ctl.started = {
+    ok: false,
+    error: "QueuePilot TV did not come to the front",
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+      target: den,
+    }),
+  ).toEqual({ error: "queuepilot tv start" })
+  expect(SESSION.device).toBeNull()
+  expect(SESSION.set).toBeNull()
+  expect(SESSION.queue).toEqual([])
+  expect(SESSION.playQueueID).toBeNull()
+  expect(SESSION.queuedTotal).toBe(0)
+  expect(ctl.states.at(-1)).toMatchObject({
+    deviceId: null,
+    set: null,
+    queue_len: 0,
+  })
 })
