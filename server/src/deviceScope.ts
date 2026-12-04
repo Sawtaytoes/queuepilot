@@ -11,8 +11,16 @@ const scope = new AsyncLocalStorage<{
 const cancellation = new AsyncLocalStorage<() => boolean>()
 
 /** A replacement sitting invalidates pending device actions, including manual seeks. */
-export const invalidateDeviceOperations = (): void => {
+export const invalidateDeviceOperations = ({
+  isCurrentOperationKept = false,
+}: {
+  isCurrentOperationKept?: boolean
+} = {}): void => {
   generation += 1
+  // A preparing start retires the previous sitting while keeping its own device scope.
+  const current = scope.getStore()
+  if (isCurrentOperationKept && current)
+    current.generation = generation
 }
 export const deviceOperationCancelled = (): boolean => {
   if (cancellation.getStore()?.()) return true

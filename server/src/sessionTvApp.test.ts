@@ -1,4 +1,23 @@
-import { beforeEach, expect, test, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  test,
+  vi,
+} from "vitest"
+import {
+  deviceOperationCancelled,
+  scopedDevice,
+  withDevice,
+} from "./deviceScope.js"
+import * as playback from "./playback.js"
+import * as resume from "./resume.js"
+import * as section from "./section.js"
+import type { startInTvApp } from "./tvAppStart.js"
+
+type TvStartResult = Awaited<
+  ReturnType<typeof startInTvApp>
+>
 
 const ctl = vi.hoisted(() => ({
   route: {
@@ -12,8 +31,18 @@ const ctl = vi.hoisted(() => ({
         profileKey: string
       }
     | { app: "plex"; reason: string },
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- the device-command result shape tvAppStart returns
-  started: { ok: true } as { ok: boolean; error?: string },
+  started: { ok: true } as TvStartResult,
+  isIntentSent: true,
+  holdWake: null as Promise<void> | null,
+  holdHandoff: null as Promise<void> | null,
+  holdForeground: null as Promise<void> | null,
+  isAdbEnabled: true,
+  handoff: vi.fn(
+    async (): Promise<playback.PlaybackResult> => {
+      await ctl.holdHandoff
+      return { error: "Companion request failed" }
+    },
+  ),
   requests: [] as unknown[],
   starts: [] as string[],
   // The `isSuperseded` callback each start handed the TV app.
@@ -38,7 +67,10 @@ const ctl = vi.hoisted(() => ({
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
-  ADB_ENABLED: true,
+  get ADB_ENABLED() {
+    return ctl.isAdbEnabled
+  },
+  RESUME_ON_ADVANCE: true,
   get PLAYBACK_FSM() {
     return ctl.isFsm
   },
@@ -76,6 +108,8 @@ vi.mock("./playback.js", async (importOriginal) => ({
     typeof import("./playback.js")
   >()),
   currentAccount: async () => ctl.account,
+  findClient: vi.fn(async () => null),
+  currentSession: vi.fn(async () => null),
 }))
 vi.mock("./profiles.js", async (importOriginal) => ({
   ...(await importOriginal<
@@ -102,6 +136,7 @@ vi.mock("./tvAppStart.js", () => ({
     isSuperseded: () => boolean,
     stopMark: number,
     profileKey: string,
+    beginPlaybackChange: () => void,
   ) => {
     ctl.starts.push(setName)
     // What a Stop with no target resolves to during the dispatch.
@@ -111,6 +146,11 @@ vi.mock("./tvAppStart.js", () => ({
     ctl.stopMarks.push(stopMark)
     ctl.boundProfiles.push(profileKey)
     ctl.supersededChecks.push(isSuperseded)
+    if (ctl.holdWake) await ctl.holdWake
+    if (isSuperseded())
+      return { ok: false, error: "the start was cancelled" }
+    if (ctl.isIntentSent) beginPlaybackChange()
+    if (ctl.holdForeground) await ctl.holdForeground
     return ctl.started
   },
 }))
@@ -119,8 +159,22 @@ vi.mock("./providers/index.js", () => ({
     profileBinding: async (binding: object) => binding,
     buckets: async () => {
       ctl.buckets += 1
+      if (!ctl.isAdbEnabled)
+        return {
+          play: [
+            { ratingKey: "2", sectionEndMs: 60_000 },
+            {
+              ratingKey: "3",
+              viewOffset: 60_000,
+              duration: 600_000,
+            },
+          ],
+        }
       throw new Error("stop here: the Plex path was taken")
     },
+    hasSectionPlayback: true,
+    materialize: (items: unknown[]) => ({ items }),
+    handoff: ctl.handoff,
   }),
 }))
 vi.mock("./providers/profileToken.js", () => ({
@@ -140,6 +194,12 @@ beforeEach(() => {
     profileKey: "older-kids-profile",
   }
   ctl.started = { ok: true }
+  ctl.isIntentSent = true
+  ctl.holdWake = null
+  ctl.holdHandoff = null
+  ctl.holdForeground = null
+  ctl.isAdbEnabled = true
+  ctl.handoff.mockClear()
   ctl.requests = []
   ctl.starts = []
   ctl.supersededChecks = []
@@ -164,10 +224,16 @@ beforeEach(() => {
   ctl.isFsm = true
   ctl.account = null
   // A Plex sitting is running when the card is tapped.
+  SESSION.device = null
+  SESSION.kind = null
   SESSION.playQueueID = 42
   SESSION.queue = [{ ratingKey: "1" }]
   SESSION.set = "earlier"
+  SESSION.profile = null
+  SESSION.cursor = 0
+  SESSION.userUuid = null
   SESSION.queuedTotal = 1
+  SESSION.target = null
   setPublishers({
     state: (extra) => {
       ctl.states.push(extra as Record<string, unknown>)
@@ -446,4 +512,263 @@ test("a queue corrected or enabled while Plex comes forward plays, as on main", 
   // Neither first read reached the QueuePilot TV routing check.
   expect(ctl.requests).toEqual([])
   expect(ctl.buckets).toBe(2)
+})
+
+const den = {
+  id: "den",
+  name: "Den TV",
+  machineIdentifier: "den-player",
+  uri: "http://192.0.2.31:32500",
+  mode: "client",
+  default: false,
+}
+
+const loft = {
+  ...den,
+  id: "loft",
+  machineIdentifier: "loft-player",
+  uri: "http://192.0.2.32:32500",
+}
+
+afterEach(() => {
+  resume.disarm()
+  section.disarm()
+  vi.useRealTimers()
+})
+
+function sittingOnDen(): void {
+  SESSION.device = den
+  SESSION.kind = "picks"
+  SESSION.set = "earlier"
+  SESSION.profile = "Older Kids"
+  SESSION.queue = [{ ratingKey: "1" }]
+  SESSION.cursor = 0
+  SESSION.userUuid = "profile-1"
+  SESSION.playQueueID = 42
+  SESSION.queuedTotal = 1
+  SESSION.target = 3
+}
+
+test("a failed wake on another player preserves the sitting and its running watcher", async () => {
+  sittingOnDen()
+  const nextReading = Promise.withResolvers<{
+    ratingKey: string
+    viewOffset: number
+  }>()
+  const sittingId = SESSION.sittingId
+  const operation = vi.fn()
+  const seek = vi.fn(() => {
+    if (!deviceOperationCancelled())
+      operation(scopedDevice())
+    return { seeked: true }
+  })
+  withDevice(den, () => {
+    resume.arm({
+      device: den,
+      plan: new Map([["1", 60_000]]),
+    })
+    resume.startWatch({
+      fetchSession: () => nextReading.promise,
+      seek,
+      intervalMs: 1,
+    })
+  })
+  ctl.isIntentSent = false
+  ctl.started = {
+    ok: false,
+    error: "cannot reach loft over adb",
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+      target: loft,
+    }),
+  ).toEqual({ error: "queuepilot tv start" })
+  expect(ctl.plexOpened).toBe(0)
+  expect(ctl.deviceDuringDispatch).toEqual(["loft"])
+  expect(SESSION.device).toEqual(den)
+  expect(SESSION.sittingId).toBe(sittingId)
+  expect(SESSION.kind).toBe("picks")
+  expect(SESSION.set).toBe("earlier")
+  expect(SESSION.profile).toBe("Older Kids")
+  expect(SESSION.queue).toEqual([{ ratingKey: "1" }])
+  expect(SESSION.cursor).toBe(0)
+  expect(SESSION.userUuid).toBe("profile-1")
+  expect(SESSION.playQueueID).toBe(42)
+  expect(SESSION.queuedTotal).toBe(1)
+  expect(SESSION.target).toBe(3)
+  expect(ctl.states.at(-1)).toMatchObject({
+    deviceId: "den",
+    set: "earlier",
+    queue_len: 1,
+    profile: "Older Kids",
+    kind: "picks",
+    error: expect.stringContaining(
+      "'Holiday' could not start in QueuePilot TV",
+    ),
+  })
+  expect(resume.watching()).toBe(true)
+  nextReading.resolve({ ratingKey: "1", viewOffset: 0 })
+  await vi.waitFor(() =>
+    expect(operation).toHaveBeenCalledWith(den),
+  )
+  expect(seek).toHaveBeenCalledWith(60_000)
+})
+
+test("a failed foreground check after sending the start clears the prior sitting", async () => {
+  sittingOnDen()
+  ctl.started = {
+    ok: false,
+    error: "QueuePilot TV did not come to the front",
+  }
+  expect(
+    await startSession({
+      set: "holiday",
+      profile: "Older Kids",
+      target: loft,
+    }),
+  ).toEqual({ error: "queuepilot tv start" })
+  expect(SESSION.device).toBeNull()
+  expect(SESSION.set).toBeNull()
+  expect(SESSION.queue).toEqual([])
+  expect(SESSION.playQueueID).toBeNull()
+  expect(SESSION.queuedTotal).toBe(0)
+  expect(ctl.states.at(-1)).toMatchObject({
+    deviceId: null,
+    set: null,
+    queue_len: 0,
+  })
+})
+
+test.each([false, true])(
+  "a superseding preflight keeps only playback established before either attempt (intent sent: %s)",
+  async (isIntentSent) => {
+    sittingOnDen()
+    const wake = Promise.withResolvers<void>()
+    const pending = startSession({
+      set: "holiday",
+      profile: "Older Kids",
+      target: loft,
+    })
+    if (isIntentSent) {
+      // Hold the next await in the mock after the intent was sent.
+      ctl.holdForeground = wake.promise
+    } else {
+      ctl.holdWake = wake.promise
+    }
+    await vi.waitFor(() =>
+      expect(ctl.starts).toEqual(["holiday"]),
+    )
+    expect(SESSION.device).toEqual(
+      isIntentSent ? null : den,
+    )
+    ctl.isAdbEnabled = false
+    expect(
+      await startSession({ set: "missing", target: loft }),
+    ).toEqual({
+      error: "disabled",
+    })
+    wake.resolve()
+    expect(await pending).toEqual({ cancelled: true })
+    expect(SESSION.device).toEqual(
+      isIntentSent ? null : den,
+    )
+    expect(ctl.states.at(-1)).toMatchObject({
+      deviceId: isIntentSent ? null : "den",
+      set: isIntentSent ? null : "earlier",
+    })
+  },
+)
+
+test.each([false, true])(
+  "an ADB-off handoff retires the old sitting before Companion can play (FSM: %s)",
+  async (isFsm) => {
+    sittingOnDen()
+    ctl.route = { app: "plex", reason: "no remote start" }
+    ctl.holiday = {
+      ...ctl.holiday,
+      source: "rotation",
+      requires_profile: null,
+    }
+    ctl.isAdbEnabled = false
+    ctl.isFsm = isFsm
+    const handoff = Promise.withResolvers<void>()
+    ctl.holdHandoff = handoff.promise
+    resume.arm({
+      device: den,
+      plan: new Map([["1", 60_000]]),
+    })
+    resume.startWatch({
+      fetchSession: () => null,
+      seek: () => ({ seeked: true }),
+    })
+    const pending = startSession({
+      set: "holiday",
+      target: loft,
+    })
+    await vi.waitFor(() =>
+      expect(ctl.handoff).toHaveBeenCalledOnce(),
+    )
+    expect(ctl.handoff).toHaveBeenCalledWith(
+      {
+        items: [
+          expect.objectContaining({ ratingKey: "2" }),
+          expect.objectContaining({ ratingKey: "3" }),
+        ],
+      },
+      expect.objectContaining({
+        device: loft,
+        isFsmUsed: isFsm,
+      }),
+    )
+    expect(SESSION.device).toBeNull()
+    expect(resume.armedCount()).toBe(0)
+    expect(section.armedCount()).toBe(0)
+    expect(resume.watching()).toBe(false)
+    handoff.resolve()
+    expect(await pending).toEqual({
+      error: "Companion request failed",
+    })
+    expect(ctl.plexOpened).toBe(0)
+    expect(SESSION.device).toBeNull()
+    expect(ctl.states.at(-1)).toMatchObject({
+      deviceId: null,
+      set: null,
+    })
+    expect(resume.watching()).toBe(false)
+  },
+)
+
+test("a successful Plex handoff starts both watcher plans against its own play queue", async () => {
+  vi.useFakeTimers()
+  sittingOnDen()
+  ctl.route = { app: "plex", reason: "no remote start" }
+  ctl.holiday = {
+    ...ctl.holiday,
+    source: "rotation",
+    requires_profile: null,
+  }
+  ctl.isAdbEnabled = false
+  ctl.handoff.mockResolvedValueOnce({
+    played: true,
+    playQueueID: 71,
+  })
+  expect(
+    await startSession({ set: "holiday", target: loft }),
+  ).toMatchObject({
+    ok: true,
+    count: 2,
+  })
+  expect(SESSION.device).toEqual(loft)
+  expect(SESSION.playQueueID).toBe(71)
+  expect(resume.armedCount()).toBe(1)
+  expect(section.armedCount()).toBe(1)
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(playback.currentSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      device: loft,
+      playQueueID: 71,
+    }),
+  )
 })

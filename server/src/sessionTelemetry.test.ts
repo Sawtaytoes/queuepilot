@@ -7,6 +7,10 @@ const ctl = vi.hoisted(() => ({
   tokenEntered: false,
   release: null as ((token: string) => void) | null,
 }))
+vi.mock("./env.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./env.js")>()),
+  ADB_ENABLED: false,
+}))
 vi.mock("./mqttc.js", () => ({
   lastState: () => ({
     deviceId: "player-a",
@@ -21,6 +25,11 @@ vi.mock("./mqttc.js", () => ({
 vi.mock("./engine/routing.js", () => ({
   loadSets: () => ({
     sets: {
+      "queue-a": {
+        id: "queue-a",
+        source: "rotation",
+        enabled: true,
+      },
       "queue-b": {
         id: "queue-b",
         source: "rotation",
@@ -113,7 +122,7 @@ test("does not let the old device finish or update history for a sitting held in
   await vi.waitFor(() =>
     expect(ctl.tokenEntered).toBe(true),
   )
-  expect(SESSION.device?.id).toBe("player-b")
+  expect(SESSION.device?.id).toBe("player-a")
   expect(SESSION.isPreparing).toBe(true)
   const play = vi.spyOn(playback, "playRatingKeys")
   const read = vi.spyOn(playback, "readPlayQueue")

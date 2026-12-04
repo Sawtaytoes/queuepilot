@@ -538,18 +538,39 @@ describe("startInTvApp", () => {
   })
   test("wakes a sleeping Shield first", async () => {
     ctl.awake = false
-    expect((await startInTvApp("holiday")).ok).toBe(true)
-    expect(ctl.pressed).toEqual(["KEYCODE_WAKEUP"])
+    const beforeIntent = vi.fn(() => {
+      expect(ctl.pressed).toEqual(["KEYCODE_WAKEUP"])
+      expect(
+        ctl.calls.some((args) => args.includes("am")),
+      ).toBe(false)
+    })
+    expect(
+      (
+        await startInTvApp(
+          "holiday",
+          undefined,
+          undefined,
+          null,
+          beforeIntent,
+        )
+      ).ok,
+    ).toBe(true)
+    expect(beforeIntent).toHaveBeenCalledOnce()
   })
   test("a start cancelled during the wake never reaches the TV", async () => {
     ctl.awake = false
     let isCancelled = false
+    const beforeIntent = vi.fn()
     const pending = startInTvApp(
       "holiday",
       () => isCancelled,
+      undefined,
+      null,
+      beforeIntent,
     )
     isCancelled = true
     expect((await pending).ok).toBe(false)
+    expect(beforeIntent).not.toHaveBeenCalled()
     expect(ctl.pressed).toEqual(["KEYCODE_WAKEUP"])
     expect(
       ctl.calls.some((args) => args.includes("am")),

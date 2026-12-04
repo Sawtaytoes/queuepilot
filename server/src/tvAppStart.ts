@@ -441,7 +441,8 @@ const sleep = (ms: number): Promise<void> =>
  *
  * CLEAR_TOP with SINGLE_TOP hands the intent to the running activity (`onNewIntent`) instead of
  * stacking a second one, so a queue already playing in the app is replaced the same way a
- * person starting another queue replaces it.
+ * person starting another queue replaces it. Notify the caller immediately before sending
+ * the intent, when it can no longer assume the previous sitting will continue.
  */
 export async function startInTvApp(
   setName: string,
@@ -450,6 +451,7 @@ export async function startInTvApp(
   startMark: number = stopSequence,
   // The profile routing approved (`TvAppRoute.profileKey`); the ticket is bound to it.
   profileKey: string | null = null,
+  onPlaybackChange?: () => void,
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
 ): Promise<{ ok: boolean; error?: string }> {
   if (!SAFE_QUEUE_ID.test(setName))
@@ -511,6 +513,7 @@ export async function startInTvApp(
     "--activity-single-top",
   ]
   // A failed command is logged; the ticket stays usable for ten minutes, so the log never shows it.
+  onPlaybackChange?.()
   const out = adb.run(
     command(ticket),
     null,
