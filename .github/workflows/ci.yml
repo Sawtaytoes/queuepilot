@@ -60,6 +60,10 @@ jobs:
   #
   # A push build never fails on a picture change, so a merge to main cannot hold up the
   # deploy that keys on this workflow's conclusion.
+  #
+  # `reportLink: run`: the report host is private and this repo is public. On GitHub every
+  # valid `reportLink` value links the CI run, never the report: the status shows the counts,
+  # and the PR comment also names the snapshot key. `run` is set explicitly to document that.
   vrt:
     needs: [changes]
     if: ${{ needs.changes.outputs.isDocsOnly != 'true' }}
@@ -72,6 +76,7 @@ jobs:
         e2e/node_modules/.bin/playwright install chromium
         server/node_modules/.bin/tsx e2e/vrt-capture.ts
       timeoutMinutes: 30
+      reportLink: run
     secrets: inherit
 
   ci:
