@@ -1,4 +1,5 @@
 /** Verified cloud identity and direct grants for native clients. Never inherit global TLS bypass. */
+import { createHash } from "node:crypto"
 import { Agent } from "undici"
 import {
   PLEX_CLIENT_IDENTIFIER,
@@ -19,10 +20,48 @@ export const verifiedFetch: typeof fetch = (input, init) =>
     ...init,
     dispatcher: verifiedAgent,
   } as RequestInit)
-async function cloud(
+/**
+ * How long a plex.tv READ is reused: who is in the Home, which servers a token reaches, and
+ * whom a token belongs to. A TV guide asks the same three questions for every row, and the
+ * rows are read in parallel, so without this plex.tv saw dozens of identical calls in one burst
+ * and refused some of them (decision `2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time`).
+ * Only a success is kept, and a read still in flight is shared. Memory only.
+ */
+export const CLOUD_READ_TTL_MS = 60_000
+const cloudReads = new Map<
+  string,
+  { at: number; read: Promise<unknown> }
+>()
+/** One plex.tv answer, as `cloudRead` hands it out. A caller may change its copy freely. */
+function cloud(
   path: string,
   token: string,
   method = "GET",
+): Promise<unknown> {
+  if (method !== "GET")
+    return cloudRead(path, token, method)
+  const now = Date.now()
+  for (const [key, kept] of cloudReads)
+    if (now - kept.at >= CLOUD_READ_TTL_MS)
+      cloudReads.delete(key)
+  // The token is hashed, so the map never holds one as a key.
+  const key = `${path}\n${createHash("sha256").update(token).digest("hex")}`
+  let kept = cloudReads.get(key)
+  if (!kept) {
+    const read = cloudRead(path, token, method)
+    kept = { at: now, read }
+    cloudReads.set(key, kept)
+    read.catch(() => {
+      if (cloudReads.get(key)?.read === read)
+        cloudReads.delete(key)
+    })
+  }
+  return kept.read.then((answer) => structuredClone(answer))
+}
+async function cloudRead(
+  path: string,
+  token: string,
+  method: string,
 ): Promise<unknown> {
   const response = await verifiedFetch(
     "https://plex.tv" + path,
@@ -314,6 +353,11 @@ const scopeProofs = new Map<
   string,
   { token: string; expiresAt: number }
 >()
+/** A switch still in flight, shared, so guide rows for one profile ask plex.tv once. */
+const pendingScopeProofs = new Map<
+  string,
+  Promise<string>
+>()
 export async function nativeScopeProof(
   uuid: string | null,
 ): Promise<string> {
@@ -321,6 +365,18 @@ export async function nativeScopeProof(
   const cached = scopeProofs.get(uuid)
   if (cached && cached.expiresAt > Date.now())
     return cached.token
+  let pending = pendingScopeProofs.get(uuid)
+  if (!pending) {
+    pending = switchProfile(uuid).finally(() =>
+      pendingScopeProofs.delete(uuid),
+    )
+    pendingScopeProofs.set(uuid, pending)
+  }
+  return pending
+}
+async function switchProfile(
+  uuid: string,
+): Promise<string> {
   const result = (await cloud(
     "/api/v2/home/users/" +
       encodeURIComponent(uuid) +
@@ -337,4 +393,11 @@ export async function nativeScopeProof(
     expiresAt: Date.now() + SCOPE_PROOF_TTL_MS,
   })
   return result.authToken
+}
+
+/** Tests only: forget every kept plex.tv answer and minted profile token. */
+export function clearNativePlexCaches(): void {
+  cloudReads.clear()
+  scopeProofs.clear()
+  pendingScopeProofs.clear()
 }

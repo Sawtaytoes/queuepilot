@@ -1338,8 +1338,12 @@ export async function nativeFullQueue(
   )
 }
 
-/** How many queues the guide reads at once. Each one waits on Plex, not on this process. */
-export const GUIDE_CONCURRENCY = 4
+/**
+ * How many queues the guide reads at once. Each one waits on Plex, not on this process. Measured
+ * on a household server, Plex answered no faster with more than two or three draws at once, so
+ * a higher limit only slows every row down.
+ */
+export const GUIDE_CONCURRENCY = 3
 
 /** One guide row: the queue as the catalog lists it, and its sitting, or why it has none. */
 export type NativeGuideQueue = NativeQueueSummary & {
@@ -1351,6 +1355,52 @@ export type NativeGuideQueue = NativeQueueSummary & {
 export interface NativeGuide {
   queues: NativeGuideQueue[]
   people: NativeCatalog["people"]
+}
+
+/** One queue's row alone: `GET /api/native/guide/:setId`. */
+export interface NativeGuideRow {
+  id: string
+  guide: GuideRow | null
+  /** Why this queue has no row (it is locked, unavailable, or Plex failed); null otherwise. */
+  error: string | null
+}
+
+/**
+ * One queue's sitting, read as the queue's own profile, as a start reads it. A queue that fails
+ * gives its reason instead of throwing, so one row never fails the others.
+ */
+async function guideRowOf(
+  setId: string,
+  device: NativeDevice,
+  order: number,
+): Promise<Pick<NativeGuideRow, "guide" | "error">> {
+  try {
+    const access = await authorizeQueue(setId, device, {
+      isSnapshot: true,
+    })
+    // A due seasonal reset runs before the draw, as the full queue and a start run it.
+    if (access.cfg.source === "queue")
+      await watchedReset.applySeasonalReset(
+        setId,
+        access.cfg,
+      )
+    return {
+      guide: await guideRowFor(
+        access,
+        device.deviceId || null,
+        order,
+      ),
+      error: null,
+    }
+  } catch (error) {
+    return {
+      guide: null,
+      error:
+        error instanceof Error
+          ? error.message
+          : "This queue could not be read",
+    }
+  }
 }
 
 /**
@@ -1372,40 +1422,31 @@ export async function nativeGuide(
   const queues = await mapLimit(
     catalog.queues,
     GUIDE_CONCURRENCY,
-    async (queue): Promise<NativeGuideQueue> => {
-      try {
-        const access = await authorizeQueue(
-          queue.id,
-          device,
-        )
-        // A due seasonal reset runs before the draw, as the full queue and a start run it.
-        if (access.cfg.source === "queue")
-          await watchedReset.applySeasonalReset(
-            queue.id,
-            access.cfg,
-          )
-        return {
-          ...queue,
-          guide: await guideRowFor(
-            access,
-            device.deviceId || null,
-            order,
-          ),
-          error: null,
-        }
-      } catch (error) {
-        return {
-          ...queue,
-          guide: null,
-          error:
-            error instanceof Error
-              ? error.message
-              : "This queue could not be read",
-        }
-      }
-    },
+    async (queue): Promise<NativeGuideQueue> => ({
+      ...queue,
+      ...(await guideRowOf(queue.id, device, order)),
+    }),
   )
   return { queues, people: catalog.people }
+}
+
+/**
+ * `GET /api/native/guide/:setId`: one queue's guide row, the same `guide` and `error` the whole
+ * guide gives that queue. The TV draws Home's queues from `GET /api/native/queues?people=`, then
+ * asks for each row in screen order, so the first rows appear while later ones are still read.
+ * The draw keeps its seed for this TV, as the whole guide's does.
+ */
+export async function nativeGuideRow(
+  setId: string,
+  caller: NativeCaller | string,
+): Promise<NativeGuideRow> {
+  // Taken before any await, so the request the TV made last keeps its seed.
+  const order = nextShownOrder()
+  const device = await nativeDevice(caller)
+  return {
+    id: setId,
+    ...(await guideRowOf(setId, device, order)),
+  }
 }
 
 /**

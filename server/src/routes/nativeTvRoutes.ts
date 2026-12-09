@@ -19,6 +19,7 @@ import {
   nativeEvent,
   nativeFullQueue,
   nativeGuide,
+  nativeGuideRow,
   nativeMarkWatched,
   nativeQueues,
   nativeUnlock,
@@ -150,6 +151,25 @@ export function nativeTvRoutes(): Hono {
           (context.req.query("people") || "")
             .split(",")
             .filter(Boolean),
+          callerOf(context),
+        ),
+      )
+    } catch (error) {
+      const { body, status } = refusal(
+        error,
+        "The TV guide could not be read",
+      )
+      return context.json(body, status)
+    }
+  })
+  // One queue's row of that guide, so the TV can fill Home in screen order instead of waiting
+  // for every queue (same decision).
+  app.get("/native/guide/:setId", async (context) => {
+    try {
+      context.header("Cache-Control", "no-store")
+      return context.json(
+        await nativeGuideRow(
+          context.req.param("setId"),
           callerOf(context),
         ),
       )
