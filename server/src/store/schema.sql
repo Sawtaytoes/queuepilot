@@ -364,7 +364,14 @@ CREATE TABLE IF NOT EXISTS people (
   source_id    TEXT,
   -- ISO 8601. Nullable because a person created before this column existed has no honest
   -- answer, and inventing `now` would make an old row look new.
-  created_at   TEXT
+  created_at   TEXT,
+  -- The person's bedtime, as a wall-clock `HH:MM` (24-hour) in the server's time zone. NULL is
+  -- "no bedtime", which is what most people have. Display only: the TV guide draws it, and
+  -- nothing reads it to block, delay or lock playback
+  -- (decision 2026-12-09-a-bedtime-belongs-to-a-person-and-is-a-wall-clock-time). Additive, so
+  -- it does not move SCHEMA_VERSION: an older image never reads it. ONE LINE, because
+  -- `addMissingColumns()` reads one column per line and adds it to an older file with this text.
+  bedtime      TEXT CHECK (bedtime IS NULL OR (length(bedtime) = 5 AND bedtime GLOB '[0-2][0-9]:[0-5][0-9]' AND bedtime < '24:00'))
 );
 
 CREATE INDEX IF NOT EXISTS people_position ON people (position);

@@ -985,6 +985,12 @@ export type Person = {
    * whether to ask, and it goes in the URL so a replaced photo is a new URL.
    */
   photoVersion?: string | null
+  /**
+   * The person's bedtime, `HH:MM` (24-hour) in the server's time zone, or null (or absent, from
+   * an older server) for none. Display only: the TV guide shows it, and it never blocks
+   * playback.
+   */
+  bedtime?: string | null
 }
 
 /**

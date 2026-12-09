@@ -23,6 +23,7 @@ const person = (
   accounts: Record<string, string[]> = {},
 ): Person => ({
   accounts,
+  bedtime: null,
   birthYear: null,
   createdAt: null,
   displayName: id,

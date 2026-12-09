@@ -680,6 +680,13 @@ jobs:
       - name: The people-group editor (offline)
         run: $TSX e2e/people-group-editor-test.ts
 
+      # THE BEDTIME FORM GATE. A person's bedtime is set in the people editor with three pickers,
+      # and nothing is written until Save; 8:30 PM is stored as `20:30` and 12:05 AM as `00:05`;
+      # "No bedtime" clears it; and the Narrow View does not scroll sideways with the panel open.
+      # The HTTP contract is `peopleBedtimeRoutes.test.ts`.
+      - name: The bedtime form (offline)
+        run: $TSX e2e/person-bedtime-ui-test.ts
+
       # THE WP-4e GATE. The board-game provider stopped speaking HTTP; this is what says the
       # same queue still produces the same lineup. One invented shelf is expressed TWICE — as
       # hand-written objects behind a real http server running the sibling app's transcribed

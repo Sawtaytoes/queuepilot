@@ -23,14 +23,18 @@
 // ⚠️ **`/people` PROJECTS, and widening it is a deliberate act.** The stored `Person` also
 // carries provider accounts, a birth year, a maximum game weight and a beginner flag. None of
 // those paints a checklist or a tray, and a birth year is household data with no business
-// crossing the wire to do it. Four fields go out — id, display name, roster position, and the
-// photo VERSION — which is WP-6's rule plus the one thing a face needs. A tray needs a NAME and
+// crossing the wire to do it. Five fields go out — id, display name, roster position, the
+// photo VERSION, and the bedtime — which is WP-6's rule plus the one thing a face needs and
+// the one thing the people editor edits beside the name. A tray needs a NAME and
 // a FACE; the face is the person's own photo when they have one and a color hashed from the
 // id otherwise. The version is a hash, not the picture: the bytes are a separate,
-// cacheable `GET /api/people/:id/photo` and never ride on a list read.
+// cacheable `GET /api/people/:id/photo` and never ride on a list read. The bedtime is a
+// wall-clock `HH:MM` or null; it is shown on the TV guide anyway, so serving it adds nothing a
+// screen does not already show (decision 2026-12-09-a-bedtime-belongs-to-a-person-and-is-a-wall-clock-time).
 import { type Context, Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
+import { normalizeBedtime } from "../bedtime.js"
 import { errMessage } from "../errors.js"
 import { slugify, storedGroups } from "../groups.js"
 import {
@@ -109,10 +113,11 @@ export function peopleRoutes(): Hono {
           minPresent: minimums.get(group.id) ?? null,
           roster: rosters.get(group.id) ?? [],
         })),
-        // THE PROJECTION — see the header. Four fields, and no accounts, birth year, weight
+        // THE PROJECTION — see the header. Five fields, and no accounts, birth year, weight
         // ceiling or beginner flag. `photoVersion` is null for somebody with no photo, which is
         // what tells a face to draw initials WITHOUT first asking for a picture that 404s.
         people: listPeople().map((person) => ({
+          bedtime: person.bedtime,
           displayName: person.displayName,
           id: person.id,
           photoVersion: photos.get(person.id) ?? null,
@@ -280,9 +285,14 @@ export function peopleRoutes(): Hono {
   })
 
   /**
-   * RENAME a person. Body: `{displayName}`.
+   * RENAME a person, or set or clear their bedtime. Body: `{displayName?, bedtime?}`, at least
+   * one of the two.
    *
-   * A rename and nothing else. The stored `Person` also carries provider accounts, a birth
+   * `bedtime` is `"HH:MM"` (24-hour, `8:30` is read as `08:30`) in the server's time zone, or
+   * `null` to clear it. A key that is absent leaves that field alone, so a rename never clears
+   * a bedtime and a bedtime never renames.
+   *
+   * Nothing else. The stored `Person` also carries provider accounts, a birth
    * year, a maximum game weight and a beginner flag; none of those is projected out of
    * `/people` (see the header), so a route that accepted them would be writing household data
    * this surface has deliberately never shown. Those belong to the mapping file and to the
@@ -298,27 +308,57 @@ export function peopleRoutes(): Hono {
         )
 
       const body = await readBody(context)
-      if (!("displayName" in body))
+      const hasName = "displayName" in body
+      const hasBedtime = "bedtime" in body
+      if (!hasName && !hasBedtime)
         return context.json(
-          { error: "displayName required" },
+          { error: "displayName or bedtime required" },
           400,
         )
 
-      const displayName = String(
-        body.displayName ?? "",
-      ).trim()
+      const displayName = hasName
+        ? String(body.displayName ?? "").trim()
+        : undefined
       // Not a repair. `display_name` is NOT NULL with a `''` default, and a blank one paints a
       // nameless card with a "?" for a face — so it is refused here rather than allowed to
       // become a row nobody can identify on any screen.
-      if (!displayName)
+      if (hasName && !displayName)
         return context.json(
           { error: "a person needs a name" },
           400,
         )
 
+      // `null` (or an empty string, which is what a cleared form field sends) clears it. Any
+      // other value must be a time of day; a value that is not one is refused, never stored
+      // as "no bedtime", because that would quietly drop what the owner typed.
+      let bedtime: string | null | undefined
+      if (hasBedtime) {
+        const raw = body.bedtime
+        if (raw == null || raw === "") bedtime = null
+        else {
+          bedtime = normalizeBedtime(raw)
+          if (bedtime == null)
+            return context.json(
+              {
+                error: `a bedtime is a time of day such as "20:30", not ${JSON.stringify(raw)}`,
+              },
+              400,
+            )
+        }
+      }
+
       const db = bookOfRecord()
       db.withTransaction(() => {
-        upsertPerson({ displayName, id }, db)
+        upsertPerson(
+          {
+            id,
+            ...(displayName === undefined
+              ? {}
+              : { displayName }),
+            ...(bedtime === undefined ? {} : { bedtime }),
+          },
+          db,
+        )
         bumpPeopleVersion(db)
       })
 
@@ -596,6 +636,7 @@ export function peopleRoutes(): Hono {
 /** One person in the shape `/people` projects, so a write answers with exactly what a read
  *  would have said. Widening this widens the read too; see the file header. */
 function projected(id: string): {
+  bedtime: string | null
   displayName: string
   id: string
   photoVersion: string | null
@@ -604,6 +645,7 @@ function projected(id: string): {
   const person = getPerson(id)
   return person
     ? {
+        bedtime: person.bedtime,
         displayName: person.displayName,
         id: person.id,
         photoVersion: readPersonPhoto(id)?.version ?? null,

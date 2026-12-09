@@ -170,6 +170,35 @@ describe("migrate", () => {
     db.close()
   })
 
+  test("adds people.bedtime to an older file, and the people already there have none", () => {
+    // The 2026-12-09 column. Additive, so an older file gains it through `addMissingColumns()`
+    // with the CHECK attached, and every row already there reads as "no bedtime".
+    const db = openSqlite(":memory:")
+    db.exec(`
+      CREATE TABLE people (id TEXT PRIMARY KEY, position INTEGER NOT NULL DEFAULT 0, display_name TEXT NOT NULL DEFAULT '');
+      INSERT INTO people (id, display_name) VALUES ('ada', 'Ada');
+    `)
+    migrate(db)
+    expect(() => migrate(db)).not.toThrow()
+
+    expect(
+      db
+        .prepare<{ bedtime: string | null }>(
+          "SELECT bedtime FROM people WHERE id = 'ada'",
+        )
+        .get()?.bedtime,
+    ).toBeNull()
+    expect(() =>
+      db.exec(
+        "UPDATE people SET bedtime = '25:00' WHERE id = 'ada'",
+      ),
+    ).toThrow(/CHECK/)
+    db.exec(
+      "UPDATE people SET bedtime = '20:30' WHERE id = 'ada'",
+    )
+    db.close()
+  })
+
   test("upgrades a WP-4b file in place, keeping the roster it already had (WP-5)", () => {
     // The other half of the test above. That one proves IDEMPOTENCE over a fresh file; this
     // one proves UPGRADE over a populated one, which is what a real deploy does. WP-5 is the

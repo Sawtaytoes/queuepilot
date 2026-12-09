@@ -72,6 +72,7 @@ describe("people rows", () => {
         kavita: ["Ada"],
         plex: ["ada-on-plex", "ada-kids"],
       },
+      bedtime: null,
       birthYear: 1985,
       createdAt: "2026-08-23T00:00:00Z",
       displayName: "Ada",
@@ -237,6 +238,59 @@ describe("people rows", () => {
     upsertPerson({ id: "ada" }, db)
     expect(getPerson("ada", db)?.displayName).toBe("ada")
     db.close()
+  })
+
+  test("a bedtime is stored, left alone when omitted, and cleared by null", () => {
+    const db = fresh()
+    upsertPerson({ displayName: "Ada", id: "ada" }, db)
+    expect(getPerson("ada", db)?.bedtime).toBeNull()
+
+    upsertPerson({ bedtime: "20:30", id: "ada" }, db)
+    expect(getPerson("ada", db)?.bedtime).toBe("20:30")
+
+    // A rename, and a re-run of the mapping-file import, pass no bedtime. Neither may clear
+    // the one the owner set in the web app.
+    upsertPerson({ displayName: "Ada L.", id: "ada" }, db)
+    upsertPerson(
+      {
+        birthYear: 1990,
+        id: "ada",
+        source: "board-game-picker",
+      },
+      db,
+    )
+    expect(getPerson("ada", db)?.bedtime).toBe("20:30")
+    expect(listPeople(db)[0]?.bedtime).toBe("20:30")
+
+    upsertPerson({ bedtime: null, id: "ada" }, db)
+    expect(getPerson("ada", db)?.bedtime).toBeNull()
+
+    // A first insert with a bedtime keeps it too.
+    upsertPerson(
+      {
+        bedtime: "21:15",
+        displayName: "Grace",
+        id: "grace",
+      },
+      db,
+    )
+    expect(getPerson("grace", db)?.bedtime).toBe("21:15")
+  })
+
+  test("the column refuses a value that is not HH:MM, whoever writes it", () => {
+    const db = fresh()
+    upsertPerson({ displayName: "Ada", id: "ada" }, db)
+    for (const bad of [
+      "8:30",
+      "24:00",
+      "20:61",
+      "8:30 PM",
+      "20:30:00",
+    ])
+      expect(() =>
+        upsertPerson({ bedtime: bad, id: "ada" }, db),
+      ).toThrow(/CHECK/)
+    expect(getPerson("ada", db)?.bedtime).toBeNull()
   })
 })
 
