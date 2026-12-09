@@ -10,7 +10,9 @@
 // work. Pure helpers stay sync.
 //
 
+import { defined } from "../defined.js"
 import { WATCH_COUNT_ACCOUNTS } from "../env.js"
+import { mapLimit } from "../routes/mapLimit.js"
 import type {
   Bucket,
   EngineBinding,
@@ -191,6 +193,54 @@ export async function showEpisodes(
   }))
 }
 
+// The path of one page of one account's history (optionally one section).
+function historyPath(
+  accountId: number | string,
+  sectionId: number | string | null | undefined,
+  start: number,
+  page: number,
+): string {
+  const pairs: [string, number | string][] = [
+    ["accountID", accountId],
+    ["X-Plex-Container-Start", start],
+    ["X-Plex-Container-Size", page],
+    ["sort", "viewedAt:desc"],
+  ]
+  if (sectionId != null)
+    pairs.push(["librarySectionID", sectionId])
+  // urlencode mirrors Python's exactly (the sha1 corpus key is over this literal string).
+  const query = pairs
+    .map(
+      ([pair, paramValue]) =>
+        `${encQ(pair)}=${encQ(paramValue)}`,
+    )
+    .join("&")
+  return `/status/sessions/history/all?${query}`
+}
+
+// One page of history and the total Plex reports for the whole list.
+async function historyPage(
+  client: PlexClient,
+  accountId: number | string,
+  sectionId: number | string | null | undefined,
+  start: number,
+  page: number,
+): Promise<{ rows: PlexMetadata[]; total: number }> {
+  const mc = await client.container(
+    historyPath(accountId, sectionId, start, page),
+    null,
+  )
+  return {
+    rows: mc.Metadata || [],
+    total:
+      mc.totalSize != null
+        ? mc.totalSize
+        : mc.size != null
+          ? mc.size
+          : 0,
+  }
+}
+
 // Every history row for one account (optionally one section). Port of _iter_history.
 export async function* iterHistory(
   client: PlexClient,
@@ -200,37 +250,109 @@ export async function* iterHistory(
 ): AsyncGenerator<PlexMetadata, void, void> {
   let start = 0
   for (;;) {
-    const pairs: [string, number | string][] = [
-      ["accountID", accountId],
-      ["X-Plex-Container-Start", start],
-      ["X-Plex-Container-Size", page],
-      ["sort", "viewedAt:desc"],
-    ]
-    if (sectionId != null)
-      pairs.push(["librarySectionID", sectionId])
-    // urlencode mirrors Python's exactly (the sha1 corpus key is over this literal string).
-    const query = pairs
-      .map(
-        ([pair, paramValue]) =>
-          `${encQ(pair)}=${encQ(paramValue)}`,
-      )
-      .join("&")
-    const mc = await client.container(
-      "/status/sessions/history/all?" + query,
-      null,
+    const { rows, total } = await historyPage(
+      client,
+      accountId,
+      sectionId,
+      start,
+      page,
     )
-    const rows = mc.Metadata || []
     for (const row of rows) yield row
     start += rows.length
-    const total =
-      mc.totalSize != null
-        ? mc.totalSize
-        : mc.size != null
-          ? mc.size
-          : 0
     if (!rows.length || start >= total) break
   }
 }
+
+/** How many pages of one history list Plex is asked for at once. */
+const HISTORY_PAGES_AT_ONCE = 4
+
+// The history rows from `start` to the end, one page after another, as `iterHistory` reads them.
+async function historyFrom(
+  client: PlexClient,
+  accountId: number | string,
+  sectionId: number | string | null | undefined,
+  from: number,
+  page: number,
+): Promise<PlexMetadata[]> {
+  const out: PlexMetadata[] = []
+  let start = from
+  for (;;) {
+    const { rows, total } = await historyPage(
+      client,
+      accountId,
+      sectionId,
+      start,
+      page,
+    )
+    out.push(...rows)
+    start += rows.length
+    if (!rows.length || start >= total) return out
+  }
+}
+
+/**
+ * Every history row for one account (optionally one section), as `iterHistory` reads them, in
+ * the same order. The first page gives the total, and the other pages are then read a few at a
+ * time: Plex answers history pages at once much faster than one after another. When a page
+ * does not agree with the first page's total (the history changed while it was read), the list
+ * is read again one page at a time. A short first page is followed one page at a time, as
+ * `iterHistory` follows it.
+ */
+export async function historyRows(
+  client: PlexClient,
+  accountId: number | string,
+  sectionId?: number | string | null,
+  page = 500,
+): Promise<PlexMetadata[]> {
+  const first = await historyPage(
+    client,
+    accountId,
+    sectionId,
+    0,
+    page,
+  )
+  if (
+    !first.rows.length ||
+    first.rows.length >= first.total
+  )
+    return first.rows
+  if (first.rows.length < page)
+    return [
+      ...first.rows,
+      ...(await historyFrom(
+        client,
+        accountId,
+        sectionId,
+        first.rows.length,
+        page,
+      )),
+    ]
+  const rest: number[] = []
+  for (let start = page; start < first.total; start += page)
+    rest.push(start)
+  const pages = await mapLimit(
+    rest,
+    HISTORY_PAGES_AT_ONCE,
+    (start) =>
+      historyPage(
+        client,
+        accountId,
+        sectionId,
+        start,
+        page,
+      ),
+  )
+  const isWhole = pages.every(
+    (read, index) =>
+      read.total === first.total &&
+      read.rows.length ===
+        Math.min(page, first.total - defined(rest[index])),
+  )
+  return isWhole
+    ? [first.rows, ...pages.map((read) => read.rows)].flat()
+    : historyFrom(client, accountId, sectionId, 0, page)
+}
+
 // quote_plus: ':' -> '%3A', space -> '+'. Keys here have no chars that encode differently.
 function encQ(value: unknown): string {
   return encodeURIComponent(String(value))
@@ -253,21 +375,15 @@ export async function watchedForSet(
     binding?.watch_count_accounts || WATCH_COUNT_ACCOUNTS
   const sections = setSections(cfg)
   // Each account and section is its own paged read, and the answer is their union, so they are
-  // read at once rather than one after another. The pages of one read stay in order.
+  // read at once rather than one after another. The pages after the first of one read are read
+  // a few at a time too (`historyRows`).
   const reads = await Promise.all(
     accts.flatMap((acct) =>
-      sections.map(async (sec) => {
-        const keys: string[] = []
-        for await (const row of iterHistory(
-          client,
-          acct,
-          sec,
-        )) {
-          if (row.ratingKey != null)
-            keys.push(String(row.ratingKey))
-        }
-        return keys
-      }),
+      sections.map(async (sec) =>
+        (await historyRows(client, acct, sec))
+          .filter((row) => row.ratingKey != null)
+          .map((row) => String(row.ratingKey)),
+      ),
     ),
   )
   return new Set(reads.flat())
