@@ -3429,6 +3429,72 @@ describe("native TV guide: each queue's sitting in one call", () => {
     )
   })
 
+  test("a queue that restarts when it runs out keeps playing into a new round", async () => {
+    useQueue("ordered", {
+      source: "queue",
+      add_as: "priority",
+      length: 3,
+      restart_when_exhausted: true,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
+    // Episode 201 is watched in the queue's ledger; the restart clears it, so it plays again.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [episode("201", 1), episode("202", 2)],
+    })
+    expect((await rowOf("ordered")).sitting).toMatchObject({
+      count: 1,
+      end: "more",
+    })
+    // A Plex-history entry stays watched in Plex after a restart, so the queue ends.
+    fixture.entries = [
+      {
+        key: "signal-garden",
+        title: "Signal Garden",
+        watchHistory: "provider",
+      },
+    ]
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [episode("202", 2)],
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "queue",
+    )
+    // Another finished queue-owned entry comes back too.
+    fixture.entries = [
+      {
+        key: "signal-garden",
+        title: "Signal Garden",
+        watchHistory: "provider",
+      },
+      {
+        key: "harbor-lights",
+        title: "Harbor Lights",
+        watchHistory: "queue",
+      },
+    ]
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "more",
+    )
+    // Without the restart, a finished queue-owned entry stays finished.
+    useQueue("ordered", {
+      source: "queue",
+      add_as: "priority",
+      length: 3,
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "queue",
+    )
+  })
+
   test("a queue-owned item shows the queue's own resume point, as a start resumes it", async () => {
     useQueue("anime", {
       source: "queue",

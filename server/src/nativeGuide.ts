@@ -37,6 +37,7 @@ import {
   playItemFields,
 } from "./nativeQueueDetail.js"
 import type { PlexPlayItem } from "./types.js"
+import { normalizeWatchHistory } from "./watchHistory.js"
 
 /**
  * How a sitting ends after the items the row lists.
@@ -141,6 +142,10 @@ const entriesOf = (
  * - A Picks queue has more when an unfinished entry gave nothing to the lineup (an ordered
  *   queue past its first window), or when an entry in the lineup still holds an unwatched item
  *   the lineup does not list (an entry gives only its batch of episodes per draw).
+ * - A Picks queue with `restart_when_exhausted` that has nothing left starts a new round inside
+ *   the sitting: the restart clears the done flags and the queue's own ledger
+ *   (`exhaustion.ts`), so a queue-owned item this sitting does not play comes back. A Plex
+ *   history entry stays watched in Plex, so it does not.
  */
 async function hasMoreAfter(
   access: QueueAccess,
@@ -171,8 +176,19 @@ async function hasMoreAfter(
     cfg,
     binding,
   )
+  const isRestarting = Boolean(cfg.restart_when_exhausted)
+  let isReplayedAfterRestart = false
   for (const desc of resolve.loadEntries(setId)) {
-    if (!desc.key || !named.has(desc.key)) continue
+    if (!desc.key) continue
+    if (!named.has(desc.key)) {
+      // `nextQueue`'s own rule for a queue-owned entry.
+      isReplayedAfterRestart ||=
+        isRestarting &&
+        (desc.watchHistory ??
+          normalizeWatchHistory(cfg.watch_history) ??
+          "provider") === "queue"
+      continue
+    }
     const entry = await expandEntry(access, desc, watched)
     if (
       entry.items.some(
@@ -182,8 +198,12 @@ async function hasMoreAfter(
       )
     )
       return true
+    isReplayedAfterRestart ||=
+      isRestarting &&
+      entry.watchHistory === "queue" &&
+      entry.items.some((item) => !shown.has(itemKey(item)))
   }
-  return false
+  return isReplayedAfterRestart
 }
 
 /** The row's items: the lineup in play order, with the facts one metadata read gives. */

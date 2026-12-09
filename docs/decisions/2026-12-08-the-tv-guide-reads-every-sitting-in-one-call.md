@@ -43,6 +43,10 @@ it everything in one call.
    - A Picks queue has more when an unfinished entry gave nothing to the draw, or when an entry
      in the draw still holds an unwatched item the draw does not list. Only the entries in the
      draw are listed for that check.
+   - A Picks queue with `restart_when_exhausted` that has nothing left starts a new round
+     inside the sitting. The restart clears the done flags and the queue's own ledger, so the
+     end is `more` when a queue-owned item that the row does not list would come back. A Plex
+     history entry stays watched in Plex, so it does not count.
    - An ordered queue counts entries. When its draw holds enough items to stop but fewer
      entries than its length, the end is `queue` if nothing is left, else `length`.
 5. **Every full-queue item gains `year`** from the same metadata read as its artwork, and so does
@@ -91,5 +95,6 @@ drawing the lineup.
   matching the catalog, the seasonal reset, a plain start that plays the row, one failing queue
   beside a good one, and the route's 200 and 403. After review, it also covers a Rules queue
   whose length is above one window, a draw cut by `max_items`, an ordered queue whose last
-  entry fills its length, and a queue-owned item's resume point.
+  entry fills its length, a queue-owned item's resume point, and a queue that restarts into a
+  new round inside the sitting.
 - `server/src/nativeQueueDetail.test.ts` covers the full queue's `year`.

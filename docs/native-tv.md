@@ -147,7 +147,8 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   is reached: "Stops after this movie", "Stops after N episodes"), `queue` (the queue has
   nothing more: "Queue ends after N episodes"), `infinite` ("Keeps playing until you stop"),
   or `more` (the Playback Length is longer than one draw, or `max_items` cut the draw, and the
-  queue holds more, so QueuePilot adds items as the sitting plays, up to `playbackLength`). An
+  queue holds more, or a `restart_when_exhausted` queue would start a new round with queue-owned
+  items, so QueuePilot adds items as the sitting plays, up to `playbackLength`). An
   ordered queue whose draw stops the sitting with fewer entries than its length says `queue`
   when nothing is left after it. A queue-owned item's `state` and `offsetMs` come from the
   queue's own ledger, as a start resumes it, and it has `canMarkWatched: true`; any other guide
