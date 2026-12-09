@@ -4,7 +4,7 @@
 - **Date:** 2026-10-11
 - **Type:** Performance / provider reads
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** In part — the rule that episode lists and collection reads keep their own reads, and the `/library/metadata/<k1>,<k2>` batch path, by [A lineup reads its episodes, collections, and history in batches](2026-12-09-a-lineup-reads-its-episodes-in-batches.md)
 
 ## Decision
 

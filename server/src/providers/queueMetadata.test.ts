@@ -7,6 +7,14 @@ import type {
 } from "../types.js"
 import { queueMetadataClient } from "./queueMetadata.js"
 
+/** The keys a `/library/all?id=` read asks for, or null for any other path. */
+const listedKeys = (path: string): string[] | null => {
+  const match = path.match(/^\/library\/all\?id=([\d,]+)&/)
+  return match ? (match[1] ?? "").split(",") : null
+}
+const listing = (keys: string[]) =>
+  `/library/all?id=${keys.join(",")}&X-Plex-Container-Start=0&X-Plex-Container-Size=${keys.length}`
+
 const entries = (keys: string[]) =>
   keys.map((ratingKey) => ({ ratingKey, plexServer: null }))
 const movie = (ratingKey: string, viewCount = 0) => ({
@@ -39,7 +47,7 @@ suite("fresh lineup metadata batches", () => {
       "profile-token",
     )
     expect(calls).toEqual([
-      ["/library/metadata/1,2", "profile-token"],
+      [listing(["1", "2"]), "profile-token"],
     ])
     expect(
       (
@@ -102,9 +110,7 @@ suite("fresh lineup metadata batches", () => {
     const sizes: number[] = []
     const client: PlexClient = {
       container(path) {
-        const keys = path
-          .slice("/library/metadata/".length)
-          .split(",")
+        const keys = listedKeys(path) ?? []
         sizes.push(keys.length)
         return {
           Metadata: keys.reverse().map((key) => movie(key)),
@@ -138,7 +144,7 @@ suite("fresh lineup metadata batches", () => {
     const client: PlexClient = {
       container(path) {
         calls.push(path)
-        return path.includes(",")
+        return listedKeys(path)
           ? {
               Metadata: [
                 movie("1"),
@@ -169,7 +175,7 @@ suite("fresh lineup metadata batches", () => {
       ).toEqual([movie(key)])
     }
     expect(calls).toEqual([
-      "/library/metadata/1,2",
+      listing(["1", "2"]),
       "/library/metadata/1",
       "/library/metadata/2",
       "/library/metadata/9",
@@ -179,7 +185,7 @@ suite("fresh lineup metadata batches", () => {
   test("falls back after a batch failure and preserves individual failures", async () => {
     const client: PlexClient = {
       container(path) {
-        if (path.includes(",") || path.endsWith("/2"))
+        if (listedKeys(path) || path.endsWith("/2"))
           throw Error("unavailable")
         return { Metadata: [movie("1")] }
       },
@@ -253,9 +259,12 @@ suite("fresh lineup metadata batches", () => {
           return { Metadata: leaves }
         }
         return {
-          Metadata: path
-            .slice("/library/metadata/".length)
-            .split(",")
+          Metadata: (
+            listedKeys(path) ??
+            path
+              .slice("/library/metadata/".length)
+              .split(",")
+          )
             .flatMap((key) =>
               direct.has(key)
                 ? [defined(direct.get(key))]
