@@ -36,12 +36,19 @@ it everything in one call.
 
    `end` uses the session's own rule (`planForQueue()`): a start asks for more after its first
    window exactly when its Playback Length is infinite or longer than what it was handed. Only
-   a short draw is checked further. A Rules queue's short draw is its whole pool. A Picks queue
-   has more when an unfinished entry gave nothing to the draw, or when an entry in the draw
-   still holds an unwatched item the draw does not list; only the entries in the draw are
-   listed for that check.
+   a draw short of the length, in the length's own unit, is checked further:
+   - Any queue has more when `max_items` cut items off the draw.
+   - A Rules queue draws at most one window (`initialQueueSize`), so a draw that filled the
+     window has more, and a draw short of it is the whole pool.
+   - A Picks queue has more when an unfinished entry gave nothing to the draw, or when an entry
+     in the draw still holds an unwatched item the draw does not list. Only the entries in the
+     draw are listed for that check.
+   - An ordered queue counts entries. When its draw holds enough items to stop but fewer
+     entries than its length, the end is `queue` if nothing is left, else `length`.
 5. **Every full-queue item gains `year`** from the same metadata read as its artwork, and so does
    every guide item. Plex's `year` is used first, then the year of `originallyAvailableAt`.
+   A guide item that a queue-owned entry plays takes its `state` and `offsetMs` from the
+   queue's ledger, as a start resumes it.
 6. **One failing queue does not fail the guide.** Its row has `guide: null` and `error` (locked,
    unavailable, or a Plex failure). A caller outside the household is refused (403), as on every
    native route. The guide reads four queues at a time.
@@ -82,5 +89,7 @@ drawing the lineup.
   an unfinished entry that gave nothing to the draw, an unresolved entry, an infinite queue and
   the legacy `refill: true`, a short Rules pool, an empty queue that restarts, the people rule
   matching the catalog, the seasonal reset, a plain start that plays the row, one failing queue
-  beside a good one, and the route's 200 and 403.
+  beside a good one, and the route's 200 and 403. After review, it also covers a Rules queue
+  whose length is above one window, a draw cut by `max_items`, an ordered queue whose last
+  entry fills its length, and a queue-owned item's resume point.
 - `server/src/nativeQueueDetail.test.ts` covers the full queue's `year`.

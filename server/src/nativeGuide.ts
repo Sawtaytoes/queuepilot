@@ -14,6 +14,7 @@
 
 import { drawWithSeed } from "./drawRandom.js"
 import {
+  initialQueueSize,
   type PlaybackTarget,
   playbackLength,
 } from "./engine/playbackLength.js"
@@ -100,40 +101,62 @@ export function lengthUnit(cfg: {
  * How the sitting ends. It uses the session's own rule (`planForQueue` in `nativeTv.ts`): a
  * start asks for more after its first window exactly when the Playback Length is infinite or
  * longer than the number of items it was handed.
+ *
+ * `isShortOfLength` is true when the draw holds fewer than the Playback Length in its own unit.
+ * An ordered queue counts entries, so its draw can hand over enough items to stop while holding
+ * fewer entries than its length: the sitting stops either way, and `hasMore` says whether that
+ * is the length or the end of the queue.
  */
 export function sittingEnd(
   target: PlaybackTarget,
   count: number,
   hasMore: boolean,
+  isShortOfLength: boolean = target != null &&
+    count < target,
 ): SittingEnd {
   if (!count) return "queue"
   if (target == null) return "infinite"
-  if (count >= target) return "length"
+  if (count >= target)
+    return isShortOfLength && !hasMore ? "queue" : "length"
   return hasMore ? "more" : "queue"
 }
+
+/** The entries a draw's items came from. */
+const entriesOf = (
+  lineup: readonly PlexPlayItem[],
+): Set<string> =>
+  new Set(
+    lineup
+      .map(namedEntryOf)
+      .filter((key): key is string => key != null),
+  )
 
 /**
  * True when the queue holds something to play after `lineup`, which is shorter than the
  * Playback Length. Read only for that short lineup, so the cost stays off the common rows.
  *
- * - A Rules queue draws every item its rules allow up to the length, so a short draw is the
- *   whole pool.
+ * - Any queue has more when `max_items` cut items off the draw.
+ * - A Rules queue draws at most one window (`initialQueueSize`). A draw that filled it may
+ *   leave more in the pool; a draw short of it is the whole pool.
  * - A Picks queue has more when an unfinished entry gave nothing to the lineup (an ordered
  *   queue past its first window), or when an entry in the lineup still holds an unwatched item
  *   the lineup does not list (an entry gives only its batch of episodes per draw).
  */
 async function hasMoreAfter(
   access: QueueAccess,
-  drawn: { remaining?: unknown; unresolved?: unknown },
+  drawn: {
+    play: readonly unknown[]
+    remaining?: unknown
+    unresolved?: unknown
+  },
   lineup: readonly PlexPlayItem[],
+  target: number,
 ): Promise<boolean> {
   const { setId, cfg, binding } = access
-  if (cfg.source !== "queue") return false
-  const named = new Set(
-    lineup
-      .map(namedEntryOf)
-      .filter((key): key is string => key != null),
-  )
+  if (drawn.play.length > lineup.length) return true
+  if (cfg.source !== "queue")
+    return drawn.play.length >= initialQueueSize(target)
+  const named = entriesOf(lineup)
   const unresolved = Array.isArray(drawn.unresolved)
     ? drawn.unresolved.length
     : 0
@@ -176,8 +199,28 @@ export function guideItems(
   return lineup.map((raw, index) => {
     const fields = playItemFields(raw)
     const key = itemKey(raw)
+    // A queue-owned entry resumes from the queue's own ledger, as a start does, not from Plex.
+    const own = raw as {
+      queueOwnHistory?: unknown
+      queueEntryKey?: unknown
+      queueResumeOffset?: unknown
+    }
+    const isOwn =
+      own.queueOwnHistory === true &&
+      typeof own.queueEntryKey === "string"
+    const ownOffset = Number(own.queueResumeOffset) || 0
     return {
       ...fields,
+      ...(isOwn
+        ? {
+            state:
+              ownOffset > 0
+                ? ("in_progress" as const)
+                : ("unwatched" as const),
+            offsetMs: ownOffset,
+            canMarkWatched: true,
+          }
+        : {}),
       durationMs:
         fields.durationMs ??
         facts.durations.get(key) ??
@@ -226,16 +269,19 @@ export async function guideRowFor(
     drawn.play as PlexPlayItem[],
   )
   const target = playbackLength(cfg)
-  const isShort =
+  const unit = lengthUnit(cfg)
+  const isShortOfLength =
     lineup.length > 0 &&
     target != null &&
-    lineup.length < target
+    (unit === "entries"
+      ? entriesOf(lineup).size < target
+      : lineup.length < target)
   const durations = new Map<string, number>(),
     years = new Map<string, number>()
   const [artwork, hasMore] = await Promise.all([
     artworkFor(access, lineup, durations, years),
-    isShort
-      ? hasMoreAfter(access, drawn, lineup)
+    isShortOfLength && target != null
+      ? hasMoreAfter(access, drawn, lineup, target)
       : Promise.resolve(false),
   ])
   const isPicks = cfg.source === "queue"
@@ -249,9 +295,14 @@ export async function guideRowFor(
       (await isExhaustedAfterStart(setId, cfg, drawn)),
     sitting: {
       playbackLength: target,
-      unit: lengthUnit(cfg),
+      unit,
       count: lineup.length,
-      end: sittingEnd(target, lineup.length, hasMore),
+      end: sittingEnd(
+        target,
+        lineup.length,
+        hasMore,
+        isShortOfLength,
+      ),
     },
     items: guideItems(access.homeServerId, lineup, {
       artwork,

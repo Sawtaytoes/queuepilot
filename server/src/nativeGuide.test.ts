@@ -32,6 +32,15 @@ describe("how a guide row's sitting ends", () => {
     },
   )
 
+  test("an ordered queue's draw that stops with fewer entries than its length", () => {
+    // Enough items to stop, fewer entries than the length: the queue or the length ends it.
+    expect(sittingEnd(3, 3, false, true)).toBe("queue")
+    expect(sittingEnd(3, 3, true, true)).toBe("length")
+    // Fewer items than the length: the start asks for more.
+    expect(sittingEnd(3, 2, true, true)).toBe("more")
+    expect(sittingEnd(3, 2, false, true)).toBe("queue")
+  })
+
   test("only an ordered Picks queue counts its length in entries", () => {
     expect(
       lengthUnit({ source: "queue", add_as: "priority" }),

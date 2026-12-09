@@ -3340,6 +3340,127 @@ describe("native TV guide: each queue's sitting in one call", () => {
     expect(fixture.resolveMember).not.toHaveBeenCalled()
   })
 
+  test("a Rules draw that fills its window, or that max_items cuts, has more to play", async () => {
+    const draw = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ratingKey: String(801 + index),
+        title: `Short ${index + 1}`,
+        type: "movie",
+      }))
+    // A Custom length above the window: the provider draws one window, a start tops up.
+    useQueue("pool", { source: "rotation", length: 30 })
+    fixture.provider.buckets.mockResolvedValue({
+      play: draw(12),
+    })
+    expect((await rowOf("pool")).sitting).toEqual({
+      playbackLength: 30,
+      unit: "items",
+      count: 12,
+      end: "more",
+    })
+    const plan = await createNativePlan("pool", tvA)
+    expect(plan.refill).toBe(true)
+    // The same length with a pool that ran out before the window filled.
+    fixture.provider.buckets.mockResolvedValue({
+      play: draw(5),
+    })
+    expect((await rowOf("pool")).sitting.end).toBe("queue")
+    // max_items cuts a full draw: the session hands the rest over in later windows.
+    useQueue("pool", {
+      source: "rotation",
+      length: 12,
+      max_items: 4,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: draw(12),
+    })
+    expect((await rowOf("pool")).sitting).toMatchObject({
+      count: 4,
+      end: "more",
+    })
+  })
+
+  test("an ordered queue whose last entry fills the length says the queue ends", async () => {
+    useQueue("ordered", {
+      source: "queue",
+      add_as: "priority",
+      length: 3,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+      ],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [
+        episode("201", 1),
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+      ],
+    })
+    // One entry, three episodes: the start stops, and nothing is left after it.
+    expect((await rowOf("ordered")).sitting).toEqual({
+      playbackLength: 3,
+      unit: "entries",
+      count: 3,
+      end: "queue",
+    })
+    // The same entry with an episode after the draw: the length stops it, not the queue.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+        episode("205", 5),
+      ],
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "length",
+    )
+  })
+
+  test("a queue-owned item shows the queue's own resume point, as a start resumes it", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 2,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        {
+          ...episode("202", 2),
+          viewOffset: 0,
+          queueEntryKey: "signal-garden",
+          queueOwnHistory: true,
+          queueResumeOffset: 600000,
+        },
+        { ...episode("203", 3), viewOffset: 9000 },
+      ],
+      led: [],
+    })
+    const [owned, plexItem] = (await rowOf("anime")).items
+    expect(owned).toMatchObject({
+      state: "in_progress",
+      offsetMs: 600000,
+      canMarkWatched: true,
+    })
+    // A Plex-history item keeps Plex's own offset and no watched mark.
+    expect(plexItem).toMatchObject({
+      offsetMs: 9000,
+      canMarkWatched: false,
+    })
+  })
+
   test("an empty queue that restarts says its next start begins a new round", async () => {
     useQueue("films", {
       source: "queue",
