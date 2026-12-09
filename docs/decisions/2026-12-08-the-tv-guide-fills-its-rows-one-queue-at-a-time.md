@@ -109,4 +109,17 @@ The numbers on the production server after the deploy are in
 
 ## After the deploy
 
-Filled in after the deploy.
+Measured on the production server over HTTP on December 8, 2026. Before is the build of
+`7c409d8`; after is the build of `a1d5187` (this decision), deployed at 10:46 PM CST. The
+first "after" run came right after the restart (cold); the second came a minute later (warm).
+Rows were read in the catalog's order, three at a time, as the TV is to read them.
+
+| Measure | Before | After, cold | After, warm |
+| --- | --- | --- | --- |
+| Catalog (`/native/queues`) | 0.23 to 0.33 s | 0.03 s | 0.03 s |
+| First row on screen | the whole guide: 11.9 to 25.4 s | 2.65 s | 1.70 s |
+| First eight rows | the whole guide | 7.3 s | 5.7 s |
+| All 21 rows, one route call each | the whole guide | 14.2 s | 9.4 s |
+| Whole guide (`/native/guide?people=`) | 25.4 s cold, 17.9 s warm; later 15.7, 17.3, 12.7, 11.9 s | — | 9.1 s, 8.8 s |
+
+No row failed in any of these runs.
