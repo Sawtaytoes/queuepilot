@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-08
 - **Type:** API / native TV / performance
-- **Supersedes:** In part, [The TV guide reads every queue's sitting in one call](2026-12-08-the-tv-guide-reads-every-sitting-in-one-call.md): its reason "One call", and the TV's use of the whole guide for Home. What a row holds, the shown seed, the stop reasons, and `year` are unchanged.
+- **Supersedes:** In part, [The TV guide reads every queue's sitting in one call](2026-12-08-the-tv-guide-reads-every-sitting-in-one-call.md): its reason "One call", the TV's use of the whole guide for Home, and item 6's four queues at a time (now three). What a row holds, the shown seed, the stop reasons, and `year` are unchanged.
 - **Superseded by:** —
 
 ## Decision
@@ -36,7 +36,7 @@ The TV draws Home in two steps, and the server reads less Plex for each row.
    `engine/select.ts`). The answer is their union, so the order does not matter. The pages of
    one account and section stay in order. Starts and scans get this too.
 6. **The whole guide reads three queues at a time, not four.** Three was the fastest limit
-   measured (see Why).
+   measured (see Why and Evidence).
 
 Every change is additive. A TV on 0.6.6 to 0.6.8 reads the same fields from the same routes.
 
