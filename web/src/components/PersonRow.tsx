@@ -95,7 +95,10 @@ export function PersonRow({
             person={person}
           />
         ) : isEditingBedtime && !isConfirming ? (
+          // Keyed by the stored bedtime, so a change from elsewhere resets the pickers rather
+          // than leaving an old pick that one Save would write back over it.
           <PersonBedtimePanel
+            key={person.bedtime ?? "none"}
             onClose={() => setPanel(null)}
             person={person}
           />
@@ -149,7 +152,7 @@ export function PersonRow({
               aria-expanded={isEditingBedtime}
               aria-label={
                 bedtime
-                  ? `Bedtime for ${person.displayName}: ${bedtime}`
+                  ? `Bedtime ${bedtime} for ${person.displayName}`
                   : `Bedtime for ${person.displayName}: none`
               }
               intent="neutral"

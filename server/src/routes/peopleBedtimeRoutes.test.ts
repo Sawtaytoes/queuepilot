@@ -140,10 +140,14 @@ describe("PATCH /api/people/:id with a bedtime", () => {
   test("refuses a value that is not a time of day, and stores nothing", async () => {
     for (const bad of [
       "25:00",
+      "24:00",
       "8:30 PM",
       "bedtime",
+      "   ",
       2030,
       true,
+      { hour: 20 },
+      ["20:30"],
     ]) {
       const answer = await patch("ada", { bedtime: bad })
       expect(answer.status).toBe(400)

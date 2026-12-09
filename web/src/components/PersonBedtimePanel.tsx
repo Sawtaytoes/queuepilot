@@ -1,5 +1,5 @@
 import { Button } from "@charcuterie/ui"
-import { Moon } from "lucide-react"
+import { Check, Eraser, Moon } from "lucide-react"
 import { useState } from "react"
 import {
   BEDTIME_HOUR_OPTIONS,
@@ -117,6 +117,7 @@ export function PersonBedtimePanel({
             onClick={() => void write(null)}
             size="sm"
           >
+            <Eraser aria-hidden="true" size={14} />
             No bedtime
           </Button>
         ) : null}
@@ -127,6 +128,7 @@ export function PersonBedtimePanel({
           onClick={onClose}
           size="sm"
         >
+          <Check aria-hidden="true" size={14} />
           Done
         </Button>
       </span>

@@ -146,7 +146,7 @@ try {
   assert.equal(patches, 1)
   await page
     .getByRole("button", {
-      name: "Bedtime for Ada: 8:30 PM",
+      name: "Bedtime 8:30 PM for Ada",
     })
     .waitFor()
   console.log(
@@ -167,7 +167,7 @@ try {
     .click()
   await page
     .getByRole("button", {
-      name: "Bedtime for Grace: 12:05 AM",
+      name: "Bedtime 12:05 AM for Grace",
     })
     .waitFor()
   assert.equal(await bedtimeOf("grace"), "00:05")
@@ -176,7 +176,7 @@ try {
   // Re-opening shows the stored time, and offers to clear it.
   await page
     .getByRole("button", {
-      name: "Bedtime for Ada: 8:30 PM",
+      name: "Bedtime 8:30 PM for Ada",
     })
     .click()
   await page.waitForSelector(
@@ -227,7 +227,7 @@ try {
   await openEditor(narrow)
   await narrow
     .getByRole("button", {
-      name: "Bedtime for Ada: 8:30 PM",
+      name: "Bedtime 8:30 PM for Ada",
     })
     .click()
   await narrow.waitForSelector(
