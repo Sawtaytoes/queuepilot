@@ -117,7 +117,7 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   `{setId, kind: "picks"|"rules", layout: "grid"|"list", isWholeQueue, isLineupShuffled, isRestartPending,
   lineup: {count, endPosition}, isTruncated, entries: [{entryKey, title, type, lane,
   watchHistory, isShuffled, isUnresolved, items: [{position, ratingKey, serverId, plexServer,
-  title, type, show, season, episode, isSpecial, durationMs, state:
+  title, type, show, season, episode, isSpecial, durationMs, year, state:
   "watched"|"in_progress"|"unwatched", offsetMs, section: {startMs, endMs}|null, lineupIndex,
   isNext, canMarkWatched, artwork: {thumb, parentThumb, grandparentThumb, art}}]}]}`.
   `layout` is `grid` only when movies outnumber episodes. The lineup is the first window a
@@ -131,6 +131,34 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   item's `section` is the window the engine stamped on it.
   `endPosition` is the flattened position of the last lineup item. Artwork paths are relative to `serverId`. A Rules queue
   returns one `type: "lineup"` entry holding its lineup (`isWholeQueue: false`).
+  `year` is the release year from the same Plex metadata read as the artwork (the episode's air
+  date's year when Plex has no `year`), or null. It was added on 2026-12-08; older servers omit it.
+- `GET /api/native/guide?people=<comma-separated-person-ids>` → the TV guide's Home in one call:
+  `{queues: [{...every field of a /native/queues queue, guide: {kind: "picks"|"rules",
+  isLineupShuffled, isRestartPending, sitting: {playbackLength, unit: "entries"|"items", count,
+  end: "length"|"queue"|"infinite"|"more"}, items: [...full-queue item fields, entryKey]} | null,
+  error: string | null}], people}`. The queues, their order, and the people rule are exactly
+  `/native/queues`'s. Each row's `items` are what a plain start plays first, in play order: the
+  same first window and the same seed as the full queue (`nativeLineup.ts`), so a plain start
+  within 10 minutes plays the row unless the queue or its history changed, and a later full
+  queue for that queue replaces the seed. `playbackLength` is the queue's Playback Length
+  (null for infinite); `unit` says whether it counts whole entries (an ordered Picks queue) or
+  items. `end` is how the sitting ends after the listed items: `length` (the Playback Length
+  is reached: "Stops after this movie", "Stops after N episodes"), `queue` (the queue has
+  nothing more: "Queue ends after N episodes"), `infinite` ("Keeps playing until you stop"),
+  or `more` (the Playback Length is longer than one draw, or `max_items` cut the draw, and the
+  queue holds more, or a `restart_when_exhausted` queue would start a new round with queue-owned
+  items, so QueuePilot adds items as the sitting plays, up to `playbackLength`). An
+  ordered queue whose draw stops the sitting with fewer entries than its length says `queue`
+  when nothing is left after it. A queue-owned item's `state` and `offsetMs` come from the
+  queue's own ledger, as a start resumes it, and it has `canMarkWatched: true`; any other guide
+  item has `canMarkWatched: false`. An empty row is
+  `count: 0, end: "queue"`; with `isRestartPending` the next start begins a new round. One
+  queue that fails (locked, unavailable, Plex failed) gets `guide: null` and its `error`, and
+  the other rows stand. Each queue is read as its own profile, four at a time. A seasonal
+  reset that is due runs before the draw. There is no count of items left after the sitting:
+  only a whole listing gives it, and that is what made the full queue too slow for Home.
+  Decision: `docs/decisions/2026-12-08-the-tv-guide-reads-every-sitting-in-one-call.md`.
 - `GET /api/native/history?days=30` (1–365) →
   `{profile: {uuid, name}, hiddenLockedQueues, sittingGapMinutes: 75, since, queues: [{setId, title,
   lastWatchedAt, sittings: [{startedAt, endedAt, items: [{setId, entryKey, ratingKey,

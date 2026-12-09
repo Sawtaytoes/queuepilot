@@ -4,6 +4,7 @@ import {
   type ExpandedEntry,
   FULL_QUEUE_MAX_ITEMS,
   fillDurations,
+  fillYears,
   spliceStart,
 } from "./nativeQueueDetail.js"
 import type { PlexPlayItem } from "./types.js"
@@ -351,6 +352,28 @@ describe("the full queue's lineup marks", () => {
     )
     // The episode keeps its own length; only the missing one is filled.
     expect(lengths).toEqual([7_200_000, 1_440_000])
+  })
+
+  test("every listed item takes its release year from the metadata read", () => {
+    const full = assembleFullQueue(
+      "watch",
+      "home",
+      [entry("show", [item("101"), item("102")])],
+      [play("101")],
+      { isLineupShuffled: false },
+    )
+    // Assembled without a year; the read fills the ones Plex knows.
+    expect(
+      full.entries.flatMap((value) =>
+        value.items.map((listed) => listed.year),
+      ),
+    ).toEqual([null, null])
+    fillYears(full, new Map([[":101", 2004]]))
+    expect(
+      full.entries.flatMap((value) =>
+        value.items.map((listed) => listed.year),
+      ),
+    ).toEqual([2004, null])
   })
 
   test("the layout follows the whole content, not only what fits under the cap", () => {

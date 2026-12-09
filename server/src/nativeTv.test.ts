@@ -334,6 +334,7 @@ import {
   nativeAddToQueue,
   nativeEvent,
   nativeFullQueue,
+  nativeGuide,
   nativeMarkWatched,
   nativeQueues,
   readNativePlan,
@@ -3031,5 +3032,658 @@ describe("a rewatch queue started twice", () => {
     } finally {
       fixture.metadata = {}
     }
+  })
+})
+
+describe("native TV guide: each queue's sitting in one call", () => {
+  const originalQueues = fixture.queues
+  const originalRouting = fixture.routing
+  const tvA = { proof: "fixture-profile", deviceId: "tv-a" }
+  const episode = (ratingKey: string, number: number) => ({
+    ratingKey,
+    title: `Chapter ${number}`,
+    show: "Signal Garden",
+    season: 1,
+    episode: number,
+    type: "episode",
+    duration: 1400000,
+    lineupEntryKey: "signal-garden",
+  })
+  /** One Plex queue in the registry and the settings, with the cfg a test gives it. */
+  const useQueue = (
+    id: string,
+    cfg: Record<string, unknown>,
+  ) => {
+    fixture.queues = [
+      ...fixture.queues.filter((queue) => queue.id !== id),
+      {
+        id,
+        provider_kind: "plex",
+        enabled: true,
+        source: cfg.source,
+      },
+    ]
+    fixture.routing = {
+      ...fixture.routing,
+      [id]: { account_id: 1, enabled: true, ...cfg },
+    }
+  }
+  const rowOf = async (id: string) => {
+    const guide = await nativeGuide([], tvA)
+    const queue = defined(
+      guide.queues.find((entry) => entry.id === id),
+    )
+    expect(queue.error).toBeNull()
+    return defined(queue.guide)
+  }
+  beforeEach(() => {
+    fixture.queues = originalQueues.filter(
+      (queue) => queue.provider_kind !== "plex",
+    )
+    fixture.routing = {}
+    fixture.entries = [
+      {
+        key: "signal-garden",
+        title: "Signal Garden",
+        watchHistory: "queue",
+      },
+    ]
+    fixture.ledger = new Map([
+      [
+        "201",
+        { isCompleted: true, positionMs: 0, durationMs: 0 },
+      ],
+    ])
+    fixture.resolveMember.mockReset()
+    fixture.seasonalReset.mockClear()
+  })
+  afterEach(() => {
+    fixture.queues = originalQueues
+    fixture.routing = originalRouting
+    fixture.entries = []
+    fixture.ledger = new Map()
+    fixture.metadata = {}
+    clearShownSeeds()
+  })
+
+  test("a Playback Length 1 movie queue stops after its one movie, with its year and art", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        {
+          ratingKey: "501",
+          title: "Harbor Lights",
+          type: "movie",
+          lineupEntryKey: "harbor-lights",
+        },
+      ],
+      remaining: 4,
+      led: [],
+    })
+    fixture.metadata["/library/metadata/501"] = {
+      ratingKey: "501",
+      year: 1999,
+      duration: 5400000,
+      thumb: "/library/metadata/501/thumb/1",
+      art: "/library/metadata/501/art/1",
+    }
+    const row = await rowOf("films")
+    expect(row).toMatchObject({
+      kind: "picks",
+      isLineupShuffled: false,
+      isRestartPending: false,
+      sitting: {
+        playbackLength: 1,
+        unit: "entries",
+        count: 1,
+        end: "length",
+      },
+    })
+    expect(row.items).toEqual([
+      expect.objectContaining({
+        ratingKey: "501",
+        serverId: "fixture-home-server",
+        title: "Harbor Lights",
+        type: "movie",
+        year: 1999,
+        durationMs: 5400000,
+        position: 0,
+        lineupIndex: 0,
+        isNext: true,
+        entryKey: "harbor-lights",
+        artwork: {
+          thumb: "/library/metadata/501/thumb/1",
+          parentThumb: null,
+          grandparentThumb: null,
+          art: "/library/metadata/501/art/1",
+        },
+      }),
+    ])
+    // A long lineup is never expanded: only a short one asks whether the queue has more.
+    expect(fixture.resolveMember).not.toHaveBeenCalled()
+  })
+
+  test("an N-episode queue stops after N episodes", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 3,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+      ],
+      remaining: 1,
+      led: [],
+    })
+    const row = await rowOf("anime")
+    expect(row.sitting).toEqual({
+      playbackLength: 3,
+      unit: "items",
+      count: 3,
+      end: "length",
+    })
+    expect(row.isLineupShuffled).toBe(true)
+    expect(
+      row.items.map((item) => [
+        item.show,
+        item.season,
+        item.episode,
+        item.title,
+        item.isNext,
+      ]),
+    ).toEqual([
+      ["Signal Garden", 1, 2, "Chapter 2", true],
+      ["Signal Garden", 1, 3, "Chapter 3", false],
+      ["Signal Garden", 1, 4, "Chapter 4", false],
+    ])
+  })
+
+  test("a sitting longer than the rest of the queue ends with the queue", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 12,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2), episode("203", 3)],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
+    // The entry's only other episode is one the queue has already played.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [
+        episode("201", 1),
+        episode("202", 2),
+        episode("203", 3),
+      ],
+    })
+    expect((await rowOf("anime")).sitting).toEqual({
+      playbackLength: 12,
+      unit: "items",
+      count: 2,
+      end: "queue",
+    })
+  })
+
+  test("a short draw from an entry that holds more says QueuePilot adds more", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 12,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2), episode("203", 3)],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
+    // One unwatched episode past the draw: a later draw in the sitting plays it.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [
+        episode("201", 1),
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+      ],
+    })
+    expect((await rowOf("anime")).sitting.end).toBe("more")
+    // Another unfinished entry gave nothing to the draw: more, with no listing read.
+    fixture.resolveMember.mockClear()
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 2,
+      unresolved: [],
+      led: [],
+    })
+    expect((await rowOf("anime")).sitting.end).toBe("more")
+    expect(fixture.resolveMember).not.toHaveBeenCalled()
+    // An entry Plex cannot find this read is not something left to play.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [episode("201", 1), episode("202", 2)],
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 2,
+      unresolved: ["missing-entry"],
+      led: [],
+    })
+    expect((await rowOf("anime")).sitting.end).toBe("queue")
+  })
+
+  test("an infinite queue keeps playing until the viewer stops", async () => {
+    useQueue("shorts", {
+      source: "rotation",
+      length: "infinite",
+    })
+    const twelve = Array.from(
+      { length: 12 },
+      (_, index) => ({
+        ratingKey: String(601 + index),
+        title: `Short ${index + 1}`,
+        type: "movie",
+      }),
+    )
+    fixture.provider.buckets.mockResolvedValue({
+      play: twelve,
+      led: [],
+    })
+    const row = await rowOf("shorts")
+    expect(row).toMatchObject({
+      kind: "rules",
+      isLineupShuffled: true,
+      sitting: {
+        playbackLength: null,
+        unit: "items",
+        count: 12,
+        end: "infinite",
+      },
+    })
+    expect(
+      row.items.every((item) => item.entryKey === null),
+    ).toBe(true)
+    // The legacy `refill: true` spelling is infinite too.
+    useQueue("shorts", { source: "rotation", refill: true })
+    expect((await rowOf("shorts")).sitting.end).toBe(
+      "infinite",
+    )
+  })
+
+  test("a Rules pool that draws fewer than its length has nothing more", async () => {
+    useQueue("rewatch", {
+      source: "rotation",
+      behavior: "rewatch",
+      length: 3,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [{ ratingKey: "701", title: "Lantern Bay" }],
+      isRewatch: true,
+    })
+    expect((await rowOf("rewatch")).sitting).toEqual({
+      playbackLength: 3,
+      unit: "items",
+      count: 1,
+      end: "queue",
+    })
+    expect(fixture.resolveMember).not.toHaveBeenCalled()
+  })
+
+  test("a Rules draw that fills its window, or that max_items cuts, has more to play", async () => {
+    const draw = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ratingKey: String(801 + index),
+        title: `Short ${index + 1}`,
+        type: "movie",
+      }))
+    // A Custom length above the window: the provider draws one window, a start tops up.
+    useQueue("pool", { source: "rotation", length: 30 })
+    fixture.provider.buckets.mockResolvedValue({
+      play: draw(12),
+    })
+    expect((await rowOf("pool")).sitting).toEqual({
+      playbackLength: 30,
+      unit: "items",
+      count: 12,
+      end: "more",
+    })
+    const plan = await createNativePlan("pool", tvA)
+    expect(plan.refill).toBe(true)
+    // The same length with a pool that ran out before the window filled.
+    fixture.provider.buckets.mockResolvedValue({
+      play: draw(5),
+    })
+    expect((await rowOf("pool")).sitting.end).toBe("queue")
+    // max_items cuts a full draw: the session hands the rest over in later windows.
+    useQueue("pool", {
+      source: "rotation",
+      length: 12,
+      max_items: 4,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: draw(12),
+    })
+    expect((await rowOf("pool")).sitting).toMatchObject({
+      count: 4,
+      end: "more",
+    })
+  })
+
+  test("an ordered queue whose last entry fills the length says the queue ends", async () => {
+    useQueue("ordered", {
+      source: "queue",
+      add_as: "priority",
+      length: 3,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+      ],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [
+        episode("201", 1),
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+      ],
+    })
+    // One entry, three episodes: the start stops, and nothing is left after it.
+    expect((await rowOf("ordered")).sitting).toEqual({
+      playbackLength: 3,
+      unit: "entries",
+      count: 3,
+      end: "queue",
+    })
+    // The same entry with an episode after the draw: the length stops it, not the queue.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [
+        episode("202", 2),
+        episode("203", 3),
+        episode("204", 4),
+        episode("205", 5),
+      ],
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "length",
+    )
+  })
+
+  test("a queue that restarts when it runs out keeps playing into a new round", async () => {
+    useQueue("ordered", {
+      source: "queue",
+      add_as: "priority",
+      length: 3,
+      restart_when_exhausted: true,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
+    // Episode 201 is watched in the queue's ledger; the restart clears it, so it plays again.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [episode("201", 1), episode("202", 2)],
+    })
+    expect((await rowOf("ordered")).sitting).toMatchObject({
+      count: 1,
+      end: "more",
+    })
+    // A Plex-history entry stays watched in Plex after a restart, so the queue ends.
+    fixture.entries = [
+      {
+        key: "signal-garden",
+        title: "Signal Garden",
+        watchHistory: "provider",
+      },
+    ]
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [episode("202", 2)],
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "queue",
+    )
+    // Another finished queue-owned entry comes back too.
+    fixture.entries = [
+      {
+        key: "signal-garden",
+        title: "Signal Garden",
+        watchHistory: "provider",
+      },
+      {
+        key: "harbor-lights",
+        title: "Harbor Lights",
+        watchHistory: "queue",
+      },
+    ]
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "more",
+    )
+    // An entry Plex cannot find is not done, so the queue does not restart.
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 2,
+      unresolved: ["Gone Film"],
+      led: [],
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "queue",
+    )
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
+    // Without the restart, a finished queue-owned entry stays finished.
+    useQueue("ordered", {
+      source: "queue",
+      add_as: "priority",
+      length: 3,
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "queue",
+    )
+  })
+
+  test("a queue-owned item shows the queue's own resume point, as a start resumes it", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 2,
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        {
+          ...episode("202", 2),
+          viewOffset: 0,
+          queueEntryKey: "signal-garden",
+          queueOwnHistory: true,
+          queueResumeOffset: 600000,
+        },
+        { ...episode("203", 3), viewOffset: 9000 },
+      ],
+      led: [],
+    })
+    const [owned, plexItem] = (await rowOf("anime")).items
+    expect(owned).toMatchObject({
+      state: "in_progress",
+      offsetMs: 600000,
+      canMarkWatched: true,
+    })
+    // A Plex-history item keeps Plex's own offset and no watched mark.
+    expect(plexItem).toMatchObject({
+      offsetMs: 9000,
+      canMarkWatched: false,
+    })
+  })
+
+  test("an empty queue that restarts says its next start begins a new round", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+      restart_when_exhausted: true,
+    })
+    fixture.listSet.mockResolvedValue([
+      { key: "harbor-lights", done: true },
+    ])
+    fixture.provider.buckets.mockResolvedValue({
+      play: [],
+      led: [],
+    })
+    const row = await rowOf("films")
+    expect(row.isRestartPending).toBe(true)
+    expect(row.sitting).toMatchObject({
+      count: 0,
+      end: "queue",
+    })
+    expect(row.items).toEqual([])
+    fixture.listSet.mockResolvedValue([])
+  })
+
+  test("lists the same queues as the catalog for the same people, and runs a due seasonal reset first", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+    })
+    useQueue("shorts", {
+      source: "rotation",
+      length: "infinite",
+    })
+    fixture.members.set("films", [
+      { kind: "person", id: "ada", role: "required" },
+    ])
+    fixture.members.set("shorts", [
+      { kind: "person", id: "grace", role: "required" },
+    ])
+    for (const people of [[], ["ada"], ["grace"]]) {
+      const guide = await nativeGuide(people, tvA)
+      const catalog = await nativeQueues(people)
+      expect(guide.queues.map((queue) => queue.id)).toEqual(
+        catalog.queues.map((queue) => queue.id),
+      )
+      expect(guide.people).toEqual(catalog.people)
+    }
+    fixture.seasonalReset.mockClear()
+    await nativeGuide(["ada"], tvA)
+    expect(
+      fixture.seasonalReset.mock.calls.map(
+        (call) => call[0],
+      ),
+    ).toEqual(["films"])
+  })
+
+  test("a plain start on the TV plays the lineup its guide row showed", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 2,
+    })
+    const draws: number[] = []
+    fixture.provider.buckets.mockImplementation(
+      async () => {
+        const draw = drawRandom()
+        draws.push(draw)
+        return {
+          play:
+            draw < 0.5
+              ? [episode("202", 2), episode("203", 3)]
+              : [episode("203", 3), episode("202", 2)],
+          led: [],
+        }
+      },
+    )
+    const shown = (await rowOf("anime")).items.map(
+      (item) => item.ratingKey,
+    )
+    const plan = await createNativePlan("anime", tvA)
+    expect(draws[1]).toBe(draws[0])
+    expect(
+      plan.items.map((item) => item.ratingKey),
+    ).toEqual(shown)
+  })
+
+  test("one queue that cannot be read keeps the other rows", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+    })
+    useQueue("gated", {
+      source: "queue",
+      requires_profile: "Nobody Here",
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [{ ratingKey: "501", title: "Harbor Lights" }],
+      led: [],
+    })
+    const guide = await nativeGuide([], tvA)
+    const gated = defined(
+      guide.queues.find((queue) => queue.id === "gated"),
+    )
+    expect(gated.guide).toBeNull()
+    expect(gated.error).toMatch(/not in this Plex Home/)
+    expect(
+      guide.queues.find((queue) => queue.id === "films")
+        ?.guide?.sitting.end,
+    ).toBe("length")
+  })
+
+  test("the route answers a household device and refuses anybody else", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [{ ratingKey: "501", title: "Harbor Lights" }],
+      led: [],
+    })
+    const app = nativeTvRoutes()
+    const ok = await app.request("/native/guide?people=", {
+      headers: {
+        "X-Plex-Profile-Token": "fixture-profile",
+        "X-QueuePilot-Device": "tv-a",
+      },
+    })
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("Cache-Control")).toBe("no-store")
+    const body = (await ok.json()) as {
+      queues: { id: string; guide: { items: unknown[] } }[]
+    }
+    expect(body.queues.map((queue) => queue.id)).toEqual([
+      "films",
+    ])
+    const refused = await app.request("/native/guide", {
+      headers: {
+        "X-Plex-Profile-Token": "fixture-stranger",
+      },
+    })
+    expect(refused.status).toBe(403)
+    const unsigned = await app.request("/native/guide")
+    expect(unsigned.status).toBe(403)
   })
 })
