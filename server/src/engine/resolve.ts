@@ -1024,7 +1024,9 @@ export async function resolveQueueEntry(
 // Collections as ordered entries — port of plex.py
 // --------------------------------------------------------------------------- //
 // Index of the collection child a manual start names, or -1. Port of _start_member_index.
-function startMemberIndex(
+// Exported for the lineup prefetch (`providers/queueMetadata.ts`), which reads only the members
+// this floor leaves.
+export function startMemberIndex(
   children: readonly PlexMetadata[],
   start: Start | null | undefined,
 ): number {

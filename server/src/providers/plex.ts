@@ -397,16 +397,18 @@ export function plexProvider({
             60,
             clientForEntry,
           )
-        const watched = await select.watchedForSet(
-          plexClient,
-          cfg,
-          binding,
-        )
-        queueClient = await queueMetadataClient(
-          plexClient,
-          entries,
-          token,
-        )
+        // The watch history and the entries' own reads do not depend on each other, so Plex
+        // answers both at once. Neither draws from the RNG.
+        const [watched, prefetched] = await Promise.all([
+          select.watchedForSet(plexClient, cfg, binding),
+          queueMetadataClient(
+            plexClient,
+            entries,
+            token,
+            cfg,
+          ),
+        ])
+        queueClient = prefetched
         // The rng is REQUIRED, not optional: a channel (kind: anime) plays its members in a
         // shuffled order, and nextQueue only shuffles when handed one. Python defaulted it to
         // the `random` module; this call site did not, so every channel quietly played in

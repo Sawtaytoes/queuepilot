@@ -4,7 +4,7 @@
 - **Date:** 2026-12-08
 - **Type:** API / native TV / performance
 - **Supersedes:** In part, [The TV guide reads every queue's sitting in one call](2026-12-08-the-tv-guide-reads-every-sitting-in-one-call.md): its reason "One call", the TV's use of the whole guide for Home, and item 6's four queues at a time (now three). What a row holds, the shown seed, the stop reasons, and `year` are unchanged.
-- **Superseded by:** —
+- **Superseded by:** In part — item 5's pages of one history read, which are now read a few at a time, by [A lineup reads its episodes, collections, and history in batches](2026-12-09-a-lineup-reads-its-episodes-in-batches.md)
 
 ## Decision
 
