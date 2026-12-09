@@ -18,6 +18,7 @@ import {
   nativeAvatar,
   nativeEvent,
   nativeFullQueue,
+  nativeGuide,
   nativeMarkWatched,
   nativeQueues,
   nativeUnlock,
@@ -137,6 +138,27 @@ export function nativeTvRoutes(): Hono {
         },
         503,
       )
+    }
+  })
+  // The TV's Home: every queue for these people, with the items a plain start plays first and
+  // how that sitting ends (decision 2026-12-08-the-tv-guide-reads-every-sitting-in-one-call).
+  app.get("/native/guide", async (context) => {
+    try {
+      context.header("Cache-Control", "no-store")
+      return context.json(
+        await nativeGuide(
+          (context.req.query("people") || "")
+            .split(",")
+            .filter(Boolean),
+          callerOf(context),
+        ),
+      )
+    } catch (error) {
+      const { body, status } = refusal(
+        error,
+        "The TV guide could not be read",
+      )
+      return context.json(body, status)
     }
   })
   app.get("/native/people/:id/avatar", async (context) => {

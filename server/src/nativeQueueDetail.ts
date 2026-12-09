@@ -74,6 +74,11 @@ export interface FullQueueItem {
   /** A season-0 episode the queue plays inline (an OVA, a special). */
   isSpecial: boolean
   durationMs: number | null
+  /**
+   * The release year from the same Plex metadata read that gives the artwork: the film's year,
+   * or the episode's (its air date's year when Plex has no year). Null when Plex has none.
+   */
+  year: number | null
   state: NativeItemState
   /** Resume point for `in_progress`; 0 otherwise. */
   offsetMs: number
@@ -128,7 +133,7 @@ export interface FullQueue {
 /** The cap on items a full-queue read returns, matching a session's own lineup cap. */
 export const FULL_QUEUE_MAX_ITEMS = 2000
 
-const itemKey = (item: {
+export const itemKey = (item: {
   plexServer?: string | null
   ratingKey: string | number
 }): string => `${item.plexServer || ""}:${item.ratingKey}`
@@ -169,6 +174,7 @@ export interface ExpandedEntry {
     | "isNext"
     | "serverId"
     | "artwork"
+    | "year"
   >[]
 }
 
@@ -515,6 +521,7 @@ export function assembleFullQueue(
               : item.section,
         position,
         serverId: item.plexServer || homeServerId,
+        year: null,
         lineupIndex,
         isNext,
         artwork:
@@ -551,7 +558,9 @@ export function assembleFullQueue(
 }
 
 /** The entry a lineup item came from: the engine's stamp, else its queue-history key. */
-function namedEntryOf(item: PlexPlayItem): string | null {
+export function namedEntryOf(
+  item: PlexPlayItem,
+): string | null {
   const { lineupEntryKey, queueEntryKey } = item as {
     lineupEntryKey?: unknown
     queueEntryKey?: unknown
@@ -600,7 +609,7 @@ function sectionOfPlay(
 }
 
 /** A lineup item's own fields: the engine's play item, as a listed item reads. */
-function playItemFields(
+export function playItemFields(
   item: PlexPlayItem,
 ): ExpandedEntry["items"][number] {
   const type =
@@ -639,6 +648,7 @@ export function assembleRulesLineup(
       ...playItemFields(item),
       position: index,
       serverId: item.plexServer || homeServerId,
+      year: null,
       lineupIndex: index,
       isNext: index === 0,
       artwork: artwork.get(itemKey(item)) ?? emptyArtwork(),
@@ -681,6 +691,7 @@ export async function artworkFor(
     plexServer?: string | null
   }[],
   durations: Map<string, number> | null = null,
+  years: Map<string, number> | null = null,
 ): Promise<Map<string, NativeArtwork>> {
   const out = new Map<string, NativeArtwork>()
   const byServer = new Map<string, string[]>()
@@ -723,6 +734,12 @@ export async function artworkFor(
               `${server}:${String(md.ratingKey)}`,
               md.duration,
             )
+          const year = yearOf(md)
+          if (years && year != null)
+            years.set(
+              `${server}:${String(md.ratingKey)}`,
+              year,
+            )
           out.set(`${server}:${String(md.ratingKey)}`, {
             thumb: text("thumb"),
             parentThumb: text("parentThumb"),
@@ -743,7 +760,7 @@ export async function artworkFor(
  * `exhaustion.restartIfExhausted` starts a new round. It reads the same decisions the start
  * writes: the entries the draw revives, and the entries it finds newly done.
  */
-async function isExhaustedAfterStart(
+export async function isExhaustedAfterStart(
   setId: string,
   cfg: { keep_completed?: unknown },
   drawn: { revived?: string[]; newlyDone?: string[] },
@@ -793,15 +810,17 @@ export async function fullQueueFor(
     drawn.play as PlexPlayItem[],
   )
   if (cfg.source !== "queue") {
-    const durations = new Map<string, number>()
+    const durations = new Map<string, number>(),
+      years = new Map<string, number>()
     const rules = assembleRulesLineup(
       setId,
       access.homeServerId,
       title,
       lineup,
-      await artworkFor(access, lineup, durations),
+      await artworkFor(access, lineup, durations, years),
     )
     fillDurations(rules, durations)
+    fillYears(rules, years)
     return rules
   }
   const watched = await select.watchedForSet(
@@ -825,16 +844,19 @@ export async function fullQueueFor(
         (await isExhaustedAfterStart(setId, cfg, drawn)),
     },
   )
-  const durations = new Map<string, number>()
+  const durations = new Map<string, number>(),
+    years = new Map<string, number>()
   const art = await artworkFor(
     access,
     shaped.entries.flatMap((entry) => entry.items),
     durations,
+    years,
   )
   for (const entry of shaped.entries)
     for (const item of entry.items)
       item.artwork = art.get(itemKey(item)) ?? item.artwork
   fillDurations(shaped, durations)
+  fillYears(shaped, years)
   return shaped
 }
 
@@ -856,6 +878,42 @@ export function fillDurations(
               plexServer: item.plexServer,
             }),
           ) ?? null
+}
+
+/** Give each item the release year Plex's metadata read returned. */
+export function fillYears(
+  full: FullQueue,
+  years: ReadonlyMap<string, number>,
+): void {
+  for (const entry of full.entries)
+    for (const item of entry.items)
+      item.year =
+        years.get(
+          itemKey({
+            ratingKey: item.ratingKey,
+            plexServer: item.plexServer,
+          }),
+        ) ?? item.year
+}
+
+/**
+ * The release year in one Plex metadata record: its `year`, else the year of its
+ * `originallyAvailableAt` (an episode often has only its air date).
+ */
+export function yearOf(
+  md: Record<string, unknown>,
+): number | null {
+  if (
+    typeof md.year === "number" &&
+    Number.isInteger(md.year) &&
+    md.year > 0
+  )
+    return md.year
+  const aired =
+    typeof md.originallyAvailableAt === "string"
+      ? /^(\d{4})-/.exec(md.originallyAvailableAt)
+      : null
+  return aired ? Number(aired[1]) : null
 }
 
 /**

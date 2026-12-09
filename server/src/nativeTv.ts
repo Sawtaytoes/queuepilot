@@ -31,6 +31,10 @@ import {
   queuePlayAs,
 } from "./nativeAccess.js"
 import {
+  type GuideRow,
+  guideRowFor,
+} from "./nativeGuide.js"
+import {
   historyFor,
   type NativeHistory,
 } from "./nativeHistory.js"
@@ -79,6 +83,7 @@ import {
   type ResolvedMember,
 } from "./queuePeople.js"
 import * as queues from "./queues.js"
+import { mapLimit } from "./routes/mapLimit.js"
 import { isSetAvailable } from "./season.js"
 import * as sets from "./sets.js"
 import {
@@ -315,9 +320,31 @@ export async function nativeQueueTitles(): Promise<
   )
 }
 
+/** One queue on the TV, as `GET /api/native/queues` lists it. */
+export interface NativeQueueSummary {
+  id: string
+  activity: "watching"
+  title: string
+  kind: string
+  people: string[]
+  audience: string
+  playsAs: string | null
+  isLocked: boolean
+  artworkPath: string
+}
+
+export interface NativeCatalog {
+  queues: NativeQueueSummary[]
+  people: {
+    id: string
+    displayName: string
+    avatar: string
+  }[]
+}
+
 export async function nativeQueues(
   selected: readonly string[],
-): Promise<unknown> {
+): Promise<NativeCatalog> {
   const registry = await sets.getRegistry(),
     audiences = membersByQueue()
   // THE SAME TITLE THE WEB QUEUES PAGE PRINTS. This used to print "Movies & Shows · N" for
@@ -369,7 +396,7 @@ export async function nativeQueues(
     )
     .map(({ s, members }) => ({
       id: s.id,
-      activity: "watching",
+      activity: "watching" as const,
       title: titles.get(s.id) ?? s.id,
       kind: wireKindForSet(s),
       people: [
@@ -1309,6 +1336,76 @@ export async function nativeFullQueue(
     device.deviceId,
     order,
   )
+}
+
+/** How many queues the guide reads at once. Each one waits on Plex, not on this process. */
+export const GUIDE_CONCURRENCY = 4
+
+/** One guide row: the queue as the catalog lists it, and its sitting, or why it has none. */
+export type NativeGuideQueue = NativeQueueSummary & {
+  guide: GuideRow | null
+  /** Why this queue has no row (it is locked, unavailable, or Plex failed); null otherwise. */
+  error: string | null
+}
+
+export interface NativeGuide {
+  queues: NativeGuideQueue[]
+  people: NativeCatalog["people"]
+}
+
+/**
+ * `GET /api/native/guide?people=`: the TV's Home in one call. The same queues, in the same
+ * order, that `nativeQueues` lists for those people (the server keeps the people rule), each
+ * with the items a plain start plays first and how that sitting ends. Each queue is read as its
+ * own profile, as a start reads it; one queue that fails gives that row an `error` and leaves
+ * the others. Each draw keeps its seed for this TV (`nativeGuide.ts`), so Continue from a row
+ * plays what the row showed.
+ */
+export async function nativeGuide(
+  selected: readonly string[],
+  caller: NativeCaller | string,
+): Promise<NativeGuide> {
+  // Taken before any await, so the request the TV made last keeps its seeds.
+  const order = nextShownOrder()
+  const device = await nativeDevice(caller)
+  const catalog = await nativeQueues(selected)
+  const queues = await mapLimit(
+    catalog.queues,
+    GUIDE_CONCURRENCY,
+    async (queue): Promise<NativeGuideQueue> => {
+      try {
+        const access = await authorizeQueue(
+          queue.id,
+          device,
+        )
+        // A due seasonal reset runs before the draw, as the full queue and a start run it.
+        if (access.cfg.source === "queue")
+          await watchedReset.applySeasonalReset(
+            queue.id,
+            access.cfg,
+          )
+        return {
+          ...queue,
+          guide: await guideRowFor(
+            access,
+            device.deviceId || null,
+            order,
+          ),
+          error: null,
+        }
+      } catch (error) {
+        return {
+          ...queue,
+          guide: null,
+          error:
+            error instanceof Error
+              ? error.message
+              : "This queue could not be read",
+        }
+      }
+    },
+  )
+  return { queues, people: catalog.people }
 }
 
 /**
