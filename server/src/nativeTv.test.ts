@@ -115,8 +115,8 @@ vi.mock("./store/db/open.js", async () => {
 })
 vi.mock("./store/db/people.js", () => ({
   listPeople: () => [
-    { id: "ada", displayName: "Ada" },
-    { id: "grace", displayName: "Grace" },
+    { id: "ada", displayName: "Ada", bedtime: null },
+    { id: "grace", displayName: "Grace", bedtime: "20:30" },
   ],
   rosterMembersByGroup: () => fixture.rosters,
   minPresentByGroup: () => fixture.minimums,
@@ -424,6 +424,24 @@ beforeEach(() => {
   fixture.timeline.mockClear()
 })
 describe("native TV sessions", () => {
+  test("each person carries their bedtime, and the catalog names the zone it is read in", async () => {
+    // decision 2026-12-09-a-bedtime-belongs-to-a-person-and-is-a-wall-clock-time: additive
+    // fields, display only. Every person is listed whoever is picked, so the TV can name
+    // whose bedtime a flag is.
+    const catalog = await nativeQueues(["ada"])
+    expect(
+      catalog.people.map(({ id, bedtime }) => ({
+        bedtime,
+        id,
+      })),
+    ).toEqual([
+      { bedtime: null, id: "ada" },
+      { bedtime: "20:30", id: "grace" },
+    ])
+    expect(catalog.timeZone).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    )
+  })
   test("filters by Plex and reuses required/optional/group people rules", async () => {
     fixture.members.set("watch", [
       {
@@ -3598,6 +3616,7 @@ describe("native TV guide: each queue's sitting in one call", () => {
         catalog.queues.map((queue) => queue.id),
       )
       expect(guide.people).toEqual(catalog.people)
+      expect(guide.timeZone).toBe(catalog.timeZone)
     }
     fixture.seasonalReset.mockClear()
     await nativeGuide(["ada"], tvA)

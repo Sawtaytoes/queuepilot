@@ -284,6 +284,8 @@ describe("GET /api/people", () => {
     expect(
       Object.keys(byId.get("ada") ?? {}).sort(),
     ).toEqual([
+      // Widened on purpose on 2026-12-09: the people editor sets a bedtime, and the TV shows it.
+      "bedtime",
       "displayName",
       "id",
       "photoVersion",

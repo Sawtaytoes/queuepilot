@@ -48,6 +48,13 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   "Movies & Shows", "Movies & Shows 2", ….
   A superseded legacy Rules tier (`isSupersededTier`) is not listed, exactly as no web picker
   lists it; its id still plays through `POST /api/native/sessions`.
+- Both `/native/queues` and `/native/guide` list every person in `people`
+  (`{id, displayName, avatar, bedtime}`) and return `timeZone`, the server's IANA time zone.
+  `bedtime` is a wall-clock `HH:MM` (24-hour) on that zone's clock, or null for none. It is
+  display only: the guide shows it for the people being watched for, and it never blocks,
+  delays, or locks playback. The TV places it on its own time scale; when several people who
+  share a bedtime are watched for, it draws one flag and joins their names. Older servers omit
+  both fields. Decision: `docs/decisions/2026-12-09-a-bedtime-belongs-to-a-person-and-is-a-wall-clock-time.md`.
 - `GET /api/native/people/:id/avatar` returns the person's QueuePilot photo when one is set
   ([person photos](person-photos.md)). Otherwise it returns an image from the person's
   explicitly linked Plex account when unambiguous. Missing artwork returns 404. Image
@@ -137,7 +144,7 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   `{queues: [{...every field of a /native/queues queue, guide: {kind: "picks"|"rules",
   isLineupShuffled, isRestartPending, sitting: {playbackLength, unit: "entries"|"items", count,
   end: "length"|"queue"|"infinite"|"more"}, items: [...full-queue item fields, entryKey]} | null,
-  error: string | null}], people}`. The queues, their order, and the people rule are exactly
+  error: string | null}], people, timeZone}`. The queues, their order, and the people rule are exactly
   `/native/queues`'s. Each row's `items` are what a plain start plays first, in play order: the
   same first window and the same seed as the full queue (`nativeLineup.ts`), so a plain start
   within 10 minutes plays the row unless the queue or its history changed, and a later full

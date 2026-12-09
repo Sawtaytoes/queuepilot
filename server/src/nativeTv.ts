@@ -11,6 +11,7 @@ import {
   queueListNumbers,
   queueTitle,
 } from "../../shared/queueTitle.js"
+import { serverTimeZone } from "./bedtime.js"
 import * as cache from "./cache.js"
 import { chooserPosterPath } from "./chooserPosterCache.js"
 import { defined } from "./defined.js"
@@ -339,7 +340,18 @@ export interface NativeCatalog {
     id: string
     displayName: string
     avatar: string
+    /**
+     * The person's bedtime, `HH:MM` (24-hour) on the wall clock of `timeZone`, or null for
+     * none. Display only: the TV guide draws it for the people being watched for, and it never
+     * blocks, delays, or locks playback. Added 2026-12-09; older servers omit it.
+     */
+    bedtime: string | null
   }[]
+  /**
+   * The IANA time zone a bedtime is read in: the server's own (`TZ`). Added 2026-12-09; older
+   * servers omit it.
+   */
+  timeZone: string
 }
 
 export async function nativeQueues(
@@ -417,7 +429,9 @@ export async function nativeQueues(
       id: person.id,
       displayName: person.displayName,
       avatar: `/api/native/people/${encodeURIComponent(person.id)}/avatar`,
+      bedtime: person.bedtime ?? null,
     })),
+    timeZone: serverTimeZone(),
   }
 }
 
@@ -1355,6 +1369,7 @@ export type NativeGuideQueue = NativeQueueSummary & {
 export interface NativeGuide {
   queues: NativeGuideQueue[]
   people: NativeCatalog["people"]
+  timeZone: NativeCatalog["timeZone"]
 }
 
 /** One queue's row alone: `GET /api/native/guide/:setId`. */
@@ -1427,7 +1442,11 @@ export async function nativeGuide(
       ...(await guideRowOf(queue.id, device, order)),
     }),
   )
-  return { queues, people: catalog.people }
+  return {
+    queues,
+    people: catalog.people,
+    timeZone: catalog.timeZone,
+  }
 }
 
 /**

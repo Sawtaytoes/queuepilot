@@ -4829,6 +4829,26 @@ body.rowdragging
   flex-wrap: wrap;
   gap: 8px;
 }
+/* The bedtime panel under a row (`PersonBedtimePanel`). LAYOUT only: three pickers in a row, the
+   buttons beside them, and the hint on its own line. It wraps, so the Narrow View never scrolls
+   sideways. */
+#peoplemodal .bedtimepanel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 6px;
+}
+#peoplemodal .bedtimepickers,
+#peoplemodal .bedtimebuttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#peoplemodal .bedtimehint {
+  flex-basis: 100%;
+}
 .peoplerownote {
   margin: 0;
   padding-inline-start: 34px; /* clears the face, so the note hangs under the NAME */

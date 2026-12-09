@@ -1,9 +1,12 @@
 import { Button } from "@charcuterie/ui"
+import { Moon } from "lucide-react"
 import { useMemo, useState } from "react"
+import { bedtimeLabel } from "../lib/bedtime"
 import type { GroupWithRoster, Person } from "../lib/types"
 import { removePerson, renamePerson } from "../state/people"
 import { setStatus } from "../state/store"
 import { NameRow } from "./NameRow"
+import { PersonBedtimePanel } from "./PersonBedtimePanel"
 import { PersonFace } from "./PersonFace"
 import { PersonPhotoPanel } from "./PersonPhotoPanel"
 
@@ -19,8 +22,14 @@ export function PersonRow({
 }) {
   const [isConfirming, setIsConfirming] = useState(false)
   const [isRemoving, setIsRemoving] = useState(false)
-  const [isEditingPhoto, setIsEditingPhoto] =
-    useState(false)
+  // One panel under the row at a time: the photo, OR the bedtime. Two open at once would push
+  // the next person's row a long way down for no gain.
+  const [panel, setPanel] = useState<
+    "photo" | "bedtime" | null
+  >(null)
+  const isEditingPhoto = panel === "photo"
+  const isEditingBedtime = panel === "bedtime"
+  const bedtime = bedtimeLabel(person.bedtime)
 
   // WHAT A DELETE WOULD TAKE WITH THEM, counted in the browser because both halves are already
   // here — `/api/queue-people` and the group rosters both arrived with the roster. The server
@@ -82,7 +91,15 @@ export function PersonRow({
       note={
         isEditingPhoto && !isConfirming ? (
           <PersonPhotoPanel
-            onClose={() => setIsEditingPhoto(false)}
+            onClose={() => setPanel(null)}
+            person={person}
+          />
+        ) : isEditingBedtime && !isConfirming ? (
+          // Keyed by the stored bedtime, so a change from elsewhere resets the pickers rather
+          // than leaving an old pick that one Save would write back over it.
+          <PersonBedtimePanel
+            key={person.bedtime ?? "none"}
+            onClose={() => setPanel(null)}
             person={person}
           />
         ) : isConfirming ? (
@@ -120,11 +137,34 @@ export function PersonRow({
               aria-label={`Photo for ${person.displayName}`}
               intent="neutral"
               onClick={() =>
-                setIsEditingPhoto((isOpen) => !isOpen)
+                setPanel((open) =>
+                  open === "photo" ? null : "photo",
+                )
               }
               size="sm"
             >
               Photo
+            </Button>
+            {/* The button names the bedtime, so the roster shows who has one without opening
+                every row. */}
+            <Button
+              appearance="outline"
+              aria-expanded={isEditingBedtime}
+              aria-label={
+                bedtime
+                  ? `Bedtime ${bedtime} for ${person.displayName}`
+                  : `Bedtime for ${person.displayName}: none`
+              }
+              intent="neutral"
+              onClick={() =>
+                setPanel((open) =>
+                  open === "bedtime" ? null : "bedtime",
+                )
+              }
+              size="sm"
+            >
+              <Moon aria-hidden="true" size={14} />
+              {bedtime ? `Bedtime ${bedtime}` : "Bedtime"}
             </Button>
             {/* A WORD, not a ✕. The row already carries a text button beside it, so a glyph
                 here would be the only control in the modal you have to hover to identify —

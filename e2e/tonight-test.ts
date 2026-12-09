@@ -108,13 +108,15 @@ try {
     // It PROJECTS: a birth year and a provider account paint no checklist and this repo is
     // public. A widening is a deliberate act, so it gets to fail here first. `photoVersion` was
     // one — a content hash that says whether to ask for the face's photo, never the bytes
-    // (decision 2026-10-22-a-person-photo-is-a-row-in-the-book-of-record).
+    // (decision 2026-10-22-a-person-photo-is-a-row-in-the-book-of-record). `bedtime` was the
+    // next — the people editor sets it and the TV guide shows it
+    // (decision 2026-12-09-a-bedtime-belongs-to-a-person-and-is-a-wall-clock-time).
     ok(
-      "…and carries only id / displayName / photoVersion / position",
+      "…and carries only bedtime / id / displayName / photoVersion / position",
       body.people.every(
         (person) =>
           JSON.stringify(Object.keys(person).sort()) ===
-          '["displayName","id","photoVersion","position"]',
+          '["bedtime","displayName","id","photoVersion","position"]',
       ),
       JSON.stringify(Object.keys(body.people[0] ?? {})),
     )

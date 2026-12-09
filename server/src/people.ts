@@ -56,6 +56,11 @@ export interface Person {
   birthYear: number | null
   maxWeight: number | null
   isBeginner: boolean
+  /**
+   * The person's bedtime as a wall-clock `HH:MM` (24-hour) in the server's time zone, or null
+   * for none. Display only: it never blocks, delays or locks playback (`bedtime.ts`).
+   */
+  bedtime: string | null
   /** 'board-game-picker' for a migrated player, null for a person created here. */
   source: string | null
   /** That player's id in the source system. Together with `source` it is what makes the
@@ -73,6 +78,8 @@ export interface PersonWrite {
   birthYear?: number | null
   maxWeight?: number | null
   isBeginner?: boolean
+  /** Omitted leaves it alone; null clears it. Already normalized (`normalizeBedtime`). */
+  bedtime?: string | null
   source?: string | null
   sourceId?: string | null
   createdAt?: string | null

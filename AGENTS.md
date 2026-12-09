@@ -126,6 +126,21 @@ things bite:
 Fixture photos for screenshots are the invented drawings in `e2e/fixtures/photos/`; never a
 real photograph. `e2e/shot-person-photos.ts` is the before/after harness.
 
+### A person's bedtime is a wall-clock time, and never a control
+
+`people.bedtime` is `HH:MM` (24-hour) in the server's time zone, or NULL. The owner sets it in
+the people editor (each row's **Bedtime** button), `PATCH /api/people/:id {bedtime}` writes it,
+and `/api/people` and the native `people` array serve it; the native catalog adds `timeZone`
+([decision](docs/decisions/2026-12-09-a-bedtime-belongs-to-a-person-and-is-a-wall-clock-time.md)).
+Two things bite:
+
+- **Nothing may read it to decide anything.** It is shown on the TV guide and that is all. It
+  never blocks, delays, or locks playback; do not add a gate, an engine rule, or a lock on it.
+- **An absent key leaves it alone.** `upsertPerson()` keeps the stored bedtime unless the
+  caller passes `bedtime` (null clears it), so a rename or a re-run of the mapping-file import
+  never clears one set in the web app. Do not fold it into the `COALESCE` pattern the other
+  fields use: null is a real answer here.
+
 ## A queue is people plus an activity
 
 WP-5. A queue is **required people + optional people + one activity**. It is not a name. The
@@ -1606,6 +1621,8 @@ server/node_modules/.bin/tsx e2e/tonight-routing-test.ts  # the activity → bac
 server/node_modules/.bin/tsx e2e/board-game-absorb-test.ts  # the collection absorb
 server/node_modules/.bin/tsx e2e/queue-people-test.ts    # a queue is people plus an activity
 server/node_modules/.bin/tsx e2e/roster-editor-test.ts   # add / rename / remove a person
+PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
+  server/node_modules/.bin/tsx e2e/person-bedtime-ui-test.ts  # set, change, clear a bedtime in the people editor
 server/node_modules/.bin/tsx e2e/board-game-transport-parity-test.ts  # both board-game transports agree
 server/node_modules/.bin/tsx e2e/board-game-sync-mqtt-test.ts  # the nightly's MQTT topic contract
 server/node_modules/.bin/tsx e2e/nfc-wire-contract-test.ts  # the cards' set ids, over a real broker

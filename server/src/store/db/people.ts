@@ -53,6 +53,7 @@ interface PersonRow {
   source: string | null
   source_id: string | null
   created_at: string | null
+  bedtime: string | null
 }
 
 interface AccountRow {
@@ -63,7 +64,7 @@ interface AccountRow {
 }
 
 const PERSON_COLUMNS =
-  "id, position, display_name, birth_year, max_weight, is_beginner, source, source_id, created_at"
+  "id, position, display_name, birth_year, max_weight, is_beginner, source, source_id, created_at, bedtime"
 
 /** Accounts for the whole roster in one query, so listing N people is two statements and not
  * N + 1. A household is tens of rows, but the shape is the one WP-5 will lean on. */
@@ -90,6 +91,7 @@ const toPerson = (
   accounts: ProfileAccounts,
 ): Person => ({
   accounts,
+  bedtime: row.bedtime,
   birthYear: row.birth_year,
   createdAt: row.created_at,
   displayName: row.display_name,
@@ -177,7 +179,7 @@ export function upsertPerson(
     // on a FIRST insert would be refused rather than defaulted.
     `INSERT INTO people (${PERSON_COLUMNS}) VALUES (
        :id, COALESCE(:position, 0), COALESCE(:display_name, ''), :birth_year, :max_weight,
-       COALESCE(:is_beginner, 0), :source, :source_id, :created_at
+       COALESCE(:is_beginner, 0), :source, :source_id, :created_at, :bedtime
      )
      ON CONFLICT (id) DO UPDATE SET
        position     = COALESCE(:position, people.position),
@@ -187,11 +189,18 @@ export function upsertPerson(
        is_beginner  = COALESCE(:is_beginner, people.is_beginner),
        source       = COALESCE(:source, people.source),
        source_id    = COALESCE(:source_id, people.source_id),
-       created_at   = COALESCE(people.created_at, :created_at)`,
+       created_at   = COALESCE(people.created_at, :created_at),
+       bedtime      = CASE WHEN :has_bedtime = 1 THEN :bedtime ELSE people.bedtime END`,
   ).run({
+    // `bedtime` cannot use the COALESCE the fields above use: null is a real answer ("no
+    // bedtime"), so clearing one must be possible. `has_bedtime` says whether the caller
+    // passed the key at all. Omitted leaves the stored bedtime alone, which is what keeps a
+    // re-run of the mapping-file import from clearing a bedtime set in the web app.
+    bedtime: person.bedtime ?? null,
     birth_year: person.birthYear ?? null,
     created_at: person.createdAt ?? null,
     display_name: person.displayName ?? null,
+    has_bedtime: person.bedtime === undefined ? 0 : 1,
     id,
     is_beginner:
       person.isBeginner === undefined

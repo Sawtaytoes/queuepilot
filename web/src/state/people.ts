@@ -184,6 +184,22 @@ export async function renamePerson(
 }
 
 /**
+ * Set somebody's bedtime (`HH:MM`), or clear it with null. Display only: the TV guide shows it
+ * when they are watching, and it never stops playback.
+ */
+export async function setPersonBedtime(
+  id: string,
+  bedtime: string | null,
+): Promise<void> {
+  await api(
+    "PATCH",
+    `/api/people/${encodeURIComponent(id)}`,
+    { bedtime },
+  )
+  await loadPeople()
+}
+
+/**
  * Remove somebody, and every tray and roster that names them.
  *
  * Answers WHAT went with them, because the caller has to say so before doing it — a person on
