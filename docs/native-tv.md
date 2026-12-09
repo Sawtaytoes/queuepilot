@@ -155,7 +155,7 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   item has `canMarkWatched: false`. An empty row is
   `count: 0, end: "queue"`; with `isRestartPending` the next start begins a new round. One
   queue that fails (locked, unavailable, Plex failed) gets `guide: null` and its `error`, and
-  the other rows stand. Each queue is read as its own profile, four at a time. A seasonal
+  the other rows stand. Each queue is read as its own profile, three at a time. A seasonal
   reset that is due runs before the draw. There is no count of items left after the sitting:
   only a whole listing gives it, and that is what made the full queue too slow for Home.
   Decision: `docs/decisions/2026-12-08-the-tv-guide-reads-every-sitting-in-one-call.md`.
@@ -163,10 +163,13 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   and `error` are exactly what `/native/guide` gives that queue. A queue that is locked,
   unavailable, or unknown, or whose Plex read failed, is `200` with `guide: null` and its
   `error`; a caller outside the household is `403`. The draw keeps its seed for this TV, as
-  the whole guide's does. **This is how the TV fills Home:** read `/native/queues?people=`
-  and draw every queue's title and faces at once, then ask for each queue's row in screen
-  order, three at a time, the visible rows first. The first row then appears after one
-  queue's draw instead of after every queue's. The whole guide stays for TVs that call it.
+  the whole guide's does. **This is how a TV should fill Home** (no released TV calls either
+  guide route yet): read `/native/queues?people=` and draw every queue's title and faces at
+  once, then ask for each queue's row in screen order, three at a time, the visible rows
+  first. The first row then appears after one queue's draw instead of after every queue's.
+  When the TV asks for the same queue's row again, it shows only the newest request's answer:
+  an older answer that arrives late was drawn under a seed the server no longer keeps, so a
+  start would not play it. The whole guide stays for TVs that call it.
   Decision: `docs/decisions/2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time.md`.
 - `GET /api/native/history?days=30` (1–365) →
   `{profile: {uuid, name}, hiddenLockedQueues, sittingGapMinutes: 75, since, queues: [{setId, title,

@@ -20,6 +20,9 @@ The TV draws Home in two steps, and the server reads less Plex for each row.
    every queue's title and faces at once. Then it asks for each queue's row, three at a time,
    the visible rows first. The server still decides which queues fit the people, through the
    catalog. `GET /api/native/guide?people=` stays, unchanged in shape, for any TV that calls it.
+   No released TV calls either guide route yet. When a TV asks for the same queue's row again,
+   it shows only the newest request's answer: an older answer that arrives late was drawn under
+   a seed the server no longer keeps.
 3. **A plex.tv read is kept for one minute and shared.** `nativePlex.ts` keeps each answer
    to `GET /api/v2/home/users`, `GET /api/v2/user`, and `GET /api/v2/resources` per token for
    60 seconds, and a read still in flight is shared. Only a success is kept, and each caller
@@ -32,7 +35,8 @@ The TV draws Home in two steps, and the server reads less Plex for each row.
 5. **The watch history is read for every account and section at once** (`watchedForSet` in
    `engine/select.ts`). The answer is their union, so the order does not matter. The pages of
    one account and section stay in order. Starts and scans get this too.
-6. **The whole guide still reads four queues at a time.** More did not help (see Evidence).
+6. **The whole guide reads three queues at a time, not four.** Three was the fastest limit
+   measured (see Why).
 
 Every change is additive. A TV on 0.6.6 to 0.6.8 reads the same fields from the same routes.
 
@@ -80,7 +84,7 @@ production configuration, the live Plex server, and plex.tv. Before is `main` at
 
 | Measure | Before | After |
 | --- | --- | --- |
-| Whole guide, 21 queues | 13.2 s, 13.7 s, 15.5 s | 12.0 s, 12.5 s |
+| Whole guide, 21 queues | 13.2 s, 13.7 s, 15.5 s (four at a time) | 12.0 s, 12.5 s (four at a time); 10.5 s (three at a time, as merged) |
 | First row on screen (catalog, then rows three at a time) | the whole guide: 13.2 to 15.5 s | 2.4 to 2.8 s |
 | First eight rows (three at a time) | the whole guide | 6.2 to 6.6 s |
 | All 21 rows (three at a time) | the whole guide | 11.1 to 11.3 s |

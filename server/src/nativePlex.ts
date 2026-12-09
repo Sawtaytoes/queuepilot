@@ -24,7 +24,7 @@ export const verifiedFetch: typeof fetch = (input, init) =>
  * How long a plex.tv READ is reused: who is in the Home, which servers a token reaches, and
  * whom a token belongs to. A TV guide asks the same three questions for every row, and the
  * rows are read in parallel, so without this plex.tv saw dozens of identical calls in one burst
- * and refused some of them (decision `2026-12-08-the-tv-guide-reads-every-sitting-in-one-call`).
+ * and refused some of them (decision `2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time`).
  * Only a success is kept, and a read still in flight is shared. Memory only.
  */
 export const CLOUD_READ_TTL_MS = 60_000

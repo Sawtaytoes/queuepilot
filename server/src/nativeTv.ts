@@ -1343,7 +1343,7 @@ export async function nativeFullQueue(
  * on a household server, Plex answered no faster with more than two or three draws at once, so
  * a higher limit only slows every row down.
  */
-export const GUIDE_CONCURRENCY = 4
+export const GUIDE_CONCURRENCY = 3
 
 /** One guide row: the queue as the catalog lists it, and its sitting, or why it has none. */
 export type NativeGuideQueue = NativeQueueSummary & {

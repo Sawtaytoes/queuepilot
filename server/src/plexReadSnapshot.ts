@@ -1,6 +1,6 @@
 /**
  * One Plex read per path for the life of one guide row — decision
- * `2026-12-08-the-tv-guide-reads-every-sitting-in-one-call`.
+ * `2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time`.
  *
  * The engine reads Plex one path at a time and keeps no cache of its own (`engine/select.ts`
  * `findCollection`), so one draw can read the same collection list once per entry, and a short
