@@ -14,6 +14,8 @@ const fixture = vi.hoisted(() => ({
   duringAuthorization: null as
     | (() => Promise<void> | void)
     | null,
+  /** Every Plex client authorization wrapped in a guide row's read snapshot. */
+  snapshots: [] as unknown[],
   db: null as unknown as DatabaseSync,
   queues: [
     {
@@ -270,6 +272,12 @@ vi.mock("./nativePlex.js", () => ({
   verifiedFetch: (...args: Parameters<typeof fetch>) =>
     fetch(...args),
 }))
+vi.mock("./plexReadSnapshot.js", () => ({
+  plexReadSnapshot: (client: unknown) => {
+    fixture.snapshots.push(client)
+    return client
+  },
+}))
 vi.mock("./finished.js", () => ({
   applyQueueWriteSide: (...args: unknown[]) =>
     fixture.writeSide(...args),
@@ -335,6 +343,7 @@ import {
   nativeEvent,
   nativeFullQueue,
   nativeGuide,
+  nativeGuideRow,
   nativeMarkWatched,
   nativeQueues,
   readNativePlan,
@@ -3103,6 +3112,7 @@ describe("native TV guide: each queue's sitting in one call", () => {
     fixture.entries = []
     fixture.ledger = new Map()
     fixture.metadata = {}
+    fixture.duringAuthorization = null
     clearShownSeeds()
   })
 
@@ -3684,6 +3694,203 @@ describe("native TV guide: each queue's sitting in one call", () => {
     })
     expect(refused.status).toBe(403)
     const unsigned = await app.request("/native/guide")
+    expect(unsigned.status).toBe(403)
+  })
+
+  test("one queue's row alone is the row the whole guide gives it", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        {
+          ratingKey: "501",
+          title: "Harbor Lights",
+          type: "movie",
+          lineupEntryKey: "harbor-lights",
+        },
+      ],
+      remaining: 4,
+      led: [],
+    })
+    fixture.metadata["/library/metadata/501"] = {
+      ratingKey: "501",
+      year: 1999,
+      duration: 5400000,
+    }
+    const whole = defined(
+      (await nativeGuide([], tvA)).queues.find(
+        (queue) => queue.id === "films",
+      ),
+    )
+    const alone = await nativeGuideRow("films", tvA)
+    expect(alone).toEqual({
+      id: "films",
+      guide: whole.guide,
+      error: null,
+    })
+    expect(alone.guide?.items[0]).toMatchObject({
+      ratingKey: "501",
+      year: 1999,
+    })
+  })
+
+  test("a plain start on the TV plays the lineup its own row showed", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 2,
+    })
+    const draws: number[] = []
+    fixture.provider.buckets.mockImplementation(
+      async () => {
+        const draw = drawRandom()
+        draws.push(draw)
+        return {
+          play:
+            draw < 0.5
+              ? [episode("202", 2), episode("203", 3)]
+              : [episode("203", 3), episode("202", 2)],
+          led: [],
+        }
+      },
+    )
+    const shown = defined(
+      (await nativeGuideRow("anime", tvA)).guide,
+    ).items.map((item) => item.ratingKey)
+    const plan = await createNativePlan("anime", tvA)
+    expect(draws[1]).toBe(draws[0])
+    expect(
+      plan.items.map((item) => item.ratingKey),
+    ).toEqual(shown)
+  })
+
+  test("a row read later keeps its seed over an older row still being read", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 2,
+    })
+    const draws: number[] = []
+    fixture.provider.buckets.mockImplementation(
+      async () => {
+        const draw = drawRandom()
+        draws.push(draw)
+        return {
+          play:
+            draw < 0.5
+              ? [episode("202", 2), episode("203", 3)]
+              : [episode("203", 3), episode("202", 2)],
+          led: [],
+        }
+      },
+    )
+    // The older request is still authorizing when the newer one arrives and finishes.
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let isHeld = false
+    fixture.duringAuthorization = () => {
+      if (isHeld) return
+      isHeld = true
+      return held
+    }
+    const older = nativeGuideRow("anime", tvA)
+    await vi.waitFor(() => expect(isHeld).toBe(true))
+    const newer = await nativeGuideRow("anime", tvA)
+    release()
+    await older
+    fixture.duringAuthorization = null
+    // The newer row drew first; the older one drew after it, under its own seed.
+    expect(draws).toHaveLength(2)
+    expect(draws[1]).not.toBe(draws[0])
+    await createNativePlan("anime", tvA)
+    expect(draws.at(-1)).toBe(draws[0])
+    expect(newer.error).toBeNull()
+  })
+
+  test("a row that cannot be read gives its reason, as the whole guide does", async () => {
+    useQueue("gated", {
+      source: "queue",
+      requires_profile: "Nobody Here",
+    })
+    const row = await nativeGuideRow("gated", tvA)
+    expect(row).toEqual({
+      id: "gated",
+      guide: null,
+      error: expect.stringMatching(/not in this Plex Home/),
+    })
+    expect(
+      await nativeGuideRow("no-such-queue", tvA),
+    ).toEqual({
+      id: "no-such-queue",
+      guide: null,
+      error: "This queue is unavailable",
+    })
+  })
+
+  test("a guide row reads Plex through a snapshot, and a start does not", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [{ ratingKey: "501", title: "Harbor Lights" }],
+      led: [],
+    })
+    fixture.snapshots = []
+    await nativeGuideRow("films", tvA)
+    expect(fixture.snapshots.length).toBeGreaterThan(0)
+    fixture.snapshots = []
+    await nativeGuide([], tvA)
+    expect(fixture.snapshots.length).toBeGreaterThan(0)
+    fixture.snapshots = []
+    await createNativePlan("films", tvA)
+    expect(fixture.snapshots).toEqual([])
+  })
+
+  test("the row route answers a household device and refuses anybody else", async () => {
+    useQueue("films", {
+      source: "queue",
+      add_as: "priority",
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [{ ratingKey: "501", title: "Harbor Lights" }],
+      led: [],
+    })
+    const app = nativeTvRoutes()
+    const ok = await app.request("/native/guide/films", {
+      headers: {
+        "X-Plex-Profile-Token": "fixture-profile",
+        "X-QueuePilot-Device": "tv-a",
+      },
+    })
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("Cache-Control")).toBe("no-store")
+    const body = (await ok.json()) as {
+      id: string
+      guide: { items: { ratingKey: string }[] } | null
+      error: string | null
+    }
+    expect(body.id).toBe("films")
+    expect(body.error).toBeNull()
+    expect(
+      body.guide?.items.map((item) => item.ratingKey),
+    ).toEqual(["501"])
+    const refused = await app.request(
+      "/native/guide/films",
+      {
+        headers: {
+          "X-Plex-Profile-Token": "fixture-stranger",
+        },
+      },
+    )
+    expect(refused.status).toBe(403)
+    const unsigned = await app.request(
+      "/native/guide/films",
+    )
     expect(unsigned.status).toBe(403)
   })
 })

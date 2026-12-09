@@ -159,6 +159,15 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   reset that is due runs before the draw. There is no count of items left after the sitting:
   only a whole listing gives it, and that is what made the full queue too slow for Home.
   Decision: `docs/decisions/2026-12-08-the-tv-guide-reads-every-sitting-in-one-call.md`.
+- `GET /api/native/guide/:setId` → one queue's guide row: `{id, guide, error}`, where `guide`
+  and `error` are exactly what `/native/guide` gives that queue. A queue that is locked,
+  unavailable, or unknown, or whose Plex read failed, is `200` with `guide: null` and its
+  `error`; a caller outside the household is `403`. The draw keeps its seed for this TV, as
+  the whole guide's does. **This is how the TV fills Home:** read `/native/queues?people=`
+  and draw every queue's title and faces at once, then ask for each queue's row in screen
+  order, three at a time, the visible rows first. The first row then appears after one
+  queue's draw instead of after every queue's. The whole guide stays for TVs that call it.
+  Decision: `docs/decisions/2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time.md`.
 - `GET /api/native/history?days=30` (1–365) →
   `{profile: {uuid, name}, hiddenLockedQueues, sittingGapMinutes: 75, since, queues: [{setId, title,
   lastWatchedAt, sittings: [{startedAt, endedAt, items: [{setId, entryKey, ratingKey,
@@ -200,3 +209,7 @@ Cloud authorization, direct server grants, metadata and timeline requests use an
 certificate-verifying TLS dispatcher, independent of legacy process TLS settings. Relay
 connections and public cleartext HTTP are excluded. The server verifies each granted
 server identity before using its scoped token. Runtime credentials are kept in memory.
+A plex.tv read (who is in the Home, which servers a token reaches, whom a token belongs to)
+is kept in memory for one minute and shared by the requests that ask it, so a guide's rows
+do not ask plex.tv the same question in a burst. Only a success is kept. A profile switch
+still in flight is shared, and its token is kept for ten minutes, as before.

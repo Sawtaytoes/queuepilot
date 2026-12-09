@@ -251,20 +251,26 @@ export async function watchedForSet(
 ): Promise<Set<string>> {
   const accts =
     binding?.watch_count_accounts || WATCH_COUNT_ACCOUNTS
-  const watched = new Set<string>()
-  for (const acct of accts) {
-    for (const sec of setSections(cfg)) {
-      for await (const row of iterHistory(
-        client,
-        acct,
-        sec,
-      )) {
-        if (row.ratingKey != null)
-          watched.add(String(row.ratingKey))
-      }
-    }
-  }
-  return watched
+  const sections = setSections(cfg)
+  // Each account and section is its own paged read, and the answer is their union, so they are
+  // read at once rather than one after another. The pages of one read stay in order.
+  const reads = await Promise.all(
+    accts.flatMap((acct) =>
+      sections.map(async (sec) => {
+        const keys: string[] = []
+        for await (const row of iterHistory(
+          client,
+          acct,
+          sec,
+        )) {
+          if (row.ratingKey != null)
+            keys.push(String(row.ratingKey))
+        }
+        return keys
+      }),
+    ),
+  )
+  return new Set(reads.flat())
 }
 
 // Plex library type of a section ("movie"|"show"|…). Port of section_kind (no module cache —

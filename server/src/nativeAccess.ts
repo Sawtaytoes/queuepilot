@@ -37,6 +37,7 @@ import {
   nativeScopeProof,
 } from "./nativePlex.js"
 import type * as plex from "./plex.js"
+import { plexReadSnapshot } from "./plexReadSnapshot.js"
 import type { PlexServerAccess } from "./plexSources.js"
 import { providerIdForSet } from "./providers/blocks.js"
 import { providerFor } from "./providers/index.js"
@@ -173,6 +174,15 @@ export function queuePlayAs(
 export async function authorizeQueue(
   setId: string,
   device: NativeDevice | null,
+  {
+    isSnapshot = false,
+  }: {
+    /**
+     * Read each Plex path once for the life of this access (`plexReadSnapshot.ts`). Only a
+     * guide row asks for it; a start reads Plex fresh.
+     */
+    isSnapshot?: boolean
+  } = {},
 ): Promise<QueueAccess> {
   const set = await sets.getSet(setId),
     cfg = routing.loadSets()?.sets[setId]
@@ -241,11 +251,22 @@ export async function authorizeQueue(
     servers.set(id, access)
     return access
   }
+  const readThrough = isSnapshot
+    ? plexReadSnapshot
+    : (plexClient: PlexClient) => plexClient
+  const serverClients = new Map<string, PlexClient>()
   const clientForServer = async (
     id: string,
-  ): Promise<PlexClient> =>
-    nativeClient(await serverFor(id))
-  const client = nativeClient(home)
+  ): Promise<PlexClient> => {
+    const access = await serverFor(id)
+    const existing = serverClients.get(id)
+    if (existing) return existing
+    const serverClient = readThrough(nativeClient(access))
+    serverClients.set(id, serverClient)
+    return serverClient
+  }
+  const client = readThrough(nativeClient(home))
+  serverClients.set(home.id, client)
   const selector = plexProvider({ client, clientForServer })
   return {
     setId,
