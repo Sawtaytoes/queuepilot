@@ -120,4 +120,31 @@ The production timings after the deploy are in [After the deploy](#after-the-dep
 
 ## After the deploy
 
-To be measured on the production server after the deploy.
+Measured on the production server over HTTPS on December 9, 2026. The TV's order was used:
+the catalog (`/api/native/queues?people=`), then one `GET /api/native/guide/:setId` per queue,
+three at a time, in catalog order.
+
+- **Before:** the build of `de2077f`, measured at 3:57 AM CST.
+- **After:** the build of `a0040ca` (#404 and #405), deployed at 4:32 AM CST.
+- **Cold:** the first run after the restart. **Warm:** the runs in the next two minutes.
+
+| Measure (21 queues) | Before, two runs | After, cold | After, warm (seven runs) |
+| --- | --- | --- | --- |
+| First row on screen | 2.35 s, 1.75 s | 1.60 s | 0.68 to 1.25 s, most near 0.7 s |
+| First eight rows | 4.88 s, 5.35 s | 4.10 s | 2.5 to 3.9 s |
+| All 21 rows | 10.55 s, 10.21 s | 9.04 s | 5.5 to 6.5 s in five runs; 8.9 s and 11.5 s in two |
+
+No row failed in any of these runs.
+
+The targets were 0.5 s for the first row and 2 s for all rows, warm. Neither is met. Where the
+rest of the time goes, warm:
+
+- Three queues take 1.9 to 2.7 s each, and they set the total. One reads 125 shows' episodes,
+  and the other two read thousands of episodes from a large section, plus a long watch
+  history.
+- Plex's cost grows with the episodes it returns. The episode listings and the history are
+  watch state, so they are read fresh for every row (see Why).
+- Meeting the targets needs fewer episodes read per row. That means keeping each show's episode
+  list between draws and reading only what changed. Plex gives no proof of what changed: a
+  viewer's place in an episode changes no show total. So this needs its own decision and
+  evidence before it can keep the shown seed's promise.
