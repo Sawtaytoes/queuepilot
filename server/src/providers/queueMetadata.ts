@@ -10,9 +10,11 @@
 import { defined } from "../defined.js"
 import {
   type EntryDescriptor,
+  orderCollectionChildren,
   type ResolveCfg,
   resolveSections,
   skippedKeys,
+  startMemberIndex,
 } from "../engine/resolve.js"
 import {
   collectionChildren,
@@ -45,7 +47,14 @@ type QueueEntry = Pick<
   EntryDescriptor,
   "ratingKey" | "plexServer"
 > &
-  Partial<Pick<EntryDescriptor, "collection">>
+  Partial<
+    Pick<
+      EntryDescriptor,
+      "collection" | "collectionOrder" | "start"
+    >
+  >
+
+type CollectionEntry = QueueEntry & { collection: string }
 
 interface ShowRef {
   ratingKey: string
@@ -237,11 +246,13 @@ function keptReads(client: PlexClient): {
 /**
  * Read each collection entry's collection and its members, as `collectionItems` in
  * `engine/resolve.ts` reads them: the queue's sections in turn until one has the collection.
+ * The members returned are the ones the draw goes on to read: those at or after the entry's
+ * `start` member, in the entry's own member order.
  */
 async function collectionReads(
   client: PlexClient,
   cfg: ResolveCfg,
-  names: readonly string[],
+  entries: readonly CollectionEntry[],
   scope: string | null,
 ): Promise<{
   kept: Map<string, PlexMediaContainer>
@@ -249,19 +260,27 @@ async function collectionReads(
 }> {
   const { reader, kept } = keptReads(client)
   const members = await mapLimit(
-    names,
+    entries,
     READS_AT_ONCE,
-    async (name) => {
+    async (entry) => {
       for (const section of resolveSections(cfg)) {
         if (section == null) continue
         const key = await findCollection(
           reader,
           section,
-          name,
+          entry.collection,
           scope,
         )
-        if (key)
-          return collectionChildren(reader, key, scope)
+        if (!key) continue
+        const children = orderCollectionChildren(
+          await collectionChildren(reader, key, scope),
+          entry.collectionOrder ?? [],
+        )
+        const floor = startMemberIndex(
+          children,
+          entry.start ?? null,
+        )
+        return floor > 0 ? children.slice(floor) : children
       }
       return []
     },
@@ -284,18 +303,13 @@ export async function queueMetadataClient(
         .filter(isNumericKey),
     ),
   ]
-  const names = cfg
-    ? [
-        ...new Set(
-          home
-            .map((entry) => entry.collection)
-            .filter((name): name is string =>
-              Boolean(name),
-            ),
-        ),
-      ]
+  const collectionEntries = cfg
+    ? home.filter((entry): entry is CollectionEntry =>
+        Boolean(entry.collection),
+      )
     : []
-  if (keys.length < 2 && !names.length) return client
+  if (keys.length < 2 && !collectionEntries.length)
+    return client
   const metadata = new Map<string, PlexMetadata>()
   const episodes = new Map<string, PlexMetadata[]>()
   const scope = token ?? null
@@ -303,8 +317,13 @@ export async function queueMetadataClient(
     keys.length < 2
       ? Promise.resolve()
       : metadataRows(client, keys, scope, metadata),
-    cfg && names.length
-      ? collectionReads(client, cfg, names, scope)
+    cfg && collectionEntries.length
+      ? collectionReads(
+          client,
+          cfg,
+          collectionEntries,
+          scope,
+        )
       : Promise.resolve({
           kept: new Map<string, PlexMediaContainer>(),
           members: [],

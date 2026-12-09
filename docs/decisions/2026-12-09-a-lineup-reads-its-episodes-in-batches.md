@@ -26,8 +26,9 @@ way, so a guide row and the start after it read the same answers.
    because the draw reads each one's own watch state.
 4. **Every show's episodes come from one section listing per 20 shows:**
    `/library/sections/<section>/all?type=4&show.id=<k1>,<k2>,...`, with the media details left
-   out. The shows are the direct show entries and the show members of the collections, and a
-   member the queue skips is not read. The listing is grouped by show, and each show keeps the
+   out. The shows are the direct show entries and the show members of the collections. A member
+   the queue skips is not read, and neither is a member before the entry's `start` member in the
+   entry's own member order, because the draw reads neither. The same holds for item 3. The listing is grouped by show, and each show keeps the
    listing's own order, which is the order `allLeaves` gives. A show keeps its own `allLeaves`
    read when:
    - the listing holds a row that is not an episode of a show asked for (a server that ignored
@@ -43,7 +44,8 @@ way, so a guide row and the start after it read the same answers.
    next draw. This record adds no cache.
 
 Remote-server entries, title-only entries, reels, Rules queues, and a queue with one direct
-entry and no collection read Plex as before.
+entry and no collection read their entries as before. Item 5's history pages apply to every
+history read through `watchedForSet`, Rules queues included.
 
 ## Context
 

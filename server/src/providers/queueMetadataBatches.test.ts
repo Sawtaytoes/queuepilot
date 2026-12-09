@@ -590,6 +590,64 @@ suite("a lineup reads its episodes in batches", () => {
     ])
   })
 
+  test("reads only the members the draw reads: none before a start member, and none the queue skips", async () => {
+    const list = [
+      describe({ ratingKey: "100" }),
+      describe({ ratingKey: "102" }),
+      describe({
+        collection: "Series Set",
+        start: { series: "210" },
+      }),
+      describe({
+        collection: "Films",
+        collection_order: ["104", "103", "101"],
+        start: { series: "103" },
+      }),
+    ]
+    const cfg = {
+      ...cfgs.random,
+      skipped: ["101", "240"],
+    }
+    const plain = server(fixture())
+    const before = await draw(plain.client, cfg, list)
+    const batched = server(fixture())
+    const prefetched = await queueMetadataClient(
+      batched.client,
+      list,
+      "profile-token",
+      cfg,
+    )
+    expect(await draw(prefetched, cfg, list)).toEqual(
+      before,
+    )
+    const listed = batched.reads
+      .filter((path) => path.includes("show.id="))
+      .flatMap(
+        (path) =>
+          new URLSearchParams(path.split("?")[1])
+            .get("show.id")
+            ?.split(",") ?? [],
+      )
+    // 230 is before the start member, and 240 is skipped.
+    expect(listed).toEqual(["210"])
+    const rows = batched.reads
+      .filter((path) => path.startsWith("/library/all"))
+      .flatMap(
+        (path) =>
+          new URLSearchParams(path.split("?")[1])
+            .get("id")
+            ?.split(",") ?? [],
+      )
+      .sort()
+    // 104 is before the start member in the entry's own order, and 101 is skipped.
+    expect(rows).toEqual(["100", "102", "103"])
+    expect(
+      batched.reads.filter((path) =>
+        path.endsWith("/allLeaves"),
+      ),
+    ).toEqual([])
+  })
+
   test("adds no reads to a queue it cannot batch", async () => {
     const client: PlexClient = {
       container: () => {
