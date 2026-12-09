@@ -46,7 +46,8 @@ it everything in one call.
    - A Picks queue with `restart_when_exhausted` that has nothing left starts a new round
      inside the sitting. The restart clears the done flags and the queue's own ledger, so the
      end is `more` when a queue-owned item that the row does not list would come back. A Plex
-     history entry stays watched in Plex, so it does not count.
+     history entry stays watched in Plex, so it does not count. An entry that did not resolve
+     is not done and holds the restart back, so it makes the end `queue`.
    - An ordered queue counts entries. When its draw holds enough items to stop but fewer
      entries than its length, the end is `queue` if nothing is left, else `length`.
 5. **Every full-queue item gains `year`** from the same metadata read as its artwork, and so does

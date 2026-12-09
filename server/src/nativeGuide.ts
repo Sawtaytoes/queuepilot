@@ -145,7 +145,8 @@ const entriesOf = (
  * - A Picks queue with `restart_when_exhausted` that has nothing left starts a new round inside
  *   the sitting: the restart clears the done flags and the queue's own ledger
  *   (`exhaustion.ts`), so a queue-owned item this sitting does not play comes back. A Plex
- *   history entry stays watched in Plex, so it does not.
+ *   history entry stays watched in Plex, so it does not. An entry that did not resolve is not
+ *   done, so it holds the restart back.
  */
 async function hasMoreAfter(
   access: QueueAccess,
@@ -176,7 +177,9 @@ async function hasMoreAfter(
     cfg,
     binding,
   )
-  const isRestarting = Boolean(cfg.restart_when_exhausted)
+  // An entry that did not resolve is not done, and it holds the restart back (`isExhausted`).
+  const isRestarting =
+    Boolean(cfg.restart_when_exhausted) && unresolved === 0
   let isReplayedAfterRestart = false
   for (const desc of resolve.loadEntries(setId)) {
     if (!desc.key) continue

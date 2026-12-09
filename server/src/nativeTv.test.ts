@@ -3484,6 +3484,22 @@ describe("native TV guide: each queue's sitting in one call", () => {
     expect((await rowOf("ordered")).sitting.end).toBe(
       "more",
     )
+    // An entry Plex cannot find is not done, so the queue does not restart.
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 2,
+      unresolved: ["Gone Film"],
+      led: [],
+    })
+    expect((await rowOf("ordered")).sitting.end).toBe(
+      "queue",
+    )
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 1,
+      unresolved: [],
+      led: [],
+    })
     // Without the restart, a finished queue-owned entry stays finished.
     useQueue("ordered", {
       source: "queue",
