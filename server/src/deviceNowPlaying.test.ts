@@ -12,12 +12,12 @@ import { startDeviceNowPlaying } from "./deviceNowPlaying.js"
 import type { Device } from "./types.js"
 
 const device: Device = {
-  id: "den",
-  name: "Den TV",
+  id: "tv-two",
+  name: "TV Two",
   uri: "http://192.0.2.31:32500",
   mode: "client",
   default: false,
-  machineIdentifier: "den-player",
+  machineIdentifier: "tv-two-player",
 }
 afterEach(() => {
   vi.useRealTimers()
@@ -41,19 +41,19 @@ test("polls only the selected configured player, reports seconds, and stops clea
   })
   await vi.advanceTimersByTimeAsync(1500)
   expect(read).not.toHaveBeenCalled()
-  active = "den"
+  active = "tv-two"
   await vi.advanceTimersByTimeAsync(1500)
   expect(read).toHaveBeenCalledWith(device, {
     playQueueID: null,
     userUuid: null,
   })
   expect(publish).toHaveBeenLastCalledWith(
-    "den",
+    "tv-two",
     expect.objectContaining({
       state: "paused",
       position: 12,
       duration: 90,
-      deviceId: "den",
+      deviceId: "tv-two",
     }),
   )
   stop()
@@ -63,7 +63,7 @@ test("polls only the selected configured player, reports seconds, and stops clea
 })
 test("discards a late reading after switching devices and does not turn read failures into idle", async () => {
   vi.useFakeTimers()
-  let active: string | null = "den"
+  let active: string | null = "tv-two"
   let resolve!: (v: null) => void
   const read = vi.fn(
     () =>
@@ -85,7 +85,7 @@ test("discards a late reading after switching devices and does not turn read fai
   stop()
   const fail = startDeviceNowPlaying({
     targets: [device],
-    active: () => "den",
+    active: () => "tv-two",
     read: async () => {
       throw new Error("offline")
     },
@@ -106,7 +106,7 @@ test("passes the active queue and profile to source-aware session reads", async 
   const publish = vi.fn()
   const stop = startDeviceNowPlaying({
     targets: [device],
-    active: () => "den",
+    active: () => "tv-two",
     context: () => ({
       playQueueID: 42,
       userUuid: "grace-profile",
@@ -123,7 +123,7 @@ test("passes the active queue and profile to source-aware session reads", async 
     }),
   )
   expect(publish).toHaveBeenCalledWith(
-    "den",
+    "tv-two",
     expect.objectContaining({
       state: "playing",
       ratingKey: "shared-episode",
@@ -138,7 +138,7 @@ test("discards an observation from an earlier queue on the same device", async (
   const publish = vi.fn()
   const stop = startDeviceNowPlaying({
     targets: [device],
-    active: () => "den",
+    active: () => "tv-two",
     context: () => ({
       playQueueID: queue,
       userUuid: "grace-profile",
@@ -173,7 +173,7 @@ test("does not observe a preparing sitting or reuse an older sitting’s delayed
   const publish = vi.fn()
   const stop = startDeviceNowPlaying({
     targets: [device],
-    active: () => "den",
+    active: () => "tv-two",
     context: () => context,
     read,
     publish,

@@ -295,37 +295,37 @@ test("a card for a queue QueuePilot TV plays starts there, and never opens Plex"
 })
 
 test("the handoff keeps the player it was sent to, so the web app's controls reach that TV", async () => {
-  const den = {
-    id: "den",
-    name: "Den TV",
-    machineIdentifier: "den-player",
+  const tvTwo = {
+    id: "tv-two",
+    name: "TV Two",
+    machineIdentifier: "tv-two-player",
     uri: "http://192.0.2.31:32500",
     mode: "client",
     default: false,
   }
   // The last sitting played on another player.
   SESSION.device = {
-    ...den,
-    id: "living",
+    ...tvTwo,
+    id: "tv-one",
     name: "Android TV",
   }
   expect(
     await startSession({
       set: "holiday",
       profile: "Older Kids",
-      target: den,
+      target: tvTwo,
     }),
   ).toMatchObject({ ok: true })
   // While the start is on its way, the state already names this player, so a Stop with no
   // target stops this start, not one on the player the last sitting used.
-  expect(ctl.deviceDuringDispatch).toEqual(["den"])
+  expect(ctl.deviceDuringDispatch).toEqual(["tv-two"])
   // The route is chosen for that player: a Cast receiver or another TV stays on Plex.
   expect(ctl.requests).toEqual([
-    expect.objectContaining({ target: den }),
+    expect.objectContaining({ target: tvTwo }),
   ])
-  expect(SESSION.device).toEqual(den)
+  expect(SESSION.device).toEqual(tvTwo)
   expect(ctl.states.at(-1)).toMatchObject({
-    deviceId: "den",
+    deviceId: "tv-two",
     playback: { app: "queuepilot-tv" },
     set: null,
   })
@@ -514,19 +514,19 @@ test("a queue corrected or enabled while Plex comes forward plays, as on main", 
   expect(ctl.buckets).toBe(2)
 })
 
-const den = {
-  id: "den",
-  name: "Den TV",
-  machineIdentifier: "den-player",
+const tvTwo = {
+  id: "tv-two",
+  name: "TV Two",
+  machineIdentifier: "tv-two-player",
   uri: "http://192.0.2.31:32500",
   mode: "client",
   default: false,
 }
 
-const loft = {
-  ...den,
-  id: "loft",
-  machineIdentifier: "loft-player",
+const tvThree = {
+  ...tvTwo,
+  id: "tv-three",
+  machineIdentifier: "tv-three-player",
   uri: "http://192.0.2.32:32500",
 }
 
@@ -537,7 +537,7 @@ afterEach(() => {
 })
 
 function sittingOnDen(): void {
-  SESSION.device = den
+  SESSION.device = tvTwo
   SESSION.kind = "picks"
   SESSION.set = "earlier"
   SESSION.profile = "Older Kids"
@@ -562,9 +562,9 @@ test("a failed wake on another player preserves the sitting and its running watc
       operation(scopedDevice())
     return { seeked: true }
   })
-  withDevice(den, () => {
+  withDevice(tvTwo, () => {
     resume.arm({
-      device: den,
+      device: tvTwo,
       plan: new Map([["1", 60_000]]),
     })
     resume.startWatch({
@@ -576,18 +576,18 @@ test("a failed wake on another player preserves the sitting and its running watc
   ctl.isIntentSent = false
   ctl.started = {
     ok: false,
-    error: "cannot reach loft over adb",
+    error: "cannot reach tv-three over adb",
   }
   expect(
     await startSession({
       set: "holiday",
       profile: "Older Kids",
-      target: loft,
+      target: tvThree,
     }),
   ).toEqual({ error: "queuepilot tv start" })
   expect(ctl.plexOpened).toBe(0)
-  expect(ctl.deviceDuringDispatch).toEqual(["loft"])
-  expect(SESSION.device).toEqual(den)
+  expect(ctl.deviceDuringDispatch).toEqual(["tv-three"])
+  expect(SESSION.device).toEqual(tvTwo)
   expect(SESSION.sittingId).toBe(sittingId)
   expect(SESSION.kind).toBe("picks")
   expect(SESSION.set).toBe("earlier")
@@ -599,7 +599,7 @@ test("a failed wake on another player preserves the sitting and its running watc
   expect(SESSION.queuedTotal).toBe(1)
   expect(SESSION.target).toBe(3)
   expect(ctl.states.at(-1)).toMatchObject({
-    deviceId: "den",
+    deviceId: "tv-two",
     set: "earlier",
     queue_len: 1,
     profile: "Older Kids",
@@ -611,7 +611,7 @@ test("a failed wake on another player preserves the sitting and its running watc
   expect(resume.watching()).toBe(true)
   nextReading.resolve({ ratingKey: "1", viewOffset: 0 })
   await vi.waitFor(() =>
-    expect(operation).toHaveBeenCalledWith(den),
+    expect(operation).toHaveBeenCalledWith(tvTwo),
   )
   expect(seek).toHaveBeenCalledWith(60_000)
 })
@@ -626,7 +626,7 @@ test("a failed foreground check after sending the start clears the prior sitting
     await startSession({
       set: "holiday",
       profile: "Older Kids",
-      target: loft,
+      target: tvThree,
     }),
   ).toEqual({ error: "queuepilot tv start" })
   expect(SESSION.device).toBeNull()
@@ -649,7 +649,7 @@ test.each([false, true])(
     const pending = startSession({
       set: "holiday",
       profile: "Older Kids",
-      target: loft,
+      target: tvThree,
     })
     if (isIntentSent) {
       // Hold the next await in the mock after the intent was sent.
@@ -661,21 +661,24 @@ test.each([false, true])(
       expect(ctl.starts).toEqual(["holiday"]),
     )
     expect(SESSION.device).toEqual(
-      isIntentSent ? null : den,
+      isIntentSent ? null : tvTwo,
     )
     ctl.isAdbEnabled = false
     expect(
-      await startSession({ set: "missing", target: loft }),
+      await startSession({
+        set: "missing",
+        target: tvThree,
+      }),
     ).toEqual({
       error: "disabled",
     })
     wake.resolve()
     expect(await pending).toEqual({ cancelled: true })
     expect(SESSION.device).toEqual(
-      isIntentSent ? null : den,
+      isIntentSent ? null : tvTwo,
     )
     expect(ctl.states.at(-1)).toMatchObject({
-      deviceId: isIntentSent ? null : "den",
+      deviceId: isIntentSent ? null : "tv-two",
       set: isIntentSent ? null : "earlier",
     })
   },
@@ -696,7 +699,7 @@ test.each([false, true])(
     const handoff = Promise.withResolvers<void>()
     ctl.holdHandoff = handoff.promise
     resume.arm({
-      device: den,
+      device: tvTwo,
       plan: new Map([["1", 60_000]]),
     })
     resume.startWatch({
@@ -705,7 +708,7 @@ test.each([false, true])(
     })
     const pending = startSession({
       set: "holiday",
-      target: loft,
+      target: tvThree,
     })
     await vi.waitFor(() =>
       expect(ctl.handoff).toHaveBeenCalledOnce(),
@@ -718,7 +721,7 @@ test.each([false, true])(
         ],
       },
       expect.objectContaining({
-        device: loft,
+        device: tvThree,
         isFsmUsed: isFsm,
       }),
     )
@@ -755,19 +758,19 @@ test("a successful Plex handoff starts both watcher plans against its own play q
     playQueueID: 71,
   })
   expect(
-    await startSession({ set: "holiday", target: loft }),
+    await startSession({ set: "holiday", target: tvThree }),
   ).toMatchObject({
     ok: true,
     count: 2,
   })
-  expect(SESSION.device).toEqual(loft)
+  expect(SESSION.device).toEqual(tvThree)
   expect(SESSION.playQueueID).toBe(71)
   expect(resume.armedCount()).toBe(1)
   expect(section.armedCount()).toBe(1)
   await vi.advanceTimersByTimeAsync(2_000)
   expect(playback.currentSession).toHaveBeenCalledWith(
     expect.objectContaining({
-      device: loft,
+      device: tvThree,
       playQueueID: 71,
     }),
   )

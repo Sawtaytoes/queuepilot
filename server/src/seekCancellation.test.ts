@@ -40,8 +40,8 @@ vi.mock("undici", async (original) => ({
                   ratingKey: "123",
                   viewOffset: 1000,
                   Player: {
-                    machineIdentifier: "den-player",
-                    title: "Den TV",
+                    machineIdentifier: "tv-two-player",
+                    title: "TV Two",
                   },
                 },
               ],
@@ -72,9 +72,9 @@ test("issues no stop or launch when a replacement sitting arrives during a seek 
   ctl.hold = true
   const pending = playback.seekTo(12000, {
     device: {
-      id: "den",
-      name: "Den TV",
-      machineIdentifier: "den-player",
+      id: "tv-two",
+      name: "TV Two",
+      machineIdentifier: "tv-two-player",
       uri: "http://192.0.2.31:32500",
       mode: "client",
       default: false,

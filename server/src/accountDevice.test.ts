@@ -12,15 +12,15 @@ import { _internals } from "./playback.js"
 
 test("never substitutes default identity fields into an explicitly selected secondary player", () => {
   const target = _internals.configuredSessionTarget({
-    id: "den",
-    name: "Den TV",
+    id: "tv-two",
+    name: "TV Two",
     machineIdentifier: "",
     uri: "http://192.0.2.31:32500",
     mode: "client",
     default: false,
   })
   expect(target).toEqual({
-    name: "Den TV",
+    name: "TV Two",
     machineIdentifier: null,
     uri: "http://192.0.2.31:32500",
   })
@@ -40,7 +40,7 @@ test("never substitutes default identity fields into an explicitly selected seco
       {
         Player: {
           machineIdentifier: "other-id",
-          title: "Den TV",
+          title: "TV Two",
         },
       },
       defined(target),
@@ -51,7 +51,7 @@ test("never substitutes default identity fields into an explicitly selected seco
 test("rejects a conflicting machine ID even when both players use the same display name", () => {
   const target = {
     name: "Shared TV name",
-    machineIdentifier: "den-player",
+    machineIdentifier: "tv-two-player",
     uri: "http://192.0.2.31:32500",
   }
   expect(
@@ -69,7 +69,7 @@ test("rejects a conflicting machine ID even when both players use the same displ
     _internals.sessionBelongsTo(
       {
         Player: {
-          machineIdentifier: "den-player",
+          machineIdentifier: "tv-two-player",
           title: "Shared TV name",
         },
       },

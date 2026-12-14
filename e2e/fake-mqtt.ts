@@ -121,10 +121,10 @@ const DEVICES = {
     mode: "cast",
     default: true,
   },
-  bedroom: {
-    id: "bedroom",
-    name: "Bedroom Apple TV",
-    machineIdentifier: "atv-bedroom-id",
+  appleTv: {
+    id: "apple-tv",
+    name: "Apple TV",
+    machineIdentifier: "apple-tv-id",
     uri: "https://192.0.2.42:32500",
     mode: "client",
     default: false,

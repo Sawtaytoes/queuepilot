@@ -10,9 +10,9 @@ import { advanceSession, SESSION } from "./session.js"
 import type { Device } from "./types.js"
 
 const device: Device = {
-  id: "den",
-  name: "Den TV",
-  machineIdentifier: "den-player",
+  id: "tv-two",
+  name: "TV Two",
+  machineIdentifier: "tv-two-player",
   uri: "http://192.0.2.31:32500",
   mode: "client",
   default: false,
@@ -48,6 +48,6 @@ test("advances on the sitting’s selected device and publishes its identity sep
       device,
     },
   )
-  expect(SESSION.asDict().deviceId).toBe("den")
+  expect(SESSION.asDict().deviceId).toBe("tv-two")
   expect(SESSION.target).toBe(8)
 })

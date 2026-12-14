@@ -1,9 +1,9 @@
 import { beforeEach, expect, test, vi } from "vitest"
 
 const secondary = {
-  id: "den",
-  name: "Den TV",
-  machineIdentifier: "den-player",
+  id: "tv-two",
+  name: "TV Two",
+  machineIdentifier: "tv-two-player",
   uri: "http://192.0.2.31:32500",
   mode: "client",
   default: false,
@@ -30,7 +30,7 @@ beforeEach(() => {
 test("announces configured clients without discovery and preserves the default", async () => {
   const pub = vi.fn()
   await announceDevices(pub)
-  expect(known("den")).toMatchObject(secondary)
+  expect(known("tv-two")).toMatchObject(secondary)
   expect(known("shield")?.default).toBe(true)
   expect(known("missing")).toBeNull()
   expect(

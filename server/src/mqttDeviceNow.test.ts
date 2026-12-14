@@ -38,29 +38,29 @@ test("keeps the legacy default feed out of a secondary sitting and restores it o
   expect(mqttc.lastNowPlaying()?.ratingKey).toBe(
     "default-episode",
   )
-  message(T_STATE, { deviceId: "den" })
+  message(T_STATE, { deviceId: "tv-two" })
   expect(mqttc.lastNowPlaying()).toBeNull()
   const listener = vi.fn()
   mqttc.onNowPlaying(listener)
-  mqttc.recordDeviceNowPlaying("den", {
+  mqttc.recordDeviceNowPlaying("tv-two", {
     state: "playing",
-    ratingKey: "den-episode",
+    ratingKey: "tv-two-episode",
   })
-  expect(mqttc.lastNowPlaying()?.deviceId).toBe("den")
+  expect(mqttc.lastNowPlaying()?.deviceId).toBe("tv-two")
   listener.mockClear()
   message(T_NOW_PLAYING, { state: "idle" })
   expect(listener).not.toHaveBeenCalled()
   expect(mqttc.lastNowPlaying()?.ratingKey).toBe(
-    "den-episode",
+    "tv-two-episode",
   )
   message(T_STATE, { deviceId: null })
   expect(mqttc.lastNowPlaying()).toBeNull()
-  message(T_STATE, { deviceId: "den" })
+  message(T_STATE, { deviceId: "tv-two" })
   expect(mqttc.lastNowPlaying()).toBeNull()
   expect(listener).not.toHaveBeenCalled()
-  mqttc.recordDeviceNowPlaying("den", {
+  mqttc.recordDeviceNowPlaying("tv-two", {
     state: "playing",
-    ratingKey: "new-den-episode",
+    ratingKey: "new-tv-two-episode",
   })
   expect(listener).toHaveBeenCalledTimes(1)
   mqttc.offNowPlaying(listener)
