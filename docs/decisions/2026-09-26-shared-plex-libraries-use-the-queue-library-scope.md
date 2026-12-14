@@ -32,7 +32,7 @@ server id is part of the scope because library ids can repeat across servers.
 
 ## Evidence
 
-- Owner, 2026-09-25/26: “Huh, can we just fix it to work like the local libraries?” Chat
-  `25db5d8f-617e-4b07-a701-b8c4fda89f30`.
+- Owner, 2026-09-25/26: “Huh, can we just fix it to work like the local libraries?” Private chat;
+  its ID is kept in the private project notes.
 - `e2e/shared-plex-search-ui-test.ts` saves a synthetic selection, reopens the editor and
   verifies that the queue search excludes the other shared library.

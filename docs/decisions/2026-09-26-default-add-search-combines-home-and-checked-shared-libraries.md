@@ -35,8 +35,8 @@ every keystroke out to all shared servers by default.
 
 ## Evidence
 
-- Owner, 2026-09-26: “Yes, search local and shared together.” Chat
-  `25db5d8f-617e-4b07-a701-b8c4fda89f30`.
+- Owner, 2026-09-26: “Yes, search local and shared together.” Private chat;
+  its ID is kept in the private project notes.
 - `server/src/routes/plexMetadataRoutes.test.ts` checks that equal rating keys from home and
   a checked shared server both reach the result. `e2e/shared-plex-search-ui-test.ts` checks
   that the default Add search shows both after the scope is saved.
