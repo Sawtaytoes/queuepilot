@@ -26,9 +26,7 @@ PASS = os.environ.get("MQTT_PASS") or None
 PLEX_URL = (os.environ.get("PLEX_API_SERVER_URL") or os.environ.get("PLEX_URL") or "").rstrip("/")
 PLEX_TOKEN = os.environ.get("PLEX_TOKEN") or os.environ.get("PLEX_API_KEY") or ""
 CAST_NAME = (
-    os.environ.get("SHIELD_CAST_NAME")
-    or os.environ.get("SHIELD_CLIENT_NAME")
-    or "Family Room SHIELD"
+    os.environ.get("SHIELD_CAST_NAME") or os.environ.get("SHIELD_CLIENT_NAME") or "Living Room TV"
 )
 
 

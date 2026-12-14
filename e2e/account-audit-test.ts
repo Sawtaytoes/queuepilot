@@ -113,7 +113,7 @@ function ok(
 
 const asDevice = (mode: string): Device =>
   ({
-    name: "Family Room SHIELD",
+    name: "Living Room TV",
     machineIdentifier: "shield-1",
     mode,
   }) as unknown as Device

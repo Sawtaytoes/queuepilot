@@ -2,7 +2,7 @@ import {
   deviceOperationCancelled,
   withDevice,
 } from "./deviceScope.js"
-// Playback: build a Plex playQueue and tell the Family Room Shield to play it.
+// Playback: build a Plex playQueue and tell the theater Shield to play it.
 //
 // CLIENT mode is the live path
 // (PLAYBACK_MODE=client permanent for this process half). CAST mode is delegated to the

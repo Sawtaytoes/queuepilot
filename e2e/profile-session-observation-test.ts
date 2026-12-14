@@ -43,7 +43,7 @@ const address = server.address() as AddressInfo
 process.env.PLEX_API_SERVER_URL = `http://127.0.0.1:${address.port}`
 process.env.PLEX_TOKEN = "admin-test-token"
 process.env.SHIELD_CLIENT_MACHINE_ID = "target-player-id"
-process.env.SHIELD_CLIENT_NAME = "Family Room Player"
+process.env.SHIELD_CLIENT_NAME = "Living Room Player"
 process.env.SHIELD_CLIENT_URI = ""
 
 const playback = await import("../server/src/playback.js")
@@ -74,7 +74,7 @@ try {
       ratingKey: "target-item",
       Player: {
         machineIdentifier: "target-player-id",
-        title: "Family Room Player",
+        title: "Living Room Player",
       },
       User: { id: 222, title: "Requested User" },
     },
@@ -116,7 +116,7 @@ try {
       ratingKey: "target-item",
       Player: {
         machineIdentifier: "target-player-id",
-        title: "Family Room Player",
+        title: "Living Room Player",
       },
       User: { title: "Unidentified User" },
     },
@@ -136,7 +136,7 @@ try {
       ratingKey: "target-by-name",
       Player: {
         machineIdentifier: "changed-id",
-        title: "Family Room Player",
+        title: "Living Room Player",
       },
       User: { id: 333, title: "Name Match" },
     },
