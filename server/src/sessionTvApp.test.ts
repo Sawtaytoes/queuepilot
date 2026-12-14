@@ -536,7 +536,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function sittingOnDen(): void {
+function sittingOnTvTwo(): void {
   SESSION.device = tvTwo
   SESSION.kind = "picks"
   SESSION.set = "earlier"
@@ -550,7 +550,7 @@ function sittingOnDen(): void {
 }
 
 test("a failed wake on another player preserves the sitting and its running watcher", async () => {
-  sittingOnDen()
+  sittingOnTvTwo()
   const nextReading = Promise.withResolvers<{
     ratingKey: string
     viewOffset: number
@@ -617,7 +617,7 @@ test("a failed wake on another player preserves the sitting and its running watc
 })
 
 test("a failed foreground check after sending the start clears the prior sitting", async () => {
-  sittingOnDen()
+  sittingOnTvTwo()
   ctl.started = {
     ok: false,
     error: "QueuePilot TV did not come to the front",
@@ -644,7 +644,7 @@ test("a failed foreground check after sending the start clears the prior sitting
 test.each([false, true])(
   "a superseding preflight keeps only playback established before either attempt (intent sent: %s)",
   async (isIntentSent) => {
-    sittingOnDen()
+    sittingOnTvTwo()
     const wake = Promise.withResolvers<void>()
     const pending = startSession({
       set: "holiday",
@@ -687,7 +687,7 @@ test.each([false, true])(
 test.each([false, true])(
   "an ADB-off handoff retires the old sitting before Companion can play (FSM: %s)",
   async (isFsm) => {
-    sittingOnDen()
+    sittingOnTvTwo()
     ctl.route = { app: "plex", reason: "no remote start" }
     ctl.holiday = {
       ...ctl.holiday,
@@ -745,7 +745,7 @@ test.each([false, true])(
 
 test("a successful Plex handoff starts both watcher plans against its own play queue", async () => {
   vi.useFakeTimers()
-  sittingOnDen()
+  sittingOnTvTwo()
   ctl.route = { app: "plex", reason: "no remote start" }
   ctl.holiday = {
     ...ctl.holiday,
