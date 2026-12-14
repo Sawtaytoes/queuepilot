@@ -138,7 +138,7 @@ export const PLAYBACK_MODE = str("PLAYBACK_MODE", "cast")
 export const SHIELD_CAST_NAME = hostval(
   "SHIELD_CAST_NAME",
   "shield_cast_name",
-  "Living Room TV",
+  "Android TV",
 )
 // Used by "client" mode only.
 export const SHIELD_CLIENT_MACHINE_ID = hostval(
@@ -149,7 +149,7 @@ export const SHIELD_CLIENT_MACHINE_ID = hostval(
 export const SHIELD_CLIENT_NAME = hostval(
   "SHIELD_CLIENT_NAME",
   "shield_client_name",
-  "Living Room TV",
+  "Android TV",
 )
 // Direct Plex Companion endpoint of the Shield (http://<ip>:32500). Blank = resolve it from
 // plex.tv's device list at runtime, which is the normal path.
@@ -583,7 +583,7 @@ export const DEVICE_ANNOUNCE_SECONDS = int(
   300,
 )
 
-// --- soundtrack resolver (Living-Room-reader easter egg) ---------------------- //
+// --- soundtrack resolver (card-reader easter egg) ------------------------------ //
 export const MA_URL = str("MA_URL", "")
 export const MA_TOKEN = str("MA_TOKEN", "")
 export const OLLAMA_URL = str("OLLAMA_URL", "")

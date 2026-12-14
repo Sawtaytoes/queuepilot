@@ -54,7 +54,7 @@ ignore it.
 ## Why
 
 An announcement is a per-room interruption, not a log line. Its cost is paid by whoever is
-standing in the kitchen, so it has to clear a higher bar than "some state changed":
+standing in the room, so it has to clear a higher bar than "some state changed":
 
 - **It must be rare enough to mean something.** One that fires on success is noise, and
   noise gets tuned out — which costs the real failures their audibility.
@@ -63,7 +63,7 @@ standing in the kitchen, so it has to clear a higher bar than "some state change
   is holding a card in front of a reader.
 
 Keeping the diagnostic detail in the log loses nothing: nobody has ever debugged this from
-the kitchen speaker.
+a room speaker.
 
 ## Evidence
 
@@ -122,7 +122,7 @@ chosen quiet over early.
 > it ended up working in the end. […] I don't need the error announcement if it's working."
 
 — Bob, 2026-07-27. (What he heard was the *waiting* announcement; no error was ever
-published. That the two are indistinguishable from the kitchen is itself the argument.)
+published. That the two are indistinguishable from across the room is itself the argument.)
 
 If an early warning is ever wanted back, set the threshold above the **slowest** success
 path, not the typical one — and re-measure it whenever the escalation ladder changes.

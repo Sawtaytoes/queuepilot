@@ -268,7 +268,7 @@ const nowPlayingFor = (set: string, state = "playing") => ({
   season: null,
   episode: null,
   username: "Bob",
-  device: "Living Room TV",
+  device: "Android TV",
   ...(NOW_BY_SET[set] || NOW_FALLBACK),
 })
 
@@ -325,7 +325,7 @@ export async function startFakeMqtt({
           JSON.stringify({
             state: "idle",
             ratingKey: null,
-            device: "Living Room TV",
+            device: "Android TV",
           }),
           { qos: 1, retain: true },
         )

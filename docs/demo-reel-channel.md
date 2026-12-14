@@ -84,12 +84,12 @@ rearrange or trim to taste; the `title:` is just a human label, the `ratingKey` 
 
 ### 4. Try it (no card needed)
 `set: "demo"` is playable **immediately** — no NFC card required:
-- **Web UI** (`plex-channels.example.com`) → the Demo shelf → **Play on ▾ → Living Room TV**, or
+- **Web UI** (`plex-channels.example.com`) → the Demo shelf → **Play on ▾ → Android TV**, or
 - **MQTT**: publish `{"set":"demo"}` to `plex-channels/cmd/session/start`, or
 - **HA**: `script.control_plex` with `{plex_action: play, kind: movie, set: demo}`.
 
-Wake the theater first: `select.living_room_remote_activity = "Movies & Media"`
-(~30 s), then trigger. Watch `media_player.living_room_tv` flip to `playing`.
+Wake the theater first: `select.example_remote_activity = "Movies & Media"`
+(~30 s), then trigger. Watch `media_player.example_tv` flip to `playing`.
 
 ---
 
@@ -108,7 +108,7 @@ The card is **`Plex: Demo Reel`**, tag_id **`04-D3-BF-72-22-02-89`** (card 9 in
   (`kind` is informational for a queue/reel; the set decides what plays. It's `movie` because
   `script.control_plex`'s `kind` selector only accepts `cartoons|movie|anime`.)
 
-**Verified on TV 2026-07-25:** a living room scan played the reel on the Shield and auto-advanced
+**Verified on TV 2026-07-25:** a card scan played the reel on the Shield and auto-advanced
 through the lineup (Dolby Universe → Amaze → Leaf → Ready Player One → ...).
 
 ### The card only works on the Demo profile

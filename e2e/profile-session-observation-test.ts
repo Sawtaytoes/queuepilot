@@ -43,7 +43,7 @@ const address = server.address() as AddressInfo
 process.env.PLEX_API_SERVER_URL = `http://127.0.0.1:${address.port}`
 process.env.PLEX_TOKEN = "admin-test-token"
 process.env.SHIELD_CLIENT_MACHINE_ID = "target-player-id"
-process.env.SHIELD_CLIENT_NAME = "Living Room Player"
+process.env.SHIELD_CLIENT_NAME = "Test Player"
 process.env.SHIELD_CLIENT_URI = ""
 
 const playback = await import("../server/src/playback.js")
@@ -66,7 +66,7 @@ try {
       ratingKey: "other-item",
       Player: {
         machineIdentifier: "other-player-id",
-        title: "Office Player",
+        title: "Other Player",
       },
       User: { id: 111, title: "Other User" },
     },
@@ -74,7 +74,7 @@ try {
       ratingKey: "target-item",
       Player: {
         machineIdentifier: "target-player-id",
-        title: "Living Room Player",
+        title: "Test Player",
       },
       User: { id: 222, title: "Requested User" },
     },
@@ -97,7 +97,7 @@ try {
       ratingKey: "other-item",
       Player: {
         machineIdentifier: "other-player-id",
-        title: "Office Player",
+        title: "Other Player",
       },
       User: { id: 111, title: "Other User" },
     },
@@ -116,7 +116,7 @@ try {
       ratingKey: "target-item",
       Player: {
         machineIdentifier: "target-player-id",
-        title: "Living Room Player",
+        title: "Test Player",
       },
       User: { title: "Unidentified User" },
     },
@@ -136,7 +136,7 @@ try {
       ratingKey: "target-by-name",
       Player: {
         machineIdentifier: "changed-id",
-        title: "Living Room Player",
+        title: "Test Player",
       },
       User: { id: 333, title: "Name Match" },
     },

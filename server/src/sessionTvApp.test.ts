@@ -307,7 +307,7 @@ test("the handoff keeps the player it was sent to, so the web app's controls rea
   SESSION.device = {
     ...den,
     id: "living",
-    name: "Living Room TV",
+    name: "Android TV",
   }
   expect(
     await startSession({

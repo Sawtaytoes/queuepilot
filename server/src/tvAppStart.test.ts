@@ -774,7 +774,7 @@ describe("startInTvApp", () => {
     } as unknown as Device
     const portThree = {
       ...(portTwo as object),
-      id: "office",
+      id: "port-three",
       adbTarget: "192.0.2.30:5557",
     } as unknown as Device
     ctl.awake = false

@@ -31,7 +31,7 @@ PLEX_TOKEN=replace-me
 PLEX_CLIENT_IDENTIFIER=plex-channels-helper
 
 PLAYBACK_MODE=client
-SHIELD_CLIENT_NAME=Living Room Player
+SHIELD_CLIENT_NAME=Test Player
 ```
 
 Then run the published image. Host networking is useful for Plex clients, Cast discovery and
