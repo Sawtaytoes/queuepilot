@@ -3,14 +3,13 @@
 When PLAYBACK_ENGINE=node the main queue_builder.service is not started; this process keeps
 pychromecast-based cast playback available without carrying the full selection engine.
 """
+
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
-import time
-import urllib.parse
-import urllib.request
 
 import paho.mqtt.client as mqtt
 
@@ -26,7 +25,11 @@ USER = os.environ.get("MQTT_USER") or None
 PASS = os.environ.get("MQTT_PASS") or None
 PLEX_URL = (os.environ.get("PLEX_API_SERVER_URL") or os.environ.get("PLEX_URL") or "").rstrip("/")
 PLEX_TOKEN = os.environ.get("PLEX_TOKEN") or os.environ.get("PLEX_API_KEY") or ""
-CAST_NAME = os.environ.get("SHIELD_CAST_NAME") or os.environ.get("SHIELD_CLIENT_NAME") or "Family Room SHIELD"
+CAST_NAME = (
+    os.environ.get("SHIELD_CAST_NAME")
+    or os.environ.get("SHIELD_CLIENT_NAME")
+    or "Family Room SHIELD"
+)
 
 
 def _cast_play(rating_keys, cast_name=None, offset=0, token=None):
@@ -35,11 +38,11 @@ def _cast_play(rating_keys, cast_name=None, offset=0, token=None):
         result["error"] = "nothing to play"
         return result
     try:
-        from plexapi.server import PlexServer
-        from plexapi.playqueue import PlayQueue
         import pychromecast
+        from plexapi.playqueue import PlayQueue
+        from plexapi.server import PlexServer
         from pychromecast.controllers.plex import PlexController
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         result["error"] = f"cast deps unavailable: {e}"
         return result
     tok = token or PLEX_TOKEN
@@ -50,7 +53,8 @@ def _cast_play(rating_keys, cast_name=None, offset=0, token=None):
         items = [server.fetchItem(int(rk)) for rk in rating_keys]
         pq = PlayQueue.create(server, items)
         chromecasts, browser = pychromecast.get_listed_chromecasts(
-            friendly_names=[cast_name or CAST_NAME])
+            friendly_names=[cast_name or CAST_NAME]
+        )
         if not chromecasts:
             result["error"] = f"cast device '{cast_name or CAST_NAME}' not found"
             return result
@@ -60,15 +64,13 @@ def _cast_play(rating_keys, cast_name=None, offset=0, token=None):
         cast.register_handler(pc)
         pc.block_until_playing(pq)
         if offset:
-            try:
+            with contextlib.suppress(Exception):
                 cast.media_controller.seek(float(offset) / 1000.0)
-            except Exception:  # noqa: BLE001
-                pass
         result["played"] = True
         result["client"] = cast.name
         # Keep process references so the socket stays up (cast stops if GC'd).
         _cast_play._ACTIVE = (cast, browser, pc)  # type: ignore[attr-defined]
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         result["error"] = f"{type(e).__name__}: {e}"
     return result
 
@@ -76,7 +78,7 @@ def _cast_play(rating_keys, cast_name=None, offset=0, token=None):
 def on_message(client, userdata, msg):
     try:
         payload = json.loads(msg.payload.decode() or "{}")
-    except Exception:  # noqa: BLE001
+    except Exception:
         payload = {}
     rks = payload.get("rating_keys") or payload.get("ratingKeys") or []
     res = _cast_play(
@@ -86,7 +88,10 @@ def on_message(client, userdata, msg):
         token=payload.get("token"),
     )
     client.publish(T_RESP, json.dumps(res), qos=1, retain=False)
-    print(f"[cast_sidecar] play {len(rks)} -> played={res.get('played')} err={res.get('error')}", flush=True)
+    print(
+        f"[cast_sidecar] play {len(rks)} -> played={res.get('played')} err={res.get('error')}",
+        flush=True,
+    )
 
 
 def main():
