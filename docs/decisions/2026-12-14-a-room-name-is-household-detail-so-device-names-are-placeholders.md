@@ -8,6 +8,12 @@
 
 > Like the record it extends, this record does not repeat the name it removes.
 
+## Context
+
+The 2026-08-17 placeholder record lists people, hosts and IP addresses. It does not list
+rooms. The default player device name was built from a real room of the household, and it
+appeared in the code defaults, the env template, e2e fixtures and docs.
+
 ## Decision
 
 A real room of the household, and a device name built from one, counts as household detail.
@@ -29,8 +35,7 @@ sets its name in the deployment environment or in `/config/config.yaml`, which t
 ## Why
 
 - A room name says how a house is laid out and which room holds the theater. It is not a
-  person, host or address, so the 2026-08-17 table did not list it, and one device name kept
-  a real room in eleven tracked files.
+  person, host or address, so the 2026-08-17 table did not cover it.
 - A default that names a real device works only for one household. A placeholder makes the
   need to configure the device visible to anyone else.
 

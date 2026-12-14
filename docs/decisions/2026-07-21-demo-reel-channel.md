@@ -1,5 +1,11 @@
 # 2026-07-21 — Theater DEMO channel is an ordered "reel", not a queue or a shuffled channel
 
+- **Status:** Accepted
+- **Date:** 2026-07-21
+- **Type:** product / playback behavior
+- **Supersedes:** —
+- **Superseded by:** —
+
 ## Context
 The user wanted a card-scannable "demo content" channel to show off the home theater to
 a guest (Sunday). Source material: the **Demo** Plex Home profile's history (1,751 plays / 620
@@ -18,7 +24,11 @@ Add a third `source: queue` behavior — a **reel** (`reel: true`) — for the `
 
 Engine: `plex.build_reel` (parallel to `next_queue`), selected in `do_start` when `cfg["reel"]`.
 
-## Alternatives rejected
+## Why
+A demo reel is a performance with a deliberate arc, so it must play every clip, in order, every
+time. Neither existing behavior does that, as the rejected alternatives below show.
+
+### Alternatives rejected
 - **Normal curated queue** (`kind != anime`): plays only the *first* not-finished entry per scan
   → one clip, and (with watched-state) it would walk/advance or, pointed at the Demo profile that
   has already "watched" everything, mark all entries done and play nothing. Wrong for a reel.
@@ -35,3 +45,9 @@ Engine: `plex.build_reel` (parallel to `next_queue`), selected in `do_start` whe
   `normalize()` reel passthrough) is a deferred follow-up.
 - Go-live steps, the ready-to-paste `sets.yaml`/`queues.yaml` blocks, and NFC card wiring:
   `docs/demo-reel-channel.md`.
+
+## Evidence
+- Verified live on 2026-07-21: 20 of 20 clips resolved by ratingKey, none unresolved, in the
+  correct order (see Notes above).
+- The engine now lives in Node as `buildReel()` in `server/src/engine/resolve.ts`, a port of
+  `plex.build_reel`.
