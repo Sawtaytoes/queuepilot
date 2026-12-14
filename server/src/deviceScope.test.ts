@@ -45,9 +45,9 @@ import { startSession } from "./session.js"
 import type { Device } from "./types.js"
 
 const second: Device = {
-  id: "den",
-  name: "Den TV",
-  machineIdentifier: "den-player",
+  id: "tv-two",
+  name: "TV Two",
+  machineIdentifier: "tv-two-player",
   uri: "http://192.0.2.31:32500",
   mode: "client",
   default: false,

@@ -1,21 +1,21 @@
 import { beforeEach, expect, test, vi } from "vitest"
 
 const state = vi.hoisted(() => ({
-  deviceId: "den" as string | null,
+  deviceId: "tv-two" as string | null,
   set: "original-queue",
   stopScopes: [] as (string | null)[],
 }))
 const device = {
-  id: "den",
-  name: "Den TV",
-  machineIdentifier: "den-player",
+  id: "tv-two",
+  name: "TV Two",
+  machineIdentifier: "tv-two-player",
   uri: "http://192.0.2.31:32500",
   mode: "client",
   default: false,
   adbTarget: "192.0.2.31:5555",
 }
 vi.mock("../devices.js", () => ({
-  known: (id: string) => (id === "den" ? device : null),
+  known: (id: string) => (id === "tv-two" ? device : null),
 }))
 vi.mock("../mqttc.js", () => ({
   lastState: () => state,
@@ -58,7 +58,7 @@ const request = (path: string, body: unknown) =>
   })
 beforeEach(() => {
   vi.clearAllMocks()
-  state.deviceId = "den"
+  state.deviceId = "tv-two"
   state.set = "original-queue"
 })
 test("routes omitted control targets to the active sitting, including seek and power off", async () => {
@@ -84,7 +84,7 @@ test("routes omitted control targets to the active sitting, including seek and p
     { isViewerCommand: true },
   )
   expect(mqttc.endActivity).toHaveBeenCalledWith(
-    expect.objectContaining({ target: "den" }),
+    expect.objectContaining({ target: "tv-two" }),
   )
 })
 test("suppresses activity off when the sitting is replaced while stop is pending", async () => {
@@ -125,7 +125,7 @@ test("keeps the original queue in an activity-off request after an ordinary fail
   ).toBe(200)
   expect(mqttc.endActivity).toHaveBeenCalledWith({
     set: "original-queue",
-    target: "den",
+    target: "tv-two",
   })
 })
 test("rejects unknown explicit start and control targets without changing a player", async () => {
@@ -189,11 +189,11 @@ test("a Stop that names its player stops only the starts on that player", async 
   state.stopScopes = []
   for (const action of ["stop", "power_off"]) {
     vi.mocked(tvAppStart.stopPendingStarts).mockClear()
-    await request("/control", { action, target: "den" })
+    await request("/control", { action, target: "tv-two" })
     expect(
       vi.mocked(tvAppStart.stopPendingStarts).mock.calls,
     ).toEqual([[device]])
   }
   // In that player's scope, where its own ADB endpoint is read.
-  expect(state.stopScopes).toEqual(["den", "den"])
+  expect(state.stopScopes).toEqual(["tv-two", "tv-two"])
 })

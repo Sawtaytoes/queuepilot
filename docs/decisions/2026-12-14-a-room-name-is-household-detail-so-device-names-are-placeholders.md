@@ -4,7 +4,7 @@
 - **Date:** 2026-12-14
 - **Type:** privacy / naming convention
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** [Placeholder device names name no room](2026-12-14-placeholder-device-names-name-no-room.md), in part: the placeholder table
 
 > Like the record it extends, this record does not repeat the name it removes.
 

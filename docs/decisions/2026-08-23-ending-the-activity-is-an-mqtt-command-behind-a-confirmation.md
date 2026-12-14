@@ -79,7 +79,7 @@ distinguishable from the button without a second topic.
 ### 6. Home Assistant
 
 `packages/queuepilot_topup.yaml` gains an `MQTT: End Activity` trigger and a branch that
-turns off `media_player.living_room_tv` + `media_player.living_room_avr` — the same two
+turns off `media_player.example_tv` + `media_player.example_avr` — the same two
 entities the automatic branch already targets, with none of its guards.
 
 ## Context

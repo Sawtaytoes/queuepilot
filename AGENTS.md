@@ -29,7 +29,8 @@ change**, a settled decision outranks your default instinct.
 fixtures, commit messages, PR text or screenshots. People, hosts, IPs, rooms and library
 contents are placeholders
 ([decision](docs/decisions/2026-08-17-the-repo-is-public-so-people-hosts-and-ips-are-placeholders.md);
-rooms and device names: [decision](docs/decisions/2026-12-14-a-room-name-is-household-detail-so-device-names-are-placeholders.md));
+rooms and device names: [decision](docs/decisions/2026-12-14-a-room-name-is-household-detail-so-device-names-are-placeholders.md),
+[placeholders name no room](docs/decisions/2026-12-14-placeholder-device-names-name-no-room.md));
 `e2e/fixtures/` is synthetic and is what a screenshot may show. Secrets live in the app env,
 never in the tree.
 

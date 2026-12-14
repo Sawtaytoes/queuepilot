@@ -2,20 +2,20 @@ import { describe, expect, test } from "vitest"
 import { parsePlaybackTargets } from "./playbackTargets.js"
 
 const row = {
-  id: "den",
-  name: "Den TV",
+  id: "tv-two",
+  name: "TV Two",
   uri: "http://192.0.2.31:32500",
-  machine_identifier: "den-player",
+  machine_identifier: "tv-two-player",
   adb_target: "192.0.2.31:5555",
 }
 describe("explicit playback targets", () => {
   test("keeps configured secondary players independent of discovery and the default", () => {
     expect(parsePlaybackTargets([row])).toEqual([
       {
-        id: "den",
-        name: "Den TV",
+        id: "tv-two",
+        name: "TV Two",
         uri: row.uri,
-        machineIdentifier: "den-player",
+        machineIdentifier: "tv-two-player",
         mode: "client",
         default: false,
         adbTarget: row.adb_target,

@@ -266,8 +266,8 @@ Answering the direct question — **nothing is hardcoded.** `devices.ts` sweeps
 plex.tv `/api/v2/devices`, keeps every row whose `provides` contains `player`, and
 re-announces the set over retained MQTT every `DEVICE_ANNOUNCE_SECONDS`; a device that stops
 appearing has its retained topic cleared. Only the theater Shield is pinned, from env, so
-the dropdown is never empty when plex.tv is unreachable. So turning the Master Bedroom
-SHIELD back on, or opening Plex in a browser, **does** add an entry — which is precisely why
+the dropdown is never empty when plex.tv is unreachable. So turning a second
+Shield back on, or opening Plex in a browser, **does** add an entry — which is precisely why
 Plex Dash (a browser session) and a phone are in the list. The sweep is working; it has no
 opinion about which players are *useful*.
 

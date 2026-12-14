@@ -235,9 +235,9 @@ outcome = await run(
     set: "auto",
     kind: "cartoons",
     target: {
-      id: "den",
-      name: "Den TV",
-      machineIdentifier: "den-player",
+      id: "tv-two",
+      name: "TV Two",
+      machineIdentifier: "tv-two-player",
       uri: "http://192.0.2.31:32500",
       mode: "client",
       default: false,
@@ -248,7 +248,8 @@ outcome = await run(
 )
 check(
   "auto observes the selected player rather than the default",
-  outcome.played && SESSION_CTL.accountCalls[0] === "den",
+  outcome.played &&
+    SESSION_CTL.accountCalls[0] === "tv-two",
 )
 check(
   "an active-session profile does not wait on an unrelated log",

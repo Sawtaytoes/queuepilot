@@ -31,7 +31,7 @@ PLEX_TOKEN=replace-me
 PLEX_CLIENT_IDENTIFIER=plex-channels-helper
 
 PLAYBACK_MODE=client
-SHIELD_CLIENT_NAME=Living Room Player
+SHIELD_CLIENT_NAME=Test Player
 ```
 
 Then run the published image. Host networking is useful for Plex clients, Cast discovery and
@@ -103,9 +103,9 @@ explicit players to the deployment's `config.yaml` when Plex does not advertise 
 
 ```yaml
 playback_targets:
-  - id: den-tv
-    name: Den TV
-    machine_identifier: den-player-client-id
+  - id: tv-two
+    name: TV Two
+    machine_identifier: tv-two-player-client-id
     uri: http://192.0.2.31:32500
     adb_target: 192.0.2.31:5555
 ```

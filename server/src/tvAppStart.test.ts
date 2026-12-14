@@ -162,19 +162,19 @@ const secondPlexServer = {
   providers: [{ provider: "library-two", library: "1" }],
 } as unknown as RoutingSetCfg
 const castReceiver = {
-  id: "den",
-  name: "Den",
+  id: "tv-two",
+  name: "TV Two",
   mode: "cast",
 } as unknown as Device
 const otherShield = {
-  id: "den",
-  name: "Den",
+  id: "tv-two",
+  name: "TV Two",
   mode: "client",
   uri: "http://192.0.2.40:32500",
 } as unknown as Device
 const otherShieldWithAdb = {
-  id: "den",
-  name: "Den",
+  id: "tv-two",
+  name: "TV Two",
   mode: "client",
   uri: "http://192.0.2.41:32500",
   adbTarget: "192.0.2.41:5555",
@@ -766,15 +766,15 @@ describe("startInTvApp", () => {
   test("Stop for a TV on another port of the same host leaves this start alone", async () => {
     // Two TVs behind one host, each reached through its own ADB port and Companion host match.
     const portTwo = {
-      id: "den",
-      name: "Den",
+      id: "tv-two",
+      name: "TV Two",
       mode: "client",
       uri: "http://192.0.2.30:32500",
       adbTarget: "192.0.2.30:5556",
     } as unknown as Device
     const portThree = {
       ...(portTwo as object),
-      id: "office",
+      id: "port-three",
       adbTarget: "192.0.2.30:5557",
     } as unknown as Device
     ctl.awake = false

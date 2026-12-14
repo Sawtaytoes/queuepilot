@@ -30,7 +30,7 @@ process.env.PLEX_API_SERVER_URL = "http://127.0.0.1:1"
 // No direct URI, so `findClient()` goes through `companionTarget()` — which is the path under
 // test. The name and id are the placeholders the fake plex.tv below answers with.
 process.env.SHIELD_CLIENT_URI = ""
-process.env.SHIELD_CLIENT_NAME = "Living Room Player"
+process.env.SHIELD_CLIENT_NAME = "Test Player"
 process.env.SHIELD_CLIENT_MACHINE_ID = "aaaabbbbccccdddd"
 
 const playback = await import("../server/src/playback.js")
