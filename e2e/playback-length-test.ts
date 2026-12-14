@@ -491,6 +491,101 @@ await ok(
   },
 )
 
+await ok(
+  "updateSet reads add_as when comparing sparse length on picks queues",
+  async () => {
+    // Regression: updateSet omitted `add_as` from `defaultFor(...)`. On a product
+    // `kind: picks, add_as: priority` queue, `defaultFor` without `add_as` returned 12
+    // instead of 1 — so any unrelated editor save (which posts effective `length: 1`)
+    // stamped `length: 1` onto disk, and a later switch to `add_as: random` kept it.
+    const prio = await sets.createSet({
+      add_as: "priority",
+      kind: "picks",
+      label: "Priority Picks",
+      sections: [1],
+      source: "queue",
+    })
+    await sets.updateSet(prio.id, {
+      add_as: "priority",
+      kind: "picks",
+      label: "Priority Picks Renamed",
+      length: 1,
+    })
+    assert.doesNotMatch(blockFor(prio.id), /length:/)
+
+    // Switching that priority queue to random later leaves `length` unset (default 12).
+    await sets.updateSet(prio.id, { add_as: "random" })
+    assert.doesNotMatch(blockFor(prio.id), /length:/)
+    let reg = await sets.getRegistry()
+    assert.equal(
+      reg.sets.find((set) => set.id === prio.id)?.length,
+      null,
+    )
+    assert.equal(
+      reg.sets.find((set) => set.id === prio.id)
+        ?.length_default,
+      12,
+    )
+
+    // Saving a random picks queue with its effective default (12) stays sparse, while
+    // an explicit `length: 1` is still stored as an override.
+    await sets.updateSet(prio.id, {
+      add_as: "random",
+      kind: "picks",
+      length: 12,
+    })
+    assert.doesNotMatch(blockFor(prio.id), /length:/)
+    await sets.updateSet(prio.id, { length: 1 })
+    assert.match(blockFor(prio.id), /length: 1/)
+
+    // Conversely, setting `length: 12` on a `kind: picks, add_as: priority` queue is a
+    // real override (its default is 1) and must not be dropped as if 12 were its default.
+    const prioLong = await sets.createSet({
+      add_as: "priority",
+      kind: "picks",
+      label: "Priority Twelve",
+      sections: [1],
+      source: "queue",
+    })
+    await sets.updateSet(prioLong.id, { length: 12 })
+    assert.match(blockFor(prioLong.id), /length: 12/)
+    reg = await sets.getRegistry()
+    assert.equal(
+      reg.sets.find((set) => set.id === prioLong.id)
+        ?.length,
+      12,
+    )
+
+    // Patching `add_as` and `length` together uses the post-patch lane default:
+    // priority -> random with 12 drops `length`; random -> priority with 1 drops `length`.
+    await sets.updateSet(prioLong.id, {
+      add_as: "random",
+      kind: "picks",
+      length: 12,
+    })
+    assert.doesNotMatch(blockFor(prioLong.id), /length:/)
+    await sets.updateSet(prioLong.id, {
+      add_as: "priority",
+      kind: "picks",
+      length: 1,
+    })
+    assert.doesNotMatch(blockFor(prioLong.id), /length:/)
+
+    // Clearing `add_as` on a product `picks` queue reverts its lane to random (default 12),
+    // and patching legacy `kind: movies` without `add_as` normalizes to priority (default 1).
+    await sets.updateSet(prioLong.id, {
+      add_as: "",
+      length: 12,
+    })
+    assert.doesNotMatch(blockFor(prioLong.id), /length:/)
+    await sets.updateSet(prioLong.id, {
+      kind: "movies",
+      length: 1,
+    })
+    assert.doesNotMatch(blockFor(prioLong.id), /length:/)
+  },
+)
+
 console.log(
   FAILS.length
     ? `\n${FAILS.length} FAILED`

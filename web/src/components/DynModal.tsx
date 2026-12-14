@@ -24,7 +24,11 @@ import {
   profileValue,
   ratingOptions,
 } from "../lib/channels"
-import { LINEUP_PRESET_COMMON } from "../lib/countPicker"
+import {
+  followDefaultLength,
+  LINEUP_PRESET_COMMON,
+  rulesDefaultLength,
+} from "../lib/countPicker"
 import { queueTitle } from "../lib/people"
 import type {
   Binding,
@@ -233,6 +237,9 @@ export function DynModal() {
   const [playbackLength, setPlaybackLength] = useState<
     number | typeof INFINITE
   >(LINEUP_FALLBACK.length)
+  // Second-writer counter for CountPicker's uncontrolled SelectListbox: increments when the
+  // modal seeds or when Behavior changes, never on the user's own CountPicker edit.
+  const [lengthSeed, setLengthSeed] = useState(0)
   const [isPoweringOff, setIsPoweringOff] = useState(false)
   const [onComplete, setOnComplete] = useState("drop")
   // 'whole' | 'split' — what a Collection MEMBER contributes to this pool. Seeded from the
@@ -244,6 +251,10 @@ export function DynModal() {
   // The engine's own defaults, so the picker's Default chip and its ceiling are the server's
   // numbers and not a second copy of them in this bundle.
   const lineup = reg?.lineup ?? LINEUP_FALLBACK
+  const defaultPlaybackLength = rulesDefaultLength(
+    behavior,
+    lineup.length,
+  )
   // Identity of the open modal instance — every uncontrolled Charcuterie control here
   // (Checkbox / SelectListbox) seeds on mount only, so it remounts in lockstep with the
   // re-seed effect below. Keyed on OPENNESS, never on a value the user's own pick writes
@@ -297,14 +308,13 @@ export function DynModal() {
     )
     // `behavior` supersedes the old `mode`; map a legacy set's mode when it has no
     // behavior yet (rewatch → rewatch, everything else → progress).
-    setBehavior(
-      editing
-        ? editing.behavior ||
-            (editing.mode === "rewatch"
-              ? "rewatch"
-              : "progress")
-        : "progress",
-    )
+    const nextBehavior: "progress" | "rewatch" = editing
+      ? editing.behavior === "rewatch" ||
+        (!editing.behavior && editing.mode === "rewatch")
+        ? "rewatch"
+        : "progress"
+      : "progress"
+    setBehavior(nextBehavior)
     setAudio(editing ? editing.audio_language || "" : "")
     setDefaultProfile(
       editing ? editing.default_profile || "" : "",
@@ -315,8 +325,9 @@ export function DynModal() {
     setPlaybackLength(
       editing?.length ??
         editing?.length_default ??
-        lineup.length,
+        rulesDefaultLength(nextBehavior, lineup.length),
     )
+    setLengthSeed((count) => count + 1)
     setIsPoweringOff(Boolean(editing?.power_off_when_done))
     setOnComplete(
       editing?.on_complete === "restart"
@@ -634,9 +645,28 @@ export function DynModal() {
           id="dyn-behavior"
           key={modalKey}
           label="Behavior"
-          onChange={(value) =>
-            setBehavior(value as "progress" | "rewatch")
-          }
+          onChange={(value) => {
+            const nextBehavior = value as
+              | "progress"
+              | "rewatch"
+            const previousDefault = rulesDefaultLength(
+              behavior,
+              lineup.length,
+            )
+            const nextDefault = rulesDefaultLength(
+              nextBehavior,
+              lineup.length,
+            )
+            setBehavior(nextBehavior)
+            setPlaybackLength((current) =>
+              followDefaultLength(
+                current,
+                previousDefault,
+                nextDefault,
+              ),
+            )
+            setLengthSeed((count) => count + 1)
+          }}
           options={[
             {
               label:
@@ -809,11 +839,10 @@ export function DynModal() {
         <div className="field">
           <span className="fieldlbl">Playback length</span>
           <CountPicker
-            defaultValue={
-              editing?.length_default ?? lineup.length
-            }
+            defaultValue={defaultPlaybackLength}
             hasInfinite
             id="dyn-length"
+            key={`${modalKey}-length-${lengthSeed}`}
             label="Playback length"
             max={lineup.max}
             onChange={setPlaybackLength}

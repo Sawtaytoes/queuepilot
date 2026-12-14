@@ -17,7 +17,11 @@ import {
   completionFlagsFor,
   completionModeOf,
 } from "../lib/completionMode"
-import { SET_LENGTH_PRESETS } from "../lib/countPicker"
+import {
+  followDefaultLength,
+  picksDefaultLength,
+  SET_LENGTH_PRESETS,
+} from "../lib/countPicker"
 import { normalizeAddAs } from "../lib/kind"
 import {
   clampDay,
@@ -212,6 +216,9 @@ export function SetModal() {
   const [playbackLength, setPlaybackLength] = useState<
     number | typeof INFINITE
   >(1)
+  // Second-writer counter for CountPicker's uncontrolled SelectListbox: increments when the
+  // modal seeds or when Type (`addAs`) changes, never on the user's own CountPicker edit.
+  const [lengthSeed, setLengthSeed] = useState(0)
   const [isPoweringOff, setIsPoweringOff] = useState(false)
   const [isLockedOnTv, setIsLockedOnTv] = useState(false)
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -230,6 +237,12 @@ export function SetModal() {
   const [providers, setProviders] = useState<
     ProviderInfo[]
   >([])
+
+  const lineupLength = reg?.lineup?.length ?? 12
+  const defaultPlaybackLength = picksDefaultLength(
+    addAs,
+    lineupLength,
+  )
 
   // Identity of the open modal instance — used to remount uncontrolled Charcuterie
   // controls (Checkbox/SelectListbox seed only on mount). Keyed on openness, never on
@@ -289,8 +302,11 @@ export function SetModal() {
       setEpisodes(editing?.episodes ?? 1)
       setVolumes(editing?.volumes ?? 1)
       setPlaybackLength(
-        editing?.length ?? editing?.length_default ?? 1,
+        editing?.length ??
+          editing?.length_default ??
+          picksDefaultLength(nextAddAs, lineupLength),
       )
+      setLengthSeed((count) => count + 1)
       setIsPoweringOff(
         Boolean(editing?.power_off_when_done),
       )
@@ -769,11 +785,30 @@ export function SetModal() {
           id="set-kind"
           key={modalKey}
           label="Type"
-          onChange={(kind) =>
-            setAddAs(
-              kind === "random" ? "random" : "priority",
+          onChange={(kind) => {
+            const nextAddAs =
+              kind === "random" ? "random" : "priority"
+            const previousDefault = picksDefaultLength(
+              addAs,
+              lineupLength,
             )
-          }
+            const nextDefault = picksDefaultLength(
+              nextAddAs,
+              lineupLength,
+            )
+            setAddAs(nextAddAs)
+            // Keep Playback length following the active lane's default unless the user
+            // explicitly picked a different value, so switching Type never stamps `1` onto
+            // a random picks queue.
+            setPlaybackLength((current) =>
+              followDefaultLength(
+                current,
+                previousDefault,
+                nextDefault,
+              ),
+            )
+            setLengthSeed((count) => count + 1)
+          }}
           options={[
             {
               // Both are Picks. The value is the default lane (`add_as`)
@@ -979,9 +1014,10 @@ export function SetModal() {
         <div className="field">
           <span className="fieldlbl">Playback length</span>
           <CountPicker
-            defaultValue={editing?.length_default ?? 1}
+            defaultValue={defaultPlaybackLength}
             hasInfinite
             id="set-length"
+            key={`${modalKey}-length-${lengthSeed}`}
             label="Playback length"
             max={reg?.lineup?.max ?? 200}
             onChange={setPlaybackLength}

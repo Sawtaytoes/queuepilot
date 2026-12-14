@@ -89,3 +89,37 @@ export function isCountOverride(
 ): override is number {
   return override != null
 }
+
+/**
+ * Default playback length for a Picks queue's lane (`add_as`), matching the server's
+ * `defaultFor`: priority plays 1 entry per sitting; random fills one lineup window.
+ */
+export function picksDefaultLength(
+  addAs: "priority" | "random",
+  lineupLength: number,
+): number {
+  return addAs === "random" ? lineupLength : 1
+}
+
+/**
+ * Default playback length for a Rules pool's behavior, matching the server's `defaultFor`:
+ * rewatch plays 1 item per sitting; progress fills one lineup window.
+ */
+export function rulesDefaultLength(
+  behavior: "progress" | "rewatch",
+  lineupLength: number,
+): number {
+  return behavior === "rewatch" ? 1 : lineupLength
+}
+
+/**
+ * Move the modal's playback length to the new kind/behavior default only when it was still
+ * following the old default. An explicit override (`8`, `"infinite"`, or a custom count) stays.
+ */
+export function followDefaultLength(
+  current: number | "infinite",
+  previousDefault: number,
+  nextDefault: number,
+): number | "infinite" {
+  return current === previousDefault ? nextDefault : current
+}

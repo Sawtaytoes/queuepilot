@@ -952,6 +952,13 @@ jobs:
         timeout-minutes: 15
         run: $TSX e2e/calendar-view-test.ts
 
+      # Playback length in SetModal and DynModal: creating a random picks queue or switching
+      # Type/Behavior must move an untouched Playback length to the new default instead of
+      # stamping `length: 1` onto disk. Reuses the chromium installed above.
+      - name: Playback length modal defaults (browser, no Plex needed)
+        timeout-minutes: 15
+        run: $TSX e2e/playback-length-modal-test.ts
+
       # Path routing: the client router and the server's SPA fallback, pinned together.
       # ALWAYS runs, like the narrow-view gate above and for the same reason — the
       # PLEX_TOKEN-gated suites below are skipped on every PR, so a routing regression
