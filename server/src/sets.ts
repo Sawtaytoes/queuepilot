@@ -2207,20 +2207,22 @@ export async function updateSet(
           value = lineupLength
         } else {
           // Sparse, against THIS KIND's own default rather than one env constant: a rewatch
-          // pool follows 1, a filtered pool 12, an ordered queue 1. The editor posts the
-          // effective number on every Save, so without this a rename would stamp `length: 1`
-          // onto every movie queue in the file.
+          // pool follows 1, a filtered pool 12, an ordered queue 1, and a random picks queue
+          // 12. The editor posts the effective number on every Save, so without this a rename
+          // would stamp `length: 1` onto every priority picks queue in the file.
+          //
+          // `kind` and `add_as` appear earlier in `allow` and have already been normalized
+          // onto `node`, so reading them from `node` reflects both stored and patched values
+          // (including clearing `add_as` or mapping legacy `kind: movies` → `picks` +
+          // `add_as: priority`). `behavior` and `mode` are rotation-only keys pushed onto
+          // `allow` after `length`, so patch overlays them here.
           const kindDefault = defaultFor({
             source: readNodeValue(node, "source"),
             kind: readNodeValue(node, "kind"),
+            add_as: readNodeValue(node, "add_as"),
             behavior: readNodeValue(node, "behavior"),
             mode: readNodeValue(node, "mode"),
-            ...pickDefined(patch, [
-              "source",
-              "kind",
-              "behavior",
-              "mode",
-            ]),
+            ...pickDefined(patch, ["behavior", "mode"]),
           })
 
           if (

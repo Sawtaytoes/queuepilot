@@ -5,9 +5,12 @@ import {
   countPresetKey,
   countPresetsFromKey,
   effectiveCount,
+  followDefaultLength,
   isCountOverride,
   isCountPreset,
   LINEUP_PRESET_COMMON,
+  picksDefaultLength,
+  rulesDefaultLength,
 } from "./countPicker"
 
 describe("countPickerPresets", () => {
@@ -102,5 +105,32 @@ describe("countPresetKey", () => {
     expect(countPresetKey([1, 2])).not.toBe(
       countPresetKey([1, 2, 12]),
     )
+  })
+})
+
+describe("playback length defaults", () => {
+  test("picksDefaultLength matches priority (1) and random (lineup window)", () => {
+    expect(picksDefaultLength("priority", 12)).toBe(1)
+    expect(picksDefaultLength("random", 12)).toBe(12)
+    expect(picksDefaultLength("random", 20)).toBe(20)
+  })
+
+  test("rulesDefaultLength matches rewatch (1) and progress (lineup window)", () => {
+    expect(rulesDefaultLength("rewatch", 12)).toBe(1)
+    expect(rulesDefaultLength("progress", 12)).toBe(12)
+    expect(rulesDefaultLength("progress", 20)).toBe(20)
+  })
+
+  test("followDefaultLength moves with the default and preserves explicit overrides", () => {
+    expect(followDefaultLength(1, 1, 12)).toBe(12)
+    expect(followDefaultLength(12, 12, 1)).toBe(1)
+    expect(followDefaultLength(8, 1, 12)).toBe(8)
+    expect(followDefaultLength("infinite", 1, 12)).toBe(
+      "infinite",
+    )
+    expect(followDefaultLength("infinite", 12, 1)).toBe(
+      "infinite",
+    )
+    expect(followDefaultLength(1, 12, 1)).toBe(1)
   })
 })

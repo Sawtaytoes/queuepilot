@@ -107,6 +107,7 @@ export function playbackLength(
         refill?: unknown
         source?: unknown
         kind?: unknown
+        add_as?: unknown
         behavior?: unknown
         mode?: unknown
       }
