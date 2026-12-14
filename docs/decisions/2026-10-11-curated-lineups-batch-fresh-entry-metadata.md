@@ -37,7 +37,7 @@ crossing a provider boundary.
 
 ## Evidence
 
-Owner request in chat `af086239-eb25-442f-a6f7-35dbdcf1752d`:
+Owner request in a private chat (its ID is kept in the private project notes):
 
 > "We need to figure out why it's so slow to use Plex now and speed that up if possible."
 

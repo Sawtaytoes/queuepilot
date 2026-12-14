@@ -55,8 +55,8 @@ lineup a supported server behavior rather than a speculative UI promise.
 
 ## Evidence
 
-- Owner, 2026-09-25: “Mix servers in one queue.” Chat
-  `81c531b4-0b34-4e71-a916-667518d1eef1`.
+- Owner, 2026-09-25: “Mix servers in one queue.” Private chat;
+  its ID is kept in the private project notes.
 - Live Plex probe in the same chat: a home-hosted playQueue retained a home item followed by a
   shared item, and a shared-hosted playQueue retained a shared item followed by a home item.
 - `server/src/mixedPlayQueue.test.ts` pins source grouping without changing lineup order.

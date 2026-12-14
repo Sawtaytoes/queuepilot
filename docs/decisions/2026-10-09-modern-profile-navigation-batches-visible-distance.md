@@ -34,7 +34,7 @@ Actual landing verification handles missed events without selecting an unintende
 
 ## Evidence
 
-Owner report in chat `cd7b2c89-6abf-4c07-b90a-e30427d3e702`:
+Owner report in a private chat (its ID is kept in the private project notes):
 
 > "Profile swapping is insanely slow in QueuePilot after the Plex update. Please fix."
 
