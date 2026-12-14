@@ -1,7 +1,7 @@
 # 2026-07-21 — Theater DEMO channel is an ordered "reel", not a queue or a shuffled channel
 
 ## Context
-The user wanted a card-scannable "demo content" channel to show off the Family Room theater to
+The user wanted a card-scannable "demo content" channel to show off the home theater to
 a guest (Sunday). Source material: the **Demo** Plex Home profile's history (1,751 plays / 620
 distinct clips) plus the **Demos** (sec 2) and **Movie Clips** (sec 7) libraries — Dolby/THX/
 Trinnov trailers and 4K Dolby-Vision/Atmos movie showpiece scenes.

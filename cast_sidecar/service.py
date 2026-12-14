@@ -28,7 +28,7 @@ PLEX_TOKEN = os.environ.get("PLEX_TOKEN") or os.environ.get("PLEX_API_KEY") or "
 CAST_NAME = (
     os.environ.get("SHIELD_CAST_NAME")
     or os.environ.get("SHIELD_CLIENT_NAME")
-    or "Family Room SHIELD"
+    or "Living Room TV"
 )
 
 

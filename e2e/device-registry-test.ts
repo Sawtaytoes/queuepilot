@@ -16,7 +16,7 @@
 // env.js + config.js read process.env at module-eval, so these must precede the imports.
 process.env.CONFIG_PATH = "/nonexistent/config.yaml" // ignore any real /config host YAML
 process.env.PLAYBACK_MODE = "client"
-process.env.SHIELD_CLIENT_NAME = "Family Room SHIELD"
+process.env.SHIELD_CLIENT_NAME = "Living Room TV"
 process.env.SHIELD_CLIENT_MACHINE_ID = ""
 process.env.SHIELD_CLIENT_URI = ""
 
@@ -110,7 +110,7 @@ function ok(
 }
 
 const SHIELD_ROW: PlexTvRow = {
-  name: "Family Room SHIELD",
+  name: "Living Room TV",
   clientIdentifier: "shield-machine-id",
   provides: "client,player,pubsub-player",
   connections: [{ uri: "http://192.0.2.50:32500" }],

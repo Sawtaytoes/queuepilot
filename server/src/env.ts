@@ -124,7 +124,7 @@ export const TOPUP_COOLDOWN_SECONDS = int(
   60,
 )
 
-// --- playback target (the Family Room theater Shield) ------------------------- //
+// --- playback target (the theater Shield) ------------------------------------ //
 // PLAYBACK_MODE:
 //   "cast"   -> Plex Cast to the Shield's Google-Cast receiver AS the set's account token.
 //               The deterministic per-account path: the receiver plays under the token it is
@@ -138,7 +138,7 @@ export const PLAYBACK_MODE = str("PLAYBACK_MODE", "cast")
 export const SHIELD_CAST_NAME = hostval(
   "SHIELD_CAST_NAME",
   "shield_cast_name",
-  "Family Room SHIELD",
+  "Living Room TV",
 )
 // Used by "client" mode only.
 export const SHIELD_CLIENT_MACHINE_ID = hostval(
@@ -149,7 +149,7 @@ export const SHIELD_CLIENT_MACHINE_ID = hostval(
 export const SHIELD_CLIENT_NAME = hostval(
   "SHIELD_CLIENT_NAME",
   "shield_client_name",
-  "Family Room SHIELD",
+  "Living Room TV",
 )
 // Direct Plex Companion endpoint of the Shield (http://<ip>:32500). Blank = resolve it from
 // plex.tv's device list at runtime, which is the normal path.

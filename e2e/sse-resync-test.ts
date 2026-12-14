@@ -237,7 +237,7 @@ if (startFakeMqtt) {
     state: "playing",
     ratingKey: 424242,
     title: "Retained Snapshot Movie",
-    device: "Family Room SHIELD",
+    device: "Living Room TV",
   }
   await new Promise((resolve) =>
     broker.client.publish(
