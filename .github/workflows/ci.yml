@@ -41,6 +41,11 @@ jobs:
   docs:
     uses: Sawtaytoes/charcuterie/.github/workflows/shared-docs-lint.yml@workflows-v1
 
+  # Lints changed Python and C++ files (including cast_sidecar/) with the
+  # shared Charcuterie config. Reads the diff, not the tree.
+  nativeLint:
+    uses: Sawtaytoes/charcuterie/.github/workflows/shared-native-lint.yml@workflows-v1
+
 
   # VISUAL REGRESSION — the shared workflow, imported by tag like the two jobs above. This
   # repo has no Storybook, so the shots come from `e2e/vrt-capture.ts`: the real server over
