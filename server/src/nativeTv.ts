@@ -129,6 +129,10 @@ export interface NativePlan {
   expiresAt: number
   items: NativeItem[]
   led: string[]
+  /** Handed-off item ratingKeys per led entry (`QueueResult.ledItems`), for pending-lead settling. */
+  ledItems?: Record<string, string[]>
+  /** Led entries already recorded with `promote.recordHandoffLeads` during this sitting. */
+  recordedLeads?: string[]
   cursor: number
   sequence: number
   // eslint-disable-next-line @typescript-eslint/naming-convention -- a field stored in SQLite
@@ -745,6 +749,7 @@ async function planForQueue(
   }
   let lineup = result.play as PlexPlayItem[]
   let led = result.led || []
+  let ledItems = result.ledItems || {}
   let headOffset = result.offset || 0
   if (start) {
     // A picked item replaces the head of the lineup; nothing before it is marked or skipped.
@@ -774,6 +779,7 @@ async function planForQueue(
     )
     // The queue did not LEAD this sitting, the viewer chose. No lead window is spent.
     led = []
+    ledItems = {}
     headOffset = 0
   }
   if (!lineup.length)
@@ -864,6 +870,8 @@ async function planForQueue(
     expiresAt: Date.now() + 24 * 3600000,
     items,
     led,
+    ledItems,
+    recordedLeads: [],
     cursor: 0,
     sequence: 0,
     started: false,
@@ -1090,10 +1098,34 @@ export async function nativeEvent(
         plan.startedPositions.push(event.index)
       }
       await nativeTimeline(access, query)
-      if (!plan.started && event.state === "playing") {
-        for (const entryKey of plan.led)
-          await promote.recordLead(plan.setId, entryKey)
+      if (event.state === "playing") {
         plan.started = true
+        const entryKey = item.queueEntryKey
+        const recorded = plan.recordedLeads ?? []
+        if (
+          entryKey &&
+          plan.led.includes(entryKey) &&
+          !recorded.includes(entryKey)
+        ) {
+          // Record a pending lead only for the Priority entry that actually started playing.
+          // A later scan stamps `lead_cooldown` only once a handed-off item is watched, so
+          // backing out early never spends the window and unplayed Priority entries behind it
+          // keep their rank. Section and shuffled entries stay out of `ledItems` and stamp here.
+          const itemLedMap =
+            plan.ledItems ??
+            (item.sectionStartMs == null &&
+            item.sectionEndMs == null
+              ? { [entryKey]: [String(item.ratingKey)] }
+              : {})
+          await promote.recordHandoffLeads(
+            plan.setId,
+            [entryKey],
+            itemLedMap,
+            new Date(),
+          )
+          recorded.push(entryKey)
+          plan.recordedLeads = recorded
+        }
       }
       if (
         item.queueOwnHistory &&

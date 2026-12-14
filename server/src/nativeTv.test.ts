@@ -70,6 +70,8 @@ const fixture = vi.hoisted(() => ({
   clearDone: vi.fn(),
   bumpGeneration: vi.fn(),
   addQueueItem: vi.fn(),
+  handoffLeads: vi.fn(),
+  recordLead: vi.fn(),
   /** Per-path metadata the profile's own grant reads; `null` is a title it cannot see. */
   metadata: {} as Record<
     string,
@@ -289,7 +291,10 @@ vi.mock("./watchedReset.js", () => ({
     fixture.seasonalReset(...args),
 }))
 vi.mock("./promote.js", () => ({
-  recordLead: async () => {},
+  recordLead: (...args: unknown[]) =>
+    fixture.recordLead(...args),
+  recordHandoffLeads: (...args: unknown[]) =>
+    fixture.handoffLeads(...args),
 }))
 vi.mock("./store/db/queueEntryHistory.js", () => ({
   progressFor: () => fixture.ledger,
@@ -3911,5 +3916,105 @@ describe("native TV guide: each queue's sitting in one call", () => {
       "/native/guide/films",
     )
     expect(unsigned.status).toBe(403)
+  })
+
+  test("native TV records a pending lead only for each Priority entry that starts playing", async () => {
+    useQueue("watch", {
+      source: "queue",
+      add_as: "random",
+    })
+    fixture.handoffLeads.mockClear()
+    fixture.recordLead.mockClear()
+    fixture.provider.buckets.mockResolvedValueOnce({
+      play: [
+        {
+          ratingKey: "501",
+          title: "Harbor Watch Ep 1",
+          queueEntryKey: "rk:100",
+        },
+        {
+          ratingKey: "502",
+          title: "Pine Ridge Ep 1",
+          queueEntryKey: "rk:200",
+        },
+      ],
+      led: ["rk:100", "rk:200"],
+      ledItems: {
+        "rk:100": ["501"],
+        "rk:200": ["502"],
+      },
+    })
+    const plan = await createNativePlan("watch", tvA)
+    expect(plan.led).toEqual(["rk:100", "rk:200"])
+    expect(plan.ledItems).toEqual({
+      "rk:100": ["501"],
+      "rk:200": ["502"],
+    })
+    expect(fixture.handoffLeads).not.toHaveBeenCalled()
+    expect(fixture.recordLead).not.toHaveBeenCalled()
+
+    // Starting item 0 records a pending lead for rk:100 only, never rk:200, and never calls recordLead directly.
+    await nativeEvent(plan.id, plan.sessionKey, {
+      id: "lead-play-1",
+      sequence: 1,
+      index: 0,
+      state: "playing",
+      positionMs: 1_000,
+      durationMs: 1_300_000,
+    })
+    expect(fixture.recordLead).not.toHaveBeenCalled()
+    expect(fixture.handoffLeads).toHaveBeenCalledTimes(1)
+    expect(fixture.handoffLeads).toHaveBeenCalledWith(
+      "watch",
+      ["rk:100"],
+      { "rk:100": ["501"], "rk:200": ["502"] },
+      expect.any(Date),
+    )
+
+    // Stopping at 11 s or resuming item 0 again does not duplicate the pending lead or touch rk:200.
+    await nativeEvent(plan.id, plan.sessionKey, {
+      id: "lead-play-1b",
+      sequence: 2,
+      index: 0,
+      state: "playing",
+      positionMs: 11_000,
+      durationMs: 1_300_000,
+    })
+    await nativeEvent(plan.id, plan.sessionKey, {
+      id: "lead-stop-1",
+      sequence: 3,
+      index: 0,
+      state: "stopped",
+      positionMs: 11_000,
+      durationMs: 1_300_000,
+    })
+    expect(fixture.handoffLeads).toHaveBeenCalledTimes(1)
+    expect(fixture.recordLead).not.toHaveBeenCalled()
+
+    // When playback later reaches item 1 (rk:200), rk:200 gets its own pending lead.
+    await nativeEvent(plan.id, plan.sessionKey, {
+      id: "lead-end-1",
+      sequence: 4,
+      index: 0,
+      state: "ended",
+      positionMs: 1_300_000,
+      durationMs: 1_300_000,
+    })
+    await nativeEvent(plan.id, plan.sessionKey, {
+      id: "lead-play-2",
+      sequence: 5,
+      index: 1,
+      state: "playing",
+      positionMs: 1_000,
+      durationMs: 1_300_000,
+    })
+    expect(fixture.handoffLeads).toHaveBeenCalledTimes(2)
+    expect(fixture.handoffLeads).toHaveBeenLastCalledWith(
+      "watch",
+      ["rk:200"],
+      { "rk:100": ["501"], "rk:200": ["502"] },
+      expect.any(Date),
+    )
+    expect(fixture.recordLead).not.toHaveBeenCalled()
   })
 })
