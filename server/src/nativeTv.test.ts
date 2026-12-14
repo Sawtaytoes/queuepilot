@@ -4017,4 +4017,71 @@ describe("native TV guide: each queue's sitting in one call", () => {
     )
     expect(fixture.recordLead).not.toHaveBeenCalled()
   })
+
+  test("clamps Plex /:/timeline time to duration when ExoPlayer ends slightly past container duration", async () => {
+    useQueue("watch", {
+      source: "queue",
+      add_as: "random",
+    })
+    fixture.provider.buckets.mockResolvedValue({
+      play: [
+        {
+          ratingKey: "501",
+          title: "Harbor Watch Ep 1",
+          duration: 1_312_077,
+        },
+        {
+          ratingKey: "502",
+          title: "Pine Ridge Ep 1",
+          duration: 1_370_002,
+        },
+      ],
+      led: [],
+    })
+    const plan = await createNativePlan("watch", tvA)
+    const ended = await nativeEvent(
+      plan.id,
+      plan.sessionKey,
+      {
+        id: "clamp-end-1",
+        sequence: 1,
+        index: 0,
+        state: "ended",
+        positionMs: 1_312_082,
+        durationMs: 1_312_077,
+      },
+    )
+    expect(ended.cursor).toBe(1)
+    const firstUrl = new URL(
+      String(fixture.timeline.mock.calls[0]?.[0]),
+    )
+    expect(firstUrl.searchParams.get("state")).toBe(
+      "stopped",
+    )
+    expect(firstUrl.searchParams.get("time")).toBe(
+      "1312077",
+    )
+    expect(firstUrl.searchParams.get("duration")).toBe(
+      "1312077",
+    )
+
+    // When event.durationMs is 0, fall back to item.duration and clamp time to it as well.
+    await nativeEvent(plan.id, plan.sessionKey, {
+      id: "clamp-play-2",
+      sequence: 2,
+      index: 1,
+      state: "playing",
+      positionMs: 1_370_050,
+      durationMs: 0,
+    })
+    const secondUrl = new URL(
+      String(fixture.timeline.mock.calls[1]?.[0]),
+    )
+    expect(secondUrl.searchParams.get("time")).toBe(
+      "1370002",
+    )
+    expect(secondUrl.searchParams.get("duration")).toBe(
+      "1370002",
+    )
+  })
 })

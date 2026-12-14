@@ -1072,13 +1072,29 @@ export async function nativeEvent(
       ].includes(event.state)
         ? "stopped"
         : event.state
+      const itemDurationMs =
+        typeof item.duration === "number" &&
+        Number.isFinite(item.duration) &&
+        item.duration > 0
+          ? Math.round(item.duration)
+          : 0
+      const durationMs =
+        Math.round(event.durationMs) || itemDurationMs
+      const rawTimeMs = Math.round(event.positionMs)
+      // ExoPlayer can report a final position a few milliseconds past the container's
+      // duration at STATE_ENDED; Plex answers HTTP 400 to /:/timeline when time > duration,
+      // stalling the TV's FIFO event outbox and letting Plex time out the next stream.
+      const timeMs =
+        durationMs > 0
+          ? Math.min(rawTimeMs, durationMs)
+          : rawTimeMs
       const query = new URLSearchParams({
         type: "video",
         ratingKey: String(item.ratingKey),
         key: `/library/metadata/${item.ratingKey}`,
         state,
-        time: String(Math.round(event.positionMs)),
-        duration: String(Math.round(event.durationMs)),
+        time: String(timeMs),
+        duration: String(durationMs),
         "X-Plex-Client-Identifier": `queuepilot-native-${id}`,
         "X-Plex-Product": "QueuePilot TV",
         "X-Plex-Platform": "Android",
