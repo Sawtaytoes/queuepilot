@@ -197,7 +197,9 @@ function execAdb(
           resolve({ status: 0, stdout: out, stderr: err })
           return
         }
-        if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+        if (
+          error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        ) {
           resolve({
             status: null,
             stdout: out,
@@ -216,12 +218,20 @@ function execAdb(
           return
         }
         if (typeof error.code === "number") {
-          resolve({ status: error.code, stdout: out, stderr: err })
+          resolve({
+            status: error.code,
+            stdout: out,
+            stderr: err,
+          })
           return
         }
         if (error.code == null) {
           // Killed by a signal nobody here sent: spawnSync reported that as status null.
-          resolve({ status: null, stdout: out, stderr: err })
+          resolve({
+            status: null,
+            stdout: out,
+            stderr: err,
+          })
           return
         }
         // Could not start at all (ENOENT, EACCES): Node's message names only the binary.
@@ -398,7 +408,10 @@ async function disconnect(): Promise<void> {
   const target = adbTarget()
   if (!target || deviceOperationCancelled()) return
   try {
-    await execAdb(["disconnect", target], ADB_TIMEOUT * 1000)
+    await execAdb(
+      ["disconnect", target],
+      ADB_TIMEOUT * 1000,
+    )
   } catch (error) {
     console.log(
       `[adb] disconnect ${adbTarget()}: ${errMessage(error)}`,
@@ -515,7 +528,11 @@ async function ensurePlexOpenLocked(
     wait == null ? ADB_PLEX_LAUNCH_WAIT_SECONDS : wait
   const deadline = Date.now() + waitS * 1000
   while (Date.now() < deadline) {
-    if (((await foregroundActivity()) || "").includes(PLEX_PKG)) {
+    if (
+      ((await foregroundActivity()) || "").includes(
+        PLEX_PKG,
+      )
+    ) {
       console.log("[adb] Plex is foreground")
       return true
     }
@@ -581,7 +598,9 @@ function dumpXml(): Promise<string | null> {
 }
 
 /** The NAME on the currently-highlighted picker tile, or null if not on the picker. */
-export async function selectedProfile(): Promise<string | null> {
+export async function selectedProfile(): Promise<
+  string | null
+> {
   const xml = await dumpXml()
   if (!xml) return null
   try {
@@ -1121,7 +1140,8 @@ export function waitForPicker(
   return withAdbLock(async () => {
     while (Date.now() < deadline) {
       if (isCancelled(cancel)) return null
-      const [isReady, name] = await pickerReady(knownCurrent)
+      const [isReady, name] =
+        await pickerReady(knownCurrent)
       if (isReady) return name
       await sleep(0.4)
     }

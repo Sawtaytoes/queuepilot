@@ -1,4 +1,7 @@
-import { execFile } from "node:child_process"
+import {
+  type ExecFileException,
+  execFile,
+} from "node:child_process"
 import { afterEach, expect, test, vi } from "vitest"
 
 vi.mock("./env.js", async (original) => ({
@@ -16,7 +19,7 @@ import { run } from "./adbLegacy.js"
 const TICKET = "6f1c2d3e-4b5a-4c6d-8e7f-0123456789ab"
 
 type ExecCallback = (
-  error: (Error & { code?: unknown; killed?: boolean }) | null,
+  error: ExecFileException | null,
   stdout: string,
   stderr: string,
 ) => void
@@ -24,7 +27,7 @@ type ExecCallback = (
 /** Make the mocked execFile answer every call the way `answer` says, on a later tick. */
 function answerWith(
   answer: () => {
-    error?: (Error & { code?: unknown; killed?: boolean }) | null
+    error?: ExecFileException | null
     stdout?: string
     stderr?: string
   },
@@ -33,7 +36,11 @@ function answerWith(
     ...args: unknown[]
   ) => {
     const done = args.at(-1) as ExecCallback
-    const { error = null, stdout = "", stderr = "" } = answer()
+    const {
+      error = null,
+      stdout = "",
+      stderr = "",
+    } = answer()
     setImmediate(() => {
       done(error, stdout, stderr)
     })
@@ -52,7 +59,9 @@ test("a failed command's log hides a redacted argument in adb's own error output
   // A diagnostic adb wrapper, or the device's shell, echoes the command when it fails.
   answerWith(() => ({
     error: Object.assign(
-      new Error(`Command failed: adb shell am start --es ticket ${TICKET}`),
+      new Error(
+        `Command failed: adb shell am start --es ticket ${TICKET}`,
+      ),
       { code: 1, killed: false },
     ),
     stderr: `Error: am start --es ticket ${TICKET} failed`,
@@ -129,7 +138,10 @@ test("a timeout is logged as ETIMEDOUT without the command line execFile quotes"
   expect(written).toContain("ETIMEDOUT")
   expect(
     execOptions(vi.mocked(execFile).mock.calls.at(-1)),
-  ).toMatchObject({ timeout: 2000, maxBuffer: 8 * 1024 * 1024 })
+  ).toMatchObject({
+    timeout: 2000,
+    maxBuffer: 8 * 1024 * 1024,
+  })
 })
 
 test("an exit code of zero resolves to stdout, and overflow or a missing binary to null", async () => {
@@ -137,9 +149,12 @@ test("an exit code of zero resolves to stdout, and overflow or a missing binary 
   answerWith(() => ({ stdout: "device-output" }))
   expect(await run(["shell", "true"])).toBe("device-output")
   answerWith(() => ({
-    error: Object.assign(new Error("stdout maxBuffer length exceeded"), {
-      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-    }),
+    error: Object.assign(
+      new Error("stdout maxBuffer length exceeded"),
+      {
+        code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+      },
+    ),
     stdout: "partial",
   }))
   expect(await run(["shell", "true"])).toBeNull()

@@ -128,11 +128,10 @@ export function tvAppPlayerCommand(
     return withDevice(null, () =>
       tvAppPlayerCommand(verb, null),
     )
-  if (!tvAppPlayerTarget(device)) return Promise.resolve(null)
+  if (!tvAppPlayerTarget(device))
+    return Promise.resolve(null)
   // The foreground and media-session reads guard the key; nothing may press between them.
-  return withAdbLock(() =>
-    tvAppPlayerCommandLocked(verb),
-  )
+  return withAdbLock(() => tvAppPlayerCommandLocked(verb))
 }
 
 async function tvAppPlayerCommandLocked(
@@ -372,7 +371,8 @@ export function pickerReady(
   known: string | null = null,
 ): Promise<[boolean, string | null]> {
   return withAdbLock(async () => {
-    if (!(await usesModernUi())) return legacy.pickerReady(known)
+    if (!(await usesModernUi()))
+      return legacy.pickerReady(known)
     const name = await modern.selectedProfile()
     return [name != null, name]
   })

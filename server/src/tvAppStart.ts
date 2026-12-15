@@ -376,21 +376,23 @@ export function profileRoute(
 export async function tvAppAcceptsRemoteStart(): Promise<boolean> {
   if (!ADB_ENABLED || !adbTarget()) return false
   const out = await withAdbLock(async () =>
-    (await adb.connect()) ? adb.run([
-    "shell",
-    "cmd",
-    "package",
-    "resolve-activity",
-    "--brief",
-    "-a",
-    TV_APP_START_ACTION,
-    "-c",
-    "android.intent.category.DEFAULT",
-    "-c",
-    TV_APP_TICKET_CATEGORY,
-    "-p",
-    TV_APP_PACKAGE,
-  ]) : null,
+    (await adb.connect())
+      ? adb.run([
+          "shell",
+          "cmd",
+          "package",
+          "resolve-activity",
+          "--brief",
+          "-a",
+          TV_APP_START_ACTION,
+          "-c",
+          "android.intent.category.DEFAULT",
+          "-c",
+          TV_APP_TICKET_CATEGORY,
+          "-p",
+          TV_APP_PACKAGE,
+        ])
+      : null,
   )
   // An earlier preview declared the action on MainActivity and sent unmarked Plex requests, so
   // only this entry counts.
@@ -434,7 +436,8 @@ export async function routeStart(
 }
 
 // Releases the device's adb lock while it waits, so a Stop's key press is not held up by it.
-const sleep = (ms: number): Promise<void> => pauseAdbLock(ms)
+const sleep = (ms: number): Promise<void> =>
+  pauseAdbLock(ms)
 
 /**
  * Wake the Shield and send the start intent. Resolves once QueuePilot TV is in front.

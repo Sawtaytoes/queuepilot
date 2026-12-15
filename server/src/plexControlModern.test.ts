@@ -183,7 +183,9 @@ describe("modern Plex control adapter", () => {
 
   test("checks onboarding and picker together with one screen dump", async () => {
     const testHarness = harness(picker(["Bob", "Alice"], 0))
-    expect(await testHarness.control.profileScreen()).toEqual({
+    expect(
+      await testHarness.control.profileScreen(),
+    ).toEqual({
       onboarding: false,
       picker: true,
     })
@@ -191,7 +193,9 @@ describe("modern Plex control adapter", () => {
     testHarness.setNodes([
       node("whats-new-onboarding-welcome"),
     ])
-    expect(await testHarness.control.profileScreen()).toEqual({
+    expect(
+      await testHarness.control.profileScreen(),
+    ).toEqual({
       onboarding: true,
       picker: false,
     })

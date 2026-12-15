@@ -77,7 +77,12 @@ function answer(argv) {
   return out("")
 }
 
-export function execFile(_bin, argv = [], _options = {}, callback = () => {}) {
+export function execFile(
+  _bin,
+  argv = [],
+  _options = {},
+  callback = () => {},
+) {
   const result = answer(argv)
   setImmediate(() => {
     callback(null, result.stdout, result.stderr)

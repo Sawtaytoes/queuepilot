@@ -76,7 +76,9 @@ const second: Device = {
   adbTarget: "192.0.2.31:5555",
 }
 
-const directory = mkdtempSync(join(tmpdir(), "qp-adb-stub-"))
+const directory = mkdtempSync(
+  join(tmpdir(), "qp-adb-stub-"),
+)
 let logPath = ""
 let logCount = 0
 const previousLog = process.env.QP_ADB_STUB_LOG
@@ -87,7 +89,8 @@ beforeAll(() => {
   chmodSync(ctl.bin, 0o755)
 })
 afterAll(() => {
-  if (previousLog == null) delete process.env.QP_ADB_STUB_LOG
+  if (previousLog == null)
+    delete process.env.QP_ADB_STUB_LOG
   else process.env.QP_ADB_STUB_LOG = previousLog
 })
 beforeEach(() => {
@@ -137,11 +140,13 @@ describe("adb runs without blocking the server", () => {
           adbDoneAt = Date.now()
           return output
         })
-      const timerAt = await new Promise<number>((resolve) => {
-        setTimeout(() => {
-          resolve(Date.now())
-        }, 50)
-      })
+      const timerAt = await new Promise<number>(
+        (resolve) => {
+          setTimeout(() => {
+            resolve(Date.now())
+          }, 50)
+        },
+      )
       const body = await (
         await fetch(`http://127.0.0.1:${port}/`)
       ).text()
@@ -246,14 +251,14 @@ describe("one device's adb commands keep their order", () => {
   })
 
   test("an operation's sleep lets other work in, as the synchronous code did, and its commands still never overlap", async () => {
-    const a = withAdbLock(async () => {
+    const guarded = withAdbLock(async () => {
       await legacy.run(["shell", "a-guard"])
       await pauseAdbLock(300)
       await legacy.run(["shell", "a-press"])
     })
     // Asked for while A holds the lock: B runs in A's sleep, not after A's whole operation.
-    const b = legacy.run(["shell", "b-press"])
-    await Promise.all([a, b])
+    const waiting = legacy.run(["shell", "b-press"])
+    await Promise.all([guarded, waiting])
     expect(log()).toEqual([
       "start a-guard",
       "end a-guard",

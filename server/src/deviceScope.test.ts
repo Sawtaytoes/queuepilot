@@ -85,11 +85,17 @@ describe("device control isolation", () => {
     })
     const first = withDevice(second, async () => {
       await gate
-      await legacy.run(["shell", "getprop ro.product.model"])
+      await legacy.run([
+        "shell",
+        "getprop ro.product.model",
+      ])
       return adbTarget()
     })
     const other = withDevice(null, async () => {
-      await legacy.run(["shell", "getprop ro.product.model"])
+      await legacy.run([
+        "shell",
+        "getprop ro.product.model",
+      ])
       return adbTarget()
     })
     release()

@@ -107,9 +107,9 @@ export async function withAdbLock<T>(
 export async function outsideAdbLock<T>(
   work: () => Promise<T>,
 ): Promise<T> {
-  const held = [...(holds.getStore()?.values() ?? [])].filter(
-    (hold) => hold.isHeld,
-  )
+  const held = [
+    ...(holds.getStore()?.values() ?? []),
+  ].filter((hold) => hold.isHeld)
   for (const hold of held) {
     hold.isHeld = false
     release(hold.key)

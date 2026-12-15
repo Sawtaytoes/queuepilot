@@ -174,7 +174,10 @@ export function createModernPlexControl(
       return null
     const xml = await io.dump()
     // A human may leave Plex while uiautomator waits for an idle window.
-    if (!xml || !isModernPlexActivity(await io.foreground()))
+    if (
+      !xml ||
+      !isModernPlexActivity(await io.foreground())
+    )
       return null
     return io.parse(xml)
   }

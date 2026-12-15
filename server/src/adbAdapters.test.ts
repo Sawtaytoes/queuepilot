@@ -109,7 +109,10 @@ describe("Plex UI adapter routing", () => {
       onboarding: true,
       picker: false,
     })
-    expect(await adb.pickerReady("Bob")).toEqual([true, "Alice"])
+    expect(await adb.pickerReady("Bob")).toEqual([
+      true,
+      "Alice",
+    ])
   })
   test.each([
     "com.plexapp.android/.MainActivityDefault",
@@ -164,7 +167,10 @@ describe("Plex UI adapter routing", () => {
       }),
     ).toBe(true)
     expect(
-      await adb.usesModernPlayback({ ...device, uri: null }),
+      await adb.usesModernPlayback({
+        ...device,
+        uri: null,
+      }),
     ).toBe(false)
   })
 
@@ -208,7 +214,9 @@ describe("Plex UI adapter routing", () => {
       "  Media button session is dev.queuepilot.player.prototype/androidx.media3.session.id. (userId=0)"
     // Stop leaves the app: it pauses a sitting and cancels a start still preparing.
     ctl.calls = []
-    expect((await adb.tvAppPlayerCommand("stop"))?.ok).toBe(true)
+    expect((await adb.tvAppPlayerCommand("stop"))?.ok).toBe(
+      true,
+    )
     expect(ctl.calls).toEqual([
       ["run", "shell", "input keyevent KEYCODE_HOME"],
     ])
@@ -217,16 +225,18 @@ describe("Plex UI adapter routing", () => {
       ["play", "KEYCODE_MEDIA_PLAY"],
     ] as const) {
       ctl.calls = []
-      expect((await adb.tvAppPlayerCommand(verb))?.ok).toBe(true)
+      expect((await adb.tvAppPlayerCommand(verb))?.ok).toBe(
+        true,
+      )
       expect(ctl.calls).toEqual([
         ["run", "shell", "dumpsys media_session"],
         ["run", "shell", `input keyevent ${key}`],
       ])
     }
     ctl.calls = []
-    expect((await adb.tvAppPlayerCommand("skipNext"))?.ok).toBe(
-      false,
-    )
+    expect(
+      (await adb.tvAppPlayerCommand("skipNext"))?.ok,
+    ).toBe(false)
     expect(ctl.calls).toEqual([])
   })
 
@@ -310,7 +320,9 @@ describe("Plex UI adapter routing", () => {
       "com.plexapp.android/tv.plex.app.MainActivity"
     ctl.output =
       "Media button session is com.example/player"
-    expect((await adb.modernPlayerCommand("pause")).ok).toBe(false)
+    expect(
+      (await adb.modernPlayerCommand("pause")).ok,
+    ).toBe(false)
     expect(ctl.calls).toEqual([
       ["run", "shell", "dumpsys media_session"],
     ])
@@ -321,7 +333,9 @@ describe("Plex UI adapter routing", () => {
       "com.plexapp.android/tv.plex.app.MainActivity"
     ctl.output =
       "Media button session is com.plexapp.android/native\n    androidx.media3.session.id.test-123 com.plexapp.android/native"
-    expect((await adb.modernPlayerCommand("pause")).ok).toBe(true)
+    expect(
+      (await adb.modernPlayerCommand("pause")).ok,
+    ).toBe(true)
     expect(ctl.calls[1]?.[2]).toBe(
       "input keyevent KEYCODE_MEDIA_PAUSE",
     )
@@ -362,7 +376,9 @@ describe("Plex UI adapter routing", () => {
       "Media button session is com.plexapp.android/native"
     // Replaced once the old player's stop key is sent, before the settling delay ends.
     ctl.onRun = (args) => {
-      if (args.includes("input keyevent KEYCODE_MEDIA_STOP"))
+      if (
+        args.includes("input keyevent KEYCODE_MEDIA_STOP")
+      )
         invalidateDeviceOperations()
     }
     const pending = withDevice(null, () =>
