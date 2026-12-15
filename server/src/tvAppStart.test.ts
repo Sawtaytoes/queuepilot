@@ -568,6 +568,11 @@ describe("startInTvApp", () => {
       null,
       beforeIntent,
     )
+    // Cancelled after the wake key, during the pause that lets the panel come up. The start's
+    // adb calls are asynchronous, so a cancel set right after the call would land before it.
+    await vi.waitFor(() => {
+      expect(ctl.pressed).toEqual(["KEYCODE_WAKEUP"])
+    })
     isCancelled = true
     expect((await pending).ok).toBe(false)
     expect(beforeIntent).not.toHaveBeenCalled()

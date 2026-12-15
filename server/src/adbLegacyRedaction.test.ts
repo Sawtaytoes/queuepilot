@@ -124,7 +124,11 @@ test("a timeout is logged as ETIMEDOUT without the command line execFile quotes"
   answerWith(() => ({
     error: Object.assign(
       new Error(`Command failed: adb shell ${TICKET}`),
-      { code: null, killed: true, signal: "SIGTERM" },
+      {
+        code: null,
+        killed: true,
+        signal: "SIGTERM" as const,
+      },
     ),
   }))
   const log = vi
