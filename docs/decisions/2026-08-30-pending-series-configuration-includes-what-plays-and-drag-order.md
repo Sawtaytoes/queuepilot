@@ -40,7 +40,7 @@ rest of QueuePilot uses drag handles for direct ordering.
 
 ## Evidence
 
-Owner, 2026-08-30, chat `t3code-4a0392df`:
+Owner, 2026-08-30, in a private chat (its ID is kept in the private project notes):
 
 > "It only lets you pick the starting episode. I'd also like to pick the skip-list/ordering at
 > the same time as well."

@@ -87,7 +87,7 @@ exactly as narrow as a phone, and a `max-width: 760px` query could never see it.
 
 ## Evidence
 
-The owner's complaint, chat `f8d04598`:
+The owner's complaint, in a private chat (its ID is kept in the private project notes):
 
 > mux-magic, points-market, and gallery-downloader have nice tiles. I'd like those to
 > exist in Charcuterie. I don't like what we built for QueuePilot. It's not as flashy.

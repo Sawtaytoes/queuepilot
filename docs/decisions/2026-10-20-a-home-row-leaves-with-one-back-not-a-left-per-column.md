@@ -52,7 +52,7 @@ attempt failed and the second one started from the rail.
 
 ## Evidence
 
-- Owner request, T3 Code chat in worktree `t3-e59fbe56`, 2026-10-19.
+- Owner request, a private chat (its ID is kept in the private project notes), 2026-10-19.
 - Docket task `task_7fyq8h3lmvg4cubb`.
 - Unit tests: `plexControlModern.test.ts` — "leaves a deep Home row with one Back instead of
   a Left per column" and "sends Back on Home only once, and acquires a missing focus with
