@@ -560,13 +560,16 @@ async function startSessionOnDevice(
       ...SESSION.asDict(),
     })
     // Best-effort ADB switch in background + log wait
+    // Under `withCancellation`, every adb command of a walk this scan no longer owns sends
+    // nothing: the walk's dumps no longer stop the server, so a newer scan can arrive mid-walk.
     const switchP = ADB_ENABLED
-      ? adb
-          .switchTo(required, cancel, null)
-          .catch((error: unknown) => [
-            false,
-            errMessage(error),
-          ])
+      ? withCancellation(
+          () => isCancelled(cancel),
+          () => adb.switchTo(required, cancel, null),
+        ).catch((error: unknown) => [
+          false,
+          errMessage(error),
+        ])
       : Promise.resolve([false, "ADB off"])
     const title = await profiles.waitForProfile({
       cancel,
@@ -917,7 +920,11 @@ async function startSessionOnDevice(
   if (!isFsmUsed && required && ADB_ENABLED) {
     // Legacy: join the ADB switch before playing.
     try {
-      await adb.switchTo(required, cancel, null)
+      // See the switch above: a newer scan's cancel stops every adb command of this walk.
+      await withCancellation(
+        () => isCancelled(cancel),
+        () => adb.switchTo(required, cancel, null),
+      )
     } catch (error) {
       console.log(
         `[session] adb switch: ${errMessage(error)}`,

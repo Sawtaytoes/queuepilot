@@ -1,8 +1,8 @@
 import { beforeEach, expect, test, vi } from "vitest"
 
 const ctl = vi.hoisted(() => ({
-  inTvApp: null as ReturnType<
-    typeof import("./adb.js").tvAppPlayerCommand
+  inTvApp: null as Awaited<
+    ReturnType<typeof import("./adb.js").tvAppPlayerCommand>
   >,
 }))
 vi.mock("undici", async (original) => ({

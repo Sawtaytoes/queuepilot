@@ -22,6 +22,10 @@ const ctl = vi.hoisted(() => ({
   // The preview before tickets declares the action without the ticket category.
   hasTicketCategory: true,
   pressed: [] as string[],
+  // Runs while a `connect` or `isAwake` read is in flight, as a request arriving mid-read does.
+  duringRead: null as
+    | ((read: "connect" | "isAwake") => void)
+    | null,
   // The app never reaches the front, as on a slow cold launch.
   staysBehind: false,
   readMs: 0,
@@ -42,8 +46,14 @@ vi.mock("./env.js", async (importOriginal) => ({
 }))
 vi.mock("./adb.js", () => ({
   TV_APP_PACKAGE: "dev.queuepilot.player.prototype",
-  connect: () => ctl.connected,
-  isAwake: () => ctl.awake,
+  connect: () => {
+    ctl.duringRead?.("connect")
+    return ctl.connected
+  },
+  isAwake: () => {
+    ctl.duringRead?.("isAwake")
+    return ctl.awake
+  },
   press: async (key: string) => {
     ctl.pressed.push(key)
     return true
@@ -193,6 +203,7 @@ const request = (
 const resolved = `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${TV_APP_PACKAGE}/${TV_APP_START_ENTRY}\n`
 
 beforeEach(() => {
+  ctl.duringRead = null
   ctl.playbackMode = "client"
   ctl.connected = true
   ctl.awake = true
@@ -568,6 +579,11 @@ describe("startInTvApp", () => {
       null,
       beforeIntent,
     )
+    // Cancelled after the wake key, during the pause that lets the panel come up. The start's
+    // adb calls are asynchronous, so a cancel set right after the call would land before it.
+    await vi.waitFor(() => {
+      expect(ctl.pressed).toEqual(["KEYCODE_WAKEUP"])
+    })
     isCancelled = true
     expect((await pending).ok).toBe(false)
     expect(beforeIntent).not.toHaveBeenCalled()
@@ -648,6 +664,7 @@ describe("startInTvApp", () => {
   test("Stop during the wake sends no intent", async () => {
     ctl.awake = false
     const pending = startInTvApp("holiday")
+    await wakeKeysSent(1)
     stopPendingStarts(null)
     expect(await pending).toEqual({
       ok: false,
@@ -721,6 +738,23 @@ describe("startInTvApp", () => {
       vi.useRealTimers()
     }
   })
+  test.each(["connect", "isAwake"] as const)(
+    "Stop while the %s read runs never wakes the Shield",
+    async (read) => {
+      ctl.awake = false
+      ctl.duringRead = (current) => {
+        if (current === read) stopPendingStarts(null)
+      }
+      expect(await startInTvApp("holiday")).toEqual({
+        ok: false,
+        error: "the start was stopped",
+      })
+      expect(ctl.pressed).toEqual([])
+      expect(
+        ctl.calls.some((args) => args.includes("am")),
+      ).toBe(false)
+    },
+  )
   test("Stop during the routing check stops the start", async () => {
     // The session takes the mark before routeStart, which can wait on Plex.
     const mark = stopMark()
@@ -790,6 +824,7 @@ describe("startInTvApp", () => {
     const again = withDevice(portTwo, () =>
       startInTvApp("holiday"),
     )
+    await wakeKeysSent(2)
     withDevice(portTwo, () => stopPendingStarts(portTwo))
     expect(await again).toEqual({
       ok: false,
@@ -838,6 +873,7 @@ describe("startInTvApp", () => {
     const next = withDevice(otherShieldWithAdb, () =>
       startInTvApp("holiday"),
     )
+    await wakeKeysSent(2)
     withDevice(otherShieldWithAdb, () =>
       stopPendingStarts(otherShieldWithAdb),
     )
@@ -961,3 +997,15 @@ describe("startInTvApp", () => {
     })
   })
 })
+
+/**
+ * Wait until the start has sent `count` wake keys in this test. The start's adb calls are
+ * asynchronous, so a Stop sent right after calling it lands before the wake, not during it.
+ */
+async function wakeKeysSent(count: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(
+      ctl.pressed.filter((key) => key === "KEYCODE_WAKEUP"),
+    ).toHaveLength(count)
+  })
+}
