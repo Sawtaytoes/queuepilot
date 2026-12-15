@@ -34,17 +34,26 @@
 // whole design is "batch every press into one `input` call, and dump as rarely as possible".
 //
 // Implementation notes vs Python:
-// * CLI is still the `adb` binary (spawnSync), not pure TCP — same trust/auth path as adb.py.
-// * Long waits are `async`/await so a future Node driver can interleave with waitForProfile.
+// * CLI is still the `adb` binary, not pure TCP — same trust/auth path as adb.py. It runs
+//   through async `execFile`, so a dump no longer freezes HTTP, live updates, and MQTT; each
+//   device's commands are serialized by `adbLock.ts`, which also keeps a guard read and the
+//   press it guards together, exactly as the old `spawnSync` calls did.
+// * Every sleep releases the device's lock (`pauseAdbLock`): those are the points where the old
+//   synchronous code let other work run, and they stay the only ones.
 // * Pure helpers (order index/offset, XML selection parse) are exported for offline unit tests.
 
-import { spawnSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import {
   existsSync,
   readFileSync,
   writeFileSync,
 } from "node:fs"
 import path from "node:path"
+import {
+  outsideAdbLock,
+  pauseAdbLock,
+  withAdbLock,
+} from "./adbLock.js"
 import {
   adbTarget,
   deviceOperationCancelled,
@@ -107,10 +116,9 @@ interface PressOptions {
   settle?: number
 }
 
+// Releases the device's adb lock while it waits; see adbLock.ts.
 const sleep = (seconds: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, seconds * 1000)
-  })
+  pauseAdbLock(seconds * 1000)
 
 // isCancelled now comes from ./errors.js — it is the same isSet-then-is_set probe this
 // module inlined (see CancelFlag in types.ts), so the duck-typing lives in one place.
@@ -130,7 +138,7 @@ function envForAdb(): NodeJS.ProcessEnv {
   // connects. HOME is therefore the load-bearing one; the other two cover newer adb
   // builds and a key kept somewhere other than <HOME>/.android.
   //
-  // No filtering of undefined values: spawnSync's `env` option is typed `NodeJS.ProcessEnv`
+  // No filtering of undefined values: execFile's `env` option is typed `NodeJS.ProcessEnv`
   // (= `Dict<string>`, i.e. `string | undefined` per key), which is exactly what a
   // `process.env` spread is. Stripping the undefined entries would be a behaviour change for
   // nothing — Node already drops them when it builds the child's environment.
@@ -145,70 +153,157 @@ function envForAdb(): NodeJS.ProcessEnv {
   return env
 }
 
-/** Run an adb command. Returns stdout on success, null on any failure. */
+/** What one adb process did, in the shape `spawnSync` used to report it. */
+interface AdbResult {
+  /** The exit code; null when the process was killed or never ran. */
+  status: number | null
+  stdout: string
+  stderr: string
+  /** Set when adb did not finish on its own: it timed out, overflowed, or could not start. */
+  error?: Error
+}
+
+// execFile's own message for a failed command quotes the WHOLE command line, which can carry
+// a secret, so it is never logged. These name the failure the way spawnSync's did.
+const failureMessage = (code: string): string =>
+  `spawn ${ADB_BIN} ${code}`
+
+/**
+ * Run the adb binary WITHOUT blocking the event loop.
+ *
+ * `timeoutMs` kills it with SIGTERM, as spawnSync's `timeout` did, and `maxBuffer` bounds what
+ * it may print. Never rejects: every failure is folded into the result.
+ */
+function execAdb(
+  argv: string[],
+  timeoutMs: number,
+  maxBuffer = 1024 * 1024,
+): Promise<AdbResult> {
+  return new Promise((resolve) => {
+    execFile(
+      ADB_BIN,
+      argv,
+      {
+        encoding: "utf8",
+        env: envForAdb(),
+        timeout: timeoutMs,
+        maxBuffer,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        const out = String(stdout ?? "")
+        const err = String(stderr ?? "")
+        if (!error) {
+          resolve({ status: 0, stdout: out, stderr: err })
+          return
+        }
+        if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+          resolve({
+            status: null,
+            stdout: out,
+            stderr: err,
+            error: new Error(failureMessage("ENOBUFS")),
+          })
+          return
+        }
+        if (error.killed) {
+          resolve({
+            status: null,
+            stdout: out,
+            stderr: err,
+            error: new Error(failureMessage("ETIMEDOUT")),
+          })
+          return
+        }
+        if (typeof error.code === "number") {
+          resolve({ status: error.code, stdout: out, stderr: err })
+          return
+        }
+        if (error.code == null) {
+          // Killed by a signal nobody here sent: spawnSync reported that as status null.
+          resolve({ status: null, stdout: out, stderr: err })
+          return
+        }
+        // Could not start at all (ENOENT, EACCES): Node's message names only the binary.
+        resolve({
+          status: null,
+          stdout: out,
+          stderr: err,
+          error: new Error(failureMessage(error.code)),
+        })
+      },
+    )
+  })
+}
+
+/**
+ * Run an adb command. Resolves to stdout on success, null on any failure.
+ *
+ * Asynchronous, so a ~1.9 s dump no longer stalls HTTP, live updates, or MQTT. Commands for
+ * one device still run one at a time and in the order they were asked for (`adbLock.ts`).
+ */
 export function run(
   args: string[],
   timeoutSec: number | null = null,
   // What the log shows for `args`: a caller that sends a secret passes a redacted copy.
   shownArgs: string[] = args,
-): string | null {
-  const target = adbTarget()
-  if (!target || deviceOperationCancelled()) return null
-  // Whole milliseconds: spawnSync refuses a fractional timeout (ERR_OUT_OF_RANGE).
-  const timeoutMs = Math.max(
-    1,
-    Math.round(
-      (timeoutSec == null ? ADB_TIMEOUT : timeoutSec) *
-        1000,
-    ),
-  )
-  const shown = shownArgs.join(" ")
-  // adb, or the shell on the device, may echo the command in its error output, so each
-  // argument the log hides is hidden there too, before the output is shortened.
-  const hidden = args.filter(
-    (arg, index) => arg && arg !== shownArgs[index],
-  )
-  const redact = (text: string): string =>
-    hidden.reduce(
-      (redacted, arg) =>
-        redacted.split(arg).join("<redacted>"),
-      text,
+): Promise<string | null> {
+  return withAdbLock(async () => {
+    const target = adbTarget()
+    // Checked after the lock, too: an operation replaced while it queued sends nothing.
+    if (!target || deviceOperationCancelled()) return null
+    // Whole milliseconds: a fractional timeout is refused (ERR_OUT_OF_RANGE).
+    const timeoutMs = Math.max(
+      1,
+      Math.round(
+        (timeoutSec == null ? ADB_TIMEOUT : timeoutSec) *
+          1000,
+      ),
     )
-  try {
-    const spawnResult = spawnSync(
-      ADB_BIN,
-      ["-s", target, ...args],
-      {
-        encoding: "utf8",
-        env: envForAdb(),
-        timeout: timeoutMs,
+    const shown = shownArgs.join(" ")
+    // adb, or the shell on the device, may echo the command in its error output, so each
+    // argument the log hides is hidden there too, before the output is shortened.
+    const hidden = args.filter(
+      (arg, index) => arg && arg !== shownArgs[index],
+    )
+    const redact = (text: string): string =>
+      hidden.reduce(
+        (redacted, arg) =>
+          redacted.split(arg).join("<redacted>"),
+        text,
+      )
+    try {
+      const result = await execAdb(
+        ["-s", target, ...args],
+        timeoutMs,
         // maxBuffer: uiautomator dumps can be a few hundred KB.
-        maxBuffer: 8 * 1024 * 1024,
-      },
-    )
-    if (spawnResult.error) {
-      // spawnSync puts TimeoutExpired-style failures on .error (ETIMEDOUT) or signal.
+        8 * 1024 * 1024,
+      )
+      if (result.error) {
+        // A timeout (ETIMEDOUT), an overflow (ENOBUFS), or adb that could not start.
+        console.log(
+          `[adb] ${shown}: ${redact(result.error.message)}`,
+        )
+        return null
+      }
+      if (result.status !== 0) {
+        const err = redact(result.stderr.trim()).slice(
+          0,
+          200,
+        )
+        console.log(
+          `[adb] ${shown}: rc=${result.status} ${err}`,
+        )
+        return null
+      }
+      return result.stdout
+    } catch (error) {
       console.log(
-        `[adb] ${shown}: ${redact(spawnResult.error.message)}`,
+        `[adb] ${shown}: ${redact(errMessage(error))}`,
       )
       return null
     }
-    if (spawnResult.status !== 0) {
-      const err = redact(
-        String(spawnResult.stderr || "").trim(),
-      ).slice(0, 200)
-      console.log(
-        `[adb] ${shown}: rc=${spawnResult.status} ${err}`,
-      )
-      return null
-    }
-    return spawnResult.stdout ?? ""
-  } catch (error) {
-    console.log(
-      `[adb] ${shown}: ${redact(errMessage(error))}`,
-    )
-    return null
-  }
+  })
 }
 
 /**
@@ -218,27 +313,22 @@ export function run(
  * exit non-zero. Those two are precisely what `connect()` has to tell apart from a Shield
  * that is off or off the network, so this reads stdout and stderr itself.
  *
- * Returns null only when adb could not be run at all.
+ * Resolves to null only when adb could not be run at all.
  */
-function deviceState(): string | null {
+async function deviceState(): Promise<string | null> {
   const target = adbTarget()
   if (!target || deviceOperationCancelled()) return null
   try {
-    const spawnResult = spawnSync(
-      ADB_BIN,
+    const result = await execAdb(
       ["-s", target, "get-state"],
-      {
-        encoding: "utf8",
-        env: envForAdb(),
-        timeout: ADB_TIMEOUT * 1000,
-      },
+      ADB_TIMEOUT * 1000,
     )
-    if (spawnResult.error) return null
+    if (result.error) return null
     const text =
-      `${spawnResult.stdout ?? ""} ${spawnResult.stderr ?? ""}`.toLowerCase()
+      `${result.stdout} ${result.stderr}`.toLowerCase()
     if (/\bunauthorized\b/.test(text)) return "unauthorized"
     if (/\boffline\b/.test(text)) return "offline"
-    return String(spawnResult.stdout ?? "").trim() || null
+    return result.stdout.trim() || null
   } catch (error) {
     console.log(
       `[adb] get-state ${adbTarget()}: ${errMessage(error)}`,
@@ -252,13 +342,11 @@ function deviceState(): string | null {
  *
  * `target` is `adbTarget()`, which `connect()` has already checked.
  */
-function connectOnce(target: string): string | null {
+async function connectOnce(
+  target: string,
+): Promise<string | null> {
   try {
-    spawnSync(ADB_BIN, ["connect", target], {
-      encoding: "utf8",
-      env: envForAdb(),
-      timeout: ADB_TIMEOUT * 1000,
-    })
+    await execAdb(["connect", target], ADB_TIMEOUT * 1000)
   } catch (error) {
     console.log(
       `[adb] connect ${adbTarget()}: ${errMessage(error)}`,
@@ -268,33 +356,35 @@ function connectOnce(target: string): string | null {
   return deviceState()
 }
 
-/** Idempotent — 'already connected' is success. Returns true if the device is up. */
-export function connect(): boolean {
-  const target = adbTarget()
-  if (!target || deviceOperationCancelled()) return false
-  let state = connectOnce(target)
-  if (state === "device") return true
+/** Idempotent — 'already connected' is success. Resolves true if the device is up. */
+export function connect(): Promise<boolean> {
+  return withAdbLock(async () => {
+    const target = adbTarget()
+    if (!target || deviceOperationCancelled()) return false
+    let state = await connectOnce(target)
+    if (state === "device") return true
 
-  // A WEDGED connection record, and the reason this retry exists. When the Shield reboots
-  // (or its adbd restarts) the server keeps an entry for the target in `unauthorized` or
-  // `offline`. `adb connect` is idempotent against that entry — it reports "already
-  // connected" and never re-handshakes — so the wedge outlives every later attempt for the
-  // whole life of the container. Observed 2026-08-22: 49 consecutive `device unauthorized`
-  // failures, every profile-gated play dead, with a key the Shield still trusted. An
-  // explicit disconnect is the only thing that drops the record and forces a new handshake.
-  if (state === "unauthorized" || state === "offline") {
-    console.log(
-      `[adb] ${adbTarget()} is ${state}; dropping the stale record and re-handshaking`,
-    )
-    disconnect()
-    state = connectOnce(target)
-  }
+    // A WEDGED connection record, and the reason this retry exists. When the Shield reboots
+    // (or its adbd restarts) the server keeps an entry for the target in `unauthorized` or
+    // `offline`. `adb connect` is idempotent against that entry — it reports "already
+    // connected" and never re-handshakes — so the wedge outlives every later attempt for the
+    // whole life of the container. Observed 2026-08-22: 49 consecutive `device unauthorized`
+    // failures, every profile-gated play dead, with a key the Shield still trusted. An
+    // explicit disconnect is the only thing that drops the record and forces a new handshake.
+    if (state === "unauthorized" || state === "offline") {
+      console.log(
+        `[adb] ${adbTarget()} is ${state}; dropping the stale record and re-handshaking`,
+      )
+      await disconnect()
+      state = await connectOnce(target)
+    }
 
-  if (state !== "device")
-    console.log(
-      `[adb] ${adbTarget()} is ${state ?? "unreachable"}`,
-    )
-  return state === "device"
+    if (state !== "device")
+      console.log(
+        `[adb] ${adbTarget()} is ${state ?? "unreachable"}`,
+      )
+    return state === "device"
+  })
 }
 
 /**
@@ -304,15 +394,11 @@ export function connect(): boolean {
  * a command: the next call would pay a full handshake, and a disconnect during a picker walk
  * would strand it.
  */
-function disconnect(): void {
+async function disconnect(): Promise<void> {
   const target = adbTarget()
   if (!target || deviceOperationCancelled()) return
   try {
-    spawnSync(ADB_BIN, ["disconnect", target], {
-      encoding: "utf8",
-      env: envForAdb(),
-      timeout: ADB_TIMEOUT * 1000,
-    })
+    await execAdb(["disconnect", target], ADB_TIMEOUT * 1000)
   } catch (error) {
     console.log(
       `[adb] disconnect ${adbTarget()}: ${errMessage(error)}`,
@@ -324,12 +410,12 @@ function disconnect(): void {
  * The focused window's component, e.g. 'com.plexapp.android/...PickUserActivity'. `timeoutSec`
  * bounds the read (the adb default otherwise).
  */
-export function foregroundActivity(
+export async function foregroundActivity(
   timeoutSec: number | null = null,
-): string | null {
+): Promise<string | null> {
   // No `grep -m1`: closing the pipe early makes dumpsys fail with a broken pipe, which
   // would surface as a command failure. Let it finish and take the first match here.
-  const out = run(
+  const out = await run(
     ["shell", "dumpsys window | grep mCurrentFocus"],
     timeoutSec,
   )
@@ -347,8 +433,8 @@ export function foregroundActivity(
  * remembered profile observation: a true "signed in as X" and a picker on screen are not
  * exclusive, which is exactly what the 2026-09-23 cold-start scan showed.
  */
-export function isPickerForeground(): boolean {
-  const act = foregroundActivity() || ""
+export async function isPickerForeground(): Promise<boolean> {
+  const act = (await foregroundActivity()) || ""
   return act.includes(PICKER_ACTIVITY)
 }
 
@@ -359,8 +445,8 @@ export function isPickerForeground(): boolean {
  * can decide whether a WAKEUP must precede the Plex launch. A null (unreadable) is treated by
  * the caller as "not known-awake", i.e. wake to be safe.
  */
-export function isAwake(): boolean | null {
-  const out = run([
+export async function isAwake(): Promise<boolean | null> {
+  const out = await run([
     "shell",
     "dumpsys power | grep mWakefulness",
   ])
@@ -378,24 +464,30 @@ export function isAwake(): boolean | null {
  * returns true if Plex is (now) foreground, false if ADB is unreachable or Plex didn't come
  * up in time (the caller still tries; HA may have launched it).
  */
-export async function ensurePlexOpen(
+export function ensurePlexOpen(
   wait: number | null = null,
 ): Promise<boolean> {
-  if (!connect()) return false
-  let act = foregroundActivity() || ""
+  return withAdbLock(() => ensurePlexOpenLocked(wait))
+}
+
+async function ensurePlexOpenLocked(
+  wait: number | null,
+): Promise<boolean> {
+  if (!(await connect())) return false
+  let act = (await foregroundActivity()) || ""
   if (act.includes(PLEX_PKG)) return true
   // device_on transition: a dozing / screen-off Shield reports a null or screensaver
   // foreground, and `am start plex://` on a SLEEPING device does not bring Plex forward —
   // the launch queues behind the dream. WAKEUP is safe to send blind (it cannot select or
   // dismiss anything) and restores whatever was up behind the screensaver, so wake FIRST when
   // the device isn't already awake, then re-read (the wake alone may have brought Plex back).
-  if (isAwake() !== true || !act) {
+  if ((await isAwake()) !== true || !act) {
     console.log(
       `[adb] Shield not awake (foreground '${act || "unknown"}'); sending WAKEUP`,
     )
     await press("KEYCODE_WAKEUP")
     await sleep(WAKE_SETTLE)
-    act = foregroundActivity() || ""
+    act = (await foregroundActivity()) || ""
     if (act.includes(PLEX_PKG)) {
       console.log(
         "[adb] Plex is foreground after waking the Shield",
@@ -407,7 +499,7 @@ export async function ensurePlexOpen(
     `[adb] Plex not foreground (on '${act || "unknown"}'); launching via plex://`,
   )
   if (
-    run([
+    (await run([
       "shell",
       "am",
       "start",
@@ -415,7 +507,7 @@ export async function ensurePlexOpen(
       "android.intent.action.VIEW",
       "-d",
       "plex://",
-    ]) === null
+    ])) === null
   ) {
     return false
   }
@@ -423,7 +515,7 @@ export async function ensurePlexOpen(
     wait == null ? ADB_PLEX_LAUNCH_WAIT_SECONDS : wait
   const deadline = Date.now() + waitS * 1000
   while (Date.now() < deadline) {
-    if ((foregroundActivity() || "").includes(PLEX_PKG)) {
+    if (((await foregroundActivity()) || "").includes(PLEX_PKG)) {
       console.log("[adb] Plex is foreground")
       return true
     }
@@ -479,7 +571,7 @@ export function selectedProfileFromXml(
   return null
 }
 
-function dumpXml(): string | null {
+function dumpXml(): Promise<string | null> {
   // Dump and cat are one shell invocation to save a round trip; `--compressed` is not
   // faster and drops the title_text nodes we need, so don't reach for it.
   return run([
@@ -489,8 +581,8 @@ function dumpXml(): string | null {
 }
 
 /** The NAME on the currently-highlighted picker tile, or null if not on the picker. */
-export function selectedProfile(): string | null {
-  const xml = dumpXml()
+export async function selectedProfile(): Promise<string | null> {
+  const xml = await dumpXml()
   if (!xml) return null
   try {
     return selectedProfileFromXml(xml)
@@ -510,17 +602,20 @@ export function selectedProfile(): string | null {
  */
 export function pickerReady(
   known: string | null = null,
-): [boolean, string | null] {
-  const act = foregroundActivity()
-  if (
-    !act?.includes(PLEX_PKG) ||
-    !act.includes(PICKER_ACTIVITY)
-  ) {
-    return [false, null]
-  }
-  if (known) return [true, known]
-  const name = selectedProfile()
-  return [name != null, name]
+): Promise<[boolean, string | null]> {
+  // The foreground read and the dump are one guard; nothing may press between them.
+  return withAdbLock(async () => {
+    const act = await foregroundActivity()
+    if (
+      !act?.includes(PLEX_PKG) ||
+      !act.includes(PICKER_ACTIVITY)
+    ) {
+      return [false, null]
+    }
+    if (known) return [true, known]
+    const name = await selectedProfile()
+    return [name != null, name]
+  })
 }
 
 /**
@@ -565,7 +660,10 @@ export async function press(
     // pushed it into an `input keyevent` argv. Dropped here rather than stringified.
   }
   if (!keys.length) return true
-  if (run(["shell", "input", "keyevent", ...keys]) === null)
+  if (
+    (await run(["shell", "input", "keyevent", ...keys])) ===
+    null
+  )
     return false
   if (settle) await sleep(settle)
   return true
@@ -710,7 +808,9 @@ export async function profileOrder(): Promise<
   }
   let names: AliasGroup[] = []
   try {
-    names = await fetchHomeUserNames()
+    // A plex.tv read, not adb: let other device work run while it is in flight, as it could
+    // when every adb call was synchronous.
+    names = await outsideAdbLock(fetchHomeUserNames)
   } catch (error) {
     console.log(
       `[adb] plex.tv home users unavailable (${errMessage(error)}); using cached order`,
@@ -783,7 +883,7 @@ async function waitActivity(
 ): Promise<boolean> {
   const deadline = Date.now() + timeout * 1000
   while (Date.now() < deadline) {
-    const act = foregroundActivity() || ""
+    const act = (await foregroundActivity()) || ""
     if (act.includes(fragment)) return true
     await sleep(poll)
   }
@@ -804,7 +904,7 @@ async function pickerGone(
 ): Promise<boolean> {
   const deadline = Date.now() + timeout * 1000
   while (Date.now() < deadline) {
-    const act = foregroundActivity() || ""
+    const act = (await foregroundActivity()) || ""
     if (!act.includes(PICKER_ACTIVITY)) return true
     await sleep(poll)
   }
@@ -817,8 +917,14 @@ async function pickerGone(
  * Verified 2026-07-26: LEFT (open sidebar) -> UP to the pinned user -> CENTER ->
  * ListDualPaneModalActivity -> CENTER on "Switch user" -> PickUserActivity.
  */
-export async function pickerViaMenu(
+export function pickerViaMenu(
   attempt = 1,
+): Promise<boolean> {
+  return withAdbLock(() => pickerViaMenuLocked(attempt))
+}
+
+async function pickerViaMenuLocked(
+  attempt: number,
 ): Promise<boolean> {
   console.log(
     `[adb] signed in with no picker; trying Plex's own Switch-user path ` +
@@ -860,15 +966,22 @@ export async function pickerViaMenu(
  * This is the ONE place ADB launches Plex after a force-stop. Only reached when the in-app
  * route above failed, because a force-stop kills whatever Plex was playing.
  */
-export async function restartToPicker(): Promise<boolean> {
+export function restartToPicker(): Promise<boolean> {
+  return withAdbLock(restartToPickerLocked)
+}
+
+async function restartToPickerLocked(): Promise<boolean> {
   console.log(
     "[adb] falling back to force-stopping Plex to get the picker back",
   )
-  if (run(["shell", "am", "force-stop", PLEX_PKG]) === null)
+  if (
+    (await run(["shell", "am", "force-stop", PLEX_PKG])) ===
+    null
+  )
     return false
   await sleep(1.0)
   if (
-    run([
+    (await run([
       "shell",
       "am",
       "start",
@@ -876,7 +989,7 @@ export async function restartToPicker(): Promise<boolean> {
       "android.intent.action.VIEW",
       "-d",
       "plex://",
-    ]) === null
+    ])) === null
   ) {
     return false
   }
@@ -893,9 +1006,18 @@ export async function restartToPicker(): Promise<boolean> {
  * gently: picker already up > wake a dozing Shield > Plex's own Switch-user menu once it is
  * on Home > force-stop and relaunch.
  */
-export async function summonPicker(
+export function summonPicker(
   cancel: CancelFlag | null = null,
   knownCurrent: string | null = null,
+): Promise<[string | null, boolean]> {
+  return withAdbLock(() =>
+    summonPickerLocked(cancel, knownCurrent),
+  )
+}
+
+async function summonPickerLocked(
+  cancel: CancelFlag | null,
+  knownCurrent: string | null,
 ): Promise<[string | null, boolean]> {
   const deadline =
     Date.now() + ADB_PICKER_WAIT_SECONDS * 1000
@@ -906,9 +1028,9 @@ export async function summonPicker(
   let otherSince = Date.now()
   while (Date.now() < deadline) {
     if (isCancelled(cancel)) return [null, false]
-    const [isReady, name] = pickerReady(knownCurrent)
+    const [isReady, name] = await pickerReady(knownCurrent)
     if (isReady) return [name, knownCurrent == null]
-    const act = foregroundActivity() || ""
+    const act = (await foregroundActivity()) || ""
     if (!act.includes(PLEX_PKG)) {
       // A dozing Shield reports the screensaver, not Plex. WAKEUP is not a navigation
       // press — it cannot select or dismiss anything — so it is safe to send blind.
@@ -942,7 +1064,7 @@ export async function summonPicker(
             )
             return [knownCurrent, false]
           }
-          return [selectedProfile(), true]
+          return [await selectedProfile(), true]
         }
       } else if (menuTries < MAX_MENU_TRIES) {
         await sleep(0.4) // still settling — come back for the next attempt
@@ -991,18 +1113,20 @@ export async function summonPicker(
  * `deadline` is an absolute ms timestamp (Date.now()-based), matching the Python's monotonic
  * deadline object identity — callers pass the same budget they already started.
  */
-export async function waitForPicker(
+export function waitForPicker(
   deadline: number,
   cancel: CancelFlag | null = null,
   knownCurrent: string | null = null,
 ): Promise<string | null> {
-  while (Date.now() < deadline) {
-    if (isCancelled(cancel)) return null
-    const [isReady, name] = pickerReady(knownCurrent)
-    if (isReady) return name
-    await sleep(0.4)
-  }
-  return null
+  return withAdbLock(async () => {
+    while (Date.now() < deadline) {
+      if (isCancelled(cancel)) return null
+      const [isReady, name] = await pickerReady(knownCurrent)
+      if (isReady) return name
+      await sleep(0.4)
+    }
+    return null
+  })
 }
 
 /**
@@ -1011,13 +1135,24 @@ export async function waitForPicker(
  * ok=true means "pressed center on a tile reading `target`" — NOT that the Shield is signed
  * in as them. The caller must still confirm via the PMS log.
  */
-export async function switchTo(
+export function switchTo(
   target: string,
   cancel: CancelFlag | null = null,
   knownCurrent: string | null = null,
 ): Promise<[boolean, string]> {
-  if (!ADB_ENABLED) return [false, "ADB_ENABLED is off"]
-  if (!connect())
+  if (!ADB_ENABLED)
+    return Promise.resolve([false, "ADB_ENABLED is off"])
+  return withAdbLock(() =>
+    switchToLocked(target, cancel, knownCurrent),
+  )
+}
+
+async function switchToLocked(
+  target: string,
+  cancel: CancelFlag | null,
+  knownCurrent: string | null,
+): Promise<[boolean, string]> {
+  if (!(await connect()))
     return [false, `cannot reach ${adbTarget()} over adb`]
 
   const deadline =
@@ -1063,7 +1198,7 @@ export async function switchTo(
       // highlighted. That is how a stale LAST_SEEN signed the Shield into the wrong profile
       // while this reported "ok". One dump is the price of the fast path being allowed to
       // be wrong.
-      const live = selectedProfile()
+      const live = await selectedProfile()
       if (live == null) {
         ;[current, isVerified] = await resummon(
           "the picker went before the selection was confirmed",
@@ -1114,7 +1249,7 @@ export async function switchTo(
 
     // Re-guard immediately before pressing: the picker may have been dismissed by a human
     // between the read-back and now.
-    const [isReady, live] = pickerReady()
+    const [isReady, live] = await pickerReady()
     if (!isReady) {
       ;[current, isVerified] = await resummon(
         "the picker went away mid-switch",
@@ -1143,7 +1278,7 @@ export async function switchTo(
       return [false, "a D-pad press failed"]
     presses += pressCount
 
-    const moved = selectedProfile()
+    const moved = await selectedProfile()
     if (moved == null) {
       // Presses already landed, so where the selection ended up is now unknown — re-read
       // rather than assume, and let the loop re-derive the offset.

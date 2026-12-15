@@ -1537,10 +1537,10 @@ async function playerCommandOnDevice(
   // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result that test mocks build without types
 ): Promise<{ ok: boolean; error?: string }> {
   const inTvApp = isViewerCommand
-    ? adb.tvAppPlayerCommand(verb, device)
+    ? await adb.tvAppPlayerCommand(verb, device)
     : null
   if (inTvApp) return inTvApp
-  if (adb.usesModernPlayback(device))
+  if (await adb.usesModernPlayback(device))
     return adb.modernPlayerCommand(verb)
   const client = await findClient(device)
   if (!client)
@@ -1650,7 +1650,7 @@ async function seekToOnDevice(
       seeked: false,
       error: "target client not found",
     }
-  if (adb.usesModernPlayback(device)) {
+  if (await adb.usesModernPlayback(device)) {
     const rememberedPlayer = modernPlayerQueues.get(
       playerQueueKey(target) || "",
     )
@@ -1698,7 +1698,7 @@ async function seekToOnDevice(
         seeked: false,
         error: "playback operation was replaced",
       }
-    const stopped = adb.modernPlayerCommand("stop")
+    const stopped = await adb.modernPlayerCommand("stop")
     if (!stopped.ok)
       return { seeked: false, error: stopped.error }
     const sent = await adb.playModernQueue(
@@ -1868,7 +1868,8 @@ async function playRatingKeysOnDevice(
   }
 
   const tok = await playToken(setName, userUuid)
-  const isModernPlayback = adb.usesModernPlayback(device)
+  const isModernPlayback =
+    await adb.usesModernPlayback(device)
   const client = await findClient(device)
   // Even an infinite sitting refills through QueuePilot, never Plex series expansion.
   let pqId: number | string | null = null

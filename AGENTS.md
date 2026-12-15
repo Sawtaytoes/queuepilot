@@ -1240,6 +1240,20 @@ the resolver, session queue or top-up path; the same numeric key may name a diff
 each server
 ([decision](docs/decisions/2026-09-25-a-plex-queue-can-mix-items-from-several-servers.md)).
 
+## adb calls are asynchronous, and the device lock keeps them in order
+
+`run()` is async (`execFile`), so a ~1.9 s dump no longer stalls HTTP, SSE, and MQTT
+([decision](docs/decisions/2026-12-15-adb-runs-asynchronously-and-one-device-runs-one-command-at-a-time.md)).
+`server/src/adbLock.ts` keeps what `spawnSync` gave for free: a public adb function holds its
+device's lock from start to end, so no other request's key press lands between a guard read and
+the press it guards. Two things bite:
+
+- **Sleep with `pauseAdbLock`, never a bare `setTimeout`, inside an adb operation.** A bare
+  sleep holds the lock, and every other request for that TV waits for it. Wait on anything that
+  is not adb (a plex.tv read) inside `outsideAdbLock` for the same reason.
+- **A new public function that reads and then presses wraps its body in `withAdbLock`.**
+  Without it, each `run()` takes the lock alone, and another request can press between them.
+
 ## The profile gate, and why it has failed three times
 
 A gated queue must play as the account it is bound to, or it writes somebody else's watch

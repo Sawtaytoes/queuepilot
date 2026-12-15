@@ -4,7 +4,7 @@ vi.mock("./mqttc.js", () => ({
   offNowPlaying: vi.fn(),
 }))
 
-import { spawnSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import {
   beforeEach,
   describe,
@@ -20,21 +20,33 @@ vi.mock("./env.js", async (original) => ({
   SHIELD_IP: "192.0.2.30",
 }))
 vi.mock("node:child_process", () => ({
-  spawnSync: vi.fn((_bin: string, args: string[]) => ({
-    status: 0,
-    stdout: args.some((arg) =>
-      arg.includes("dumpsys window"),
-    )
-      ? "mCurrentFocus=Window{abc u0 com.plexapp.android/tv.plex.app.MainActivity}"
-      : args.some((arg) =>
-            arg.includes("dumpsys media_session"),
-          )
-        ? "Media button session is com.plexapp.android/player"
-        : args.includes("get-state")
-          ? "device"
-          : "",
-    stderr: "",
-  })),
+  execFile: vi.fn(
+    (
+      _bin: string,
+      args: string[],
+      _options: unknown,
+      done: (
+        error: Error | null,
+        stdout: string,
+        stderr: string,
+      ) => void,
+    ) => {
+      const stdout = args.some((arg) =>
+        arg.includes("dumpsys window"),
+      )
+        ? "mCurrentFocus=Window{abc u0 com.plexapp.android/tv.plex.app.MainActivity}"
+        : args.some((arg) =>
+              arg.includes("dumpsys media_session"),
+            )
+          ? "Media button session is com.plexapp.android/player"
+          : args.includes("get-state")
+            ? "device"
+            : ""
+      setImmediate(() => {
+        done(null, stdout, "")
+      })
+    },
+  ),
 }))
 
 import * as legacy from "./adbLegacy.js"
@@ -64,7 +76,7 @@ describe("device control isolation", () => {
         target: "missing-device",
       }),
     ).toEqual({ error: "unknown device 'missing-device'" })
-    expect(spawnSync).not.toHaveBeenCalled()
+    expect(execFile).not.toHaveBeenCalled()
   })
   test("preserves the default and separates overlapping asynchronous operations", async () => {
     let release!: () => void
@@ -73,12 +85,11 @@ describe("device control isolation", () => {
     })
     const first = withDevice(second, async () => {
       await gate
-      legacy.run(["shell", "getprop ro.product.model"])
+      await legacy.run(["shell", "getprop ro.product.model"])
       return adbTarget()
     })
     const other = withDevice(null, async () => {
-      legacy.run(["shell", "getprop ro.product.model"])
-      await Promise.resolve()
+      await legacy.run(["shell", "getprop ro.product.model"])
       return adbTarget()
     })
     release()
@@ -86,21 +97,24 @@ describe("device control isolation", () => {
     expect(await other).toBe("192.0.2.30:5555")
     expect(
       vi
-        .mocked(spawnSync)
+        .mocked(execFile)
         .mock.calls.map((call) => call[1]?.[1]),
     ).toEqual(["192.0.2.30:5555", "192.0.2.31:5555"])
   })
-  test("issues no subprocess for a foreign client without explicit ADB configuration", () => {
-    withDevice({ ...second, adbTarget: undefined }, () => {
-      expect(legacy.connect()).toBe(false)
-      expect(
-        legacy.run([
-          "shell",
-          "input keyevent KEYCODE_MEDIA_STOP",
-        ]),
-      ).toBeNull()
-    })
-    expect(spawnSync).not.toHaveBeenCalled()
+  test("issues no subprocess for a foreign client without explicit ADB configuration", async () => {
+    await withDevice(
+      { ...second, adbTarget: undefined },
+      async () => {
+        expect(await legacy.connect()).toBe(false)
+        expect(
+          await legacy.run([
+            "shell",
+            "input keyevent KEYCODE_MEDIA_STOP",
+          ]),
+        ).toBeNull()
+      },
+    )
+    expect(execFile).not.toHaveBeenCalled()
   })
   test("does not reuse a default-room profile observation on the secondary player", () => {
     profiles.recordObservedProfile("Ada")
@@ -125,7 +139,7 @@ describe("device control isolation", () => {
         await playback.transport(action, second),
       ).toEqual({ ok: true })
     }
-    const calls = vi.mocked(spawnSync).mock.calls
+    const calls = vi.mocked(execFile).mock.calls
     expect(calls.length).toBeGreaterThan(0)
     expect(
       calls.every(

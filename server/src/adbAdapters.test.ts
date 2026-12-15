@@ -13,6 +13,7 @@ const ctl = vi.hoisted(() => ({
   output: "",
   calls: [] as unknown[][],
   playbackMode: "client",
+  onRun: null as ((args: string[]) => void) | null,
 }))
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
@@ -35,6 +36,7 @@ vi.mock("./adbLegacy.js", () => ({
   sameProfile: async () => true,
   run: (args: string[]) => {
     ctl.calls.push(["run", ...args])
+    ctl.onRun?.(args)
     return ctl.output
   },
 }))
@@ -74,6 +76,7 @@ beforeEach(() => {
   ctl.onboarding = true
   ctl.output = ""
   ctl.calls = []
+  ctl.onRun = null
 })
 describe("Plex UI adapter routing", () => {
   test("preserves the legacy switch, cancellation and profile hint for older Plex", async () => {
@@ -85,12 +88,12 @@ describe("Plex UI adapter routing", () => {
     expect(ctl.calls).toEqual([
       ["legacy", "Bob", cancel, "Alice"],
     ])
-    expect(adb.isOnboardingForeground()).toBe(false)
-    expect(adb.profileScreen()).toEqual({
+    expect(await adb.isOnboardingForeground()).toBe(false)
+    expect(await adb.profileScreen()).toEqual({
       onboarding: false,
       picker: true,
     })
-    expect(adb.selectedProfile()).toBe("Bob")
+    expect(await adb.selectedProfile()).toBe("Bob")
   })
   test("routes the new Plex component to its own adapter and ignores remembered selection hints", async () => {
     ctl.activity =
@@ -100,13 +103,13 @@ describe("Plex UI adapter routing", () => {
       await adb.switchTo("Alice", cancel, "Bob"),
     ).toEqual([true, "modern"])
     expect(ctl.calls).toEqual([["modern", "Alice", cancel]])
-    expect(adb.isPickerForeground()).toBe(false)
-    expect(adb.isOnboardingForeground()).toBe(true)
-    expect(adb.profileScreen()).toEqual({
+    expect(await adb.isPickerForeground()).toBe(false)
+    expect(await adb.isOnboardingForeground()).toBe(true)
+    expect(await adb.profileScreen()).toEqual({
       onboarding: true,
       picker: false,
     })
-    expect(adb.pickerReady("Bob")).toEqual([true, "Alice"])
+    expect(await adb.pickerReady("Bob")).toEqual([true, "Alice"])
   })
   test.each([
     "com.plexapp.android/.MainActivityDefault",
@@ -139,10 +142,10 @@ describe("Plex UI adapter routing", () => {
     ctl.activity = "com.example.launcher/.MainActivity"
     await adb.switchTo("Bob")
     expect(ctl.calls[0]?.[0]).toBe("legacy")
-    expect(adb.isOnboardingForeground()).toBe(false)
+    expect(await adb.isOnboardingForeground()).toBe(false)
   })
 
-  test("limits modern playback to the configured ADB player", () => {
+  test("limits modern playback to the configured ADB player", async () => {
     ctl.activity =
       "com.plexapp.android/tv.plex.app.MainActivity"
     const device = {
@@ -153,15 +156,15 @@ describe("Plex UI adapter routing", () => {
       mode: "client",
       default: false,
     }
-    expect(adb.usesModernPlayback(device)).toBe(false)
+    expect(await adb.usesModernPlayback(device)).toBe(false)
     expect(
-      adb.usesModernPlayback({
+      await adb.usesModernPlayback({
         ...device,
         uri: "http://192.0.2.30:32500",
       }),
     ).toBe(true)
     expect(
-      adb.usesModernPlayback({ ...device, uri: null }),
+      await adb.usesModernPlayback({ ...device, uri: null }),
     ).toBe(false)
   })
 
@@ -198,14 +201,14 @@ describe("Plex UI adapter routing", () => {
     )
   })
 
-  test("sends the web app's transport to QueuePilot TV when it plays the queue", () => {
+  test("sends the web app's transport to QueuePilot TV when it plays the queue", async () => {
     ctl.activity =
       "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
     ctl.output =
       "  Media button session is dev.queuepilot.player.prototype/androidx.media3.session.id. (userId=0)"
     // Stop leaves the app: it pauses a sitting and cancels a start still preparing.
     ctl.calls = []
-    expect(adb.tvAppPlayerCommand("stop")?.ok).toBe(true)
+    expect((await adb.tvAppPlayerCommand("stop"))?.ok).toBe(true)
     expect(ctl.calls).toEqual([
       ["run", "shell", "input keyevent KEYCODE_HOME"],
     ])
@@ -214,27 +217,27 @@ describe("Plex UI adapter routing", () => {
       ["play", "KEYCODE_MEDIA_PLAY"],
     ] as const) {
       ctl.calls = []
-      expect(adb.tvAppPlayerCommand(verb)?.ok).toBe(true)
+      expect((await adb.tvAppPlayerCommand(verb))?.ok).toBe(true)
       expect(ctl.calls).toEqual([
         ["run", "shell", "dumpsys media_session"],
         ["run", "shell", `input keyevent ${key}`],
       ])
     }
     ctl.calls = []
-    expect(adb.tvAppPlayerCommand("skipNext")?.ok).toBe(
+    expect((await adb.tvAppPlayerCommand("skipNext"))?.ok).toBe(
       false,
     )
     expect(ctl.calls).toEqual([])
   })
 
-  test("leaves the transport to Plex when QueuePilot TV is not in front, or for another player", () => {
+  test("leaves the transport to Plex when QueuePilot TV is not in front, or for another player", async () => {
     ctl.activity =
       "com.plexapp.android/tv.plex.app.MainActivity"
-    expect(adb.tvAppPlayerCommand("stop")).toBeNull()
+    expect(await adb.tvAppPlayerCommand("stop")).toBeNull()
     ctl.activity =
       "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
     expect(
-      adb.tvAppPlayerCommand("stop", {
+      await adb.tvAppPlayerCommand("stop", {
         id: "other",
         name: "Other TV",
         machineIdentifier: "other",
@@ -265,8 +268,10 @@ describe("Plex UI adapter routing", () => {
       ),
     ).toBe("192.0.2.30:5555")
     expect(
-      withDevice(shield, () =>
-        adb.tvAppPlayerCommand("stop", shield),
+      (
+        await withDevice(shield, () =>
+          adb.tvAppPlayerCommand("stop", shield),
+        )
       )?.ok,
     ).toBe(true)
     expect(ctl.calls).toEqual([
@@ -274,7 +279,7 @@ describe("Plex UI adapter routing", () => {
     ])
   })
 
-  test("sends no media key while QueuePilot TV is in front without a player", () => {
+  test("sends no media key while QueuePilot TV is in front without a player", async () => {
     // At its Home or PIN prompt, the media buttons still belong to the app played before.
     ctl.activity =
       "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
@@ -282,7 +287,7 @@ describe("Plex UI adapter routing", () => {
       "  Media button session is com.plexapp.android/native (userId=0)"
     for (const verb of ["pause", "play"] as const) {
       ctl.calls = []
-      expect(adb.tvAppPlayerCommand(verb)).toEqual({
+      expect(await adb.tvAppPlayerCommand(verb)).toEqual({
         ok: false,
         error: "QueuePilot TV is not playing anything",
       })
@@ -292,31 +297,31 @@ describe("Plex UI adapter routing", () => {
     }
   })
 
-  test("with Cast as the default, an untargeted command never goes to QueuePilot TV on the ADB Shield", () => {
+  test("with Cast as the default, an untargeted command never goes to QueuePilot TV on the ADB Shield", async () => {
     ctl.playbackMode = "cast"
     ctl.activity =
       "dev.queuepilot.player.prototype/dev.queuepilot.player.MainActivity"
-    expect(adb.tvAppPlayerCommand("stop")).toBeNull()
+    expect(await adb.tvAppPlayerCommand("stop")).toBeNull()
     expect(ctl.calls).toEqual([])
   })
 
-  test("refuses transport commands if another app owns media buttons", () => {
+  test("refuses transport commands if another app owns media buttons", async () => {
     ctl.activity =
       "com.plexapp.android/tv.plex.app.MainActivity"
     ctl.output =
       "Media button session is com.example/player"
-    expect(adb.modernPlayerCommand("pause").ok).toBe(false)
+    expect((await adb.modernPlayerCommand("pause")).ok).toBe(false)
     expect(ctl.calls).toEqual([
       ["run", "shell", "dumpsys media_session"],
     ])
   })
 
-  test("injects a remote key rather than an unattributed media_session dispatch", () => {
+  test("injects a remote key rather than an unattributed media_session dispatch", async () => {
     ctl.activity =
       "com.plexapp.android/tv.plex.app.MainActivity"
     ctl.output =
       "Media button session is com.plexapp.android/native\n    androidx.media3.session.id.test-123 com.plexapp.android/native"
-    expect(adb.modernPlayerCommand("pause").ok).toBe(true)
+    expect((await adb.modernPlayerCommand("pause")).ok).toBe(true)
     expect(ctl.calls[1]?.[2]).toBe(
       "input keyevent KEYCODE_MEDIA_PAUSE",
     )
@@ -355,11 +360,21 @@ describe("Plex UI adapter routing", () => {
     ctl.onboarding = false
     ctl.output =
       "Media button session is com.plexapp.android/native"
+    // Replaced once the old player's stop key is sent, before the settling delay ends.
+    ctl.onRun = (args) => {
+      if (args.includes("input keyevent KEYCODE_MEDIA_STOP"))
+        invalidateDeviceOperations()
+    }
     const pending = withDevice(null, () =>
       adb.playModernQueue("test-server", 42, 0, "123"),
     )
-    invalidateDeviceOperations()
     expect((await pending).ok).toBe(false)
+    expect(
+      ctl.calls.some(
+        (call) =>
+          call[2] === "input keyevent KEYCODE_MEDIA_STOP",
+      ),
+    ).toBe(true)
     expect(
       ctl.calls.some((call) =>
         String(call[2]).startsWith("am start"),

@@ -132,9 +132,12 @@ function accountDistance(
   return current - account
 }
 
+/** A value, or a promise of it: adb answers asynchronously, a test stub may answer at once. */
+type Awaitable<T> = T | Promise<T>
+
 export interface ModernPlexIo {
-  foreground(): string | null
-  dump(): string | null
+  foreground(): Awaitable<string | null>
+  dump(): Awaitable<string | null>
   parse(xml: string | null): Node[]
   press(key: string, count?: number): Promise<boolean>
   sameProfile(
@@ -145,7 +148,7 @@ export interface ModernPlexIo {
     current: string,
     target: string,
   ): Promise<number | null>
-  playerActive?(): boolean
+  playerActive?(): Awaitable<boolean>
   sleep?(ms: number): Promise<void>
 }
 
@@ -166,37 +169,38 @@ export function createModernPlexControl(
         setTimeout(resolve, ms)
       }))
 
-  function read(): Node[] | null {
-    if (!isModernPlexActivity(io.foreground())) return null
-    const xml = io.dump()
+  async function read(): Promise<Node[] | null> {
+    if (!isModernPlexActivity(await io.foreground()))
+      return null
+    const xml = await io.dump()
     // A human may leave Plex while uiautomator waits for an idle window.
-    if (!xml || !isModernPlexActivity(io.foreground()))
+    if (!xml || !isModernPlexActivity(await io.foreground()))
       return null
     return io.parse(xml)
   }
 
-  function isPickerForeground(): boolean {
-    const nodes = read()
+  async function isPickerForeground(): Promise<boolean> {
+    const nodes = await read()
     return nodes != null && tiles(nodes).length > 0
   }
 
-  function selectedProfile(): string | null {
-    const nodes = read()
+  async function selectedProfile(): Promise<string | null> {
+    const nodes = await read()
     return nodes ? modernSelectedProfile(nodes) : null
   }
 
-  function isOnboardingForeground(): boolean {
-    const nodes = read()
+  async function isOnboardingForeground(): Promise<boolean> {
+    const nodes = await read()
     return nodes != null && isModernPlexOnboarding(nodes)
   }
 
-  function profileScreen(): {
+  async function profileScreen(): Promise<{
     // eslint-disable-next-line @typescript-eslint/naming-convention -- returned as `adb.profileScreen()`, which an e2e stub writes by name
     onboarding: boolean
     // eslint-disable-next-line @typescript-eslint/naming-convention -- returned as `adb.profileScreen()`, which an e2e stub writes by name
     picker: boolean
-  } {
-    const nodes = read()
+  }> {
+    const nodes = await read()
     return {
       onboarding:
         nodes != null && isModernPlexOnboarding(nodes),
@@ -207,16 +211,21 @@ export function createModernPlexControl(
   async function guardedPress(
     key: string,
     cancel: CancelFlag | null,
-    guard: (nodes: Node[]) => boolean,
+    guard: (nodes: Node[]) => Awaitable<boolean>,
     justRead: Node[] | null = null,
     count = 1,
   ): Promise<boolean> {
     if (isCancelled(cancel)) return false
     // Menu decisions are synchronous with their dump. Reuse that fresh tree instead of
     // waiting for a second idle-window dump; account alias lookups still require a re-read.
-    const nodes = justRead ?? read()
-    if (!isModernPlexActivity(io.foreground())) return false
-    if (!nodes || !guard(nodes) || isCancelled(cancel))
+    const nodes = justRead ?? (await read())
+    if (!isModernPlexActivity(await io.foreground()))
+      return false
+    if (
+      !nodes ||
+      !(await guard(nodes)) ||
+      isCancelled(cancel)
+    )
       return false
     return io.press(key, count)
   }
@@ -230,7 +239,7 @@ export function createModernPlexControl(
     let homeBacks = 0
     while (Date.now() < deadline && presses < maxPresses) {
       if (isCancelled(cancel)) return null
-      const nodes = read()
+      const nodes = await read()
       if (!nodes) return null
       if (isModernPlexOnboarding(nodes)) return null
       if (tiles(nodes).length) {
@@ -297,7 +306,7 @@ export function createModernPlexControl(
           homeBacks += 1
         } else key = "KEYCODE_DPAD_LEFT"
       } else if (
-        io.playerActive?.() &&
+        (await io.playerActive?.()) &&
         nodes.every(
           (node) =>
             !node.text &&
@@ -331,10 +340,10 @@ export function createModernPlexControl(
         !(await guardedPress(
           key,
           cancel,
-          (live) =>
+          async (live) =>
             !tiles(live).length &&
             (key !== "KEYCODE_MEDIA_STOP" ||
-              io.playerActive?.() === true) &&
+              (await io.playerActive?.()) === true) &&
             live.find((node) => node.focused === "true")?.[
               "resource-id"
             ] === focus?.["resource-id"],
@@ -364,7 +373,7 @@ export function createModernPlexControl(
     const deadline = Date.now() + waitMs
     let nodes = await openPicker(cancel)
     if (!nodes) {
-      const live = read()
+      const live = await read()
       return [
         false,
         live && isModernPlexOnboarding(live)
@@ -405,7 +414,7 @@ export function createModernPlexControl(
         while (Date.now() < commitDeadline) {
           if (isCancelled(cancel))
             return [false, "cancelled by a newer scan"]
-          const live = read()
+          const live = await read()
           if (live && isModernPlexOnboarding(live))
             return [false, PLEX_SETUP_REQUIRED]
           // Require a signed-in navigation screen, not merely disappearance of the tiles.
@@ -505,7 +514,7 @@ export function createModernPlexControl(
       )
       presses += count
       await sleep(350)
-      nodes = read()
+      nodes = await read()
       if (nodes && modernSelectedProfile(nodes) === current)
         return [
           false,

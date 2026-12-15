@@ -1,8 +1,9 @@
 // Stand-in for node:child_process when a test drives the REAL server/src/adb.js offline.
 //
-// adb.js funnels every shell-out through spawnSync(ADB_BIN, ['-s', target, ...args]), so
-// faking this one call is enough to exercise ensurePlexOpen's real wake/launch/poll logic
-// without a Shield. The script lives in ADB_SCRIPT below; the test sets it up per scenario.
+// adbLegacy.ts funnels every shell-out through execFile(ADB_BIN, ['-s', target, ...args], opts,
+// callback), so faking this one call is enough to exercise ensurePlexOpen's real
+// wake/launch/poll logic without a Shield. The script lives in ADB_SCRIPT below; the test sets
+// it up per scenario. The callback fires on a later tick, as a real child process's does.
 export const ADB_SCRIPT = {
   order: [], // 'wake' / 'launch', in the order adb.js issued them
   awake: true,
@@ -38,7 +39,7 @@ function nextForeground() {
   return ADB_SCRIPT._lastForeground
 }
 
-export function spawnSync(_bin, argv = []) {
+function answer(argv) {
   const args = argv[0] === "connect" ? argv : argv.slice(2) // drop ['-s', target]
   const line = args.join(" ")
 
@@ -74,4 +75,11 @@ export function spawnSync(_bin, argv = []) {
     )
   }
   return out("")
+}
+
+export function execFile(_bin, argv = [], _options = {}, callback = () => {}) {
+  const result = answer(argv)
+  setImmediate(() => {
+    callback(null, result.stdout, result.stderr)
+  })
 }

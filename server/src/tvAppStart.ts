@@ -28,6 +28,7 @@
 
 import { randomUUID } from "node:crypto"
 import * as adb from "./adb.js"
+import { pauseAdbLock, withAdbLock } from "./adbLock.js"
 import { adbTarget } from "./deviceScope.js"
 import {
   ADB_ENABLED,
@@ -372,10 +373,10 @@ export function profileRoute(
  * Rule 2: does the target Shield have a QueuePilot TV build that takes a remote start?
  * One `cmd package` read, about 300 ms. False whenever ADB cannot answer.
  */
-export function tvAppAcceptsRemoteStart(): boolean {
-  if (!ADB_ENABLED || !adbTarget() || !adb.connect())
-    return false
-  const out = adb.run([
+export async function tvAppAcceptsRemoteStart(): Promise<boolean> {
+  if (!ADB_ENABLED || !adbTarget()) return false
+  const out = await withAdbLock(async () =>
+    (await adb.connect()) ? adb.run([
     "shell",
     "cmd",
     "package",
@@ -389,7 +390,8 @@ export function tvAppAcceptsRemoteStart(): boolean {
     TV_APP_TICKET_CATEGORY,
     "-p",
     TV_APP_PACKAGE,
-  ])
+  ]) : null,
+  )
   // An earlier preview declared the action on MainActivity and sent unmarked Plex requests, so
   // only this entry counts.
   return (
@@ -408,7 +410,7 @@ export async function routeStart(
   if (!TV_APP_START) return plexRoute("TV_APP_START is off")
   const refusal = queueRefusal(request)
   if (refusal) return plexRoute(refusal)
-  if (!tvAppAcceptsRemoteStart())
+  if (!(await tvAppAcceptsRemoteStart()))
     return plexRoute(
       "the Shield has no QueuePilot TV build that takes a remote start",
     )
@@ -431,10 +433,8 @@ export async function routeStart(
   )
 }
 
-const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
+// Releases the device's adb lock while it waits, so a Stop's key press is not held up by it.
+const sleep = (ms: number): Promise<void> => pauseAdbLock(ms)
 
 /**
  * Wake the Shield and send the start intent. Resolves once QueuePilot TV is in front.
@@ -459,6 +459,27 @@ export async function startInTvApp(
       ok: false,
       error: "the queue id cannot be sent",
     }
+  // One device operation: its reads and the wake and start they guard stay together, and only
+  // its pauses let other adb work on this Shield run (adbLock.ts).
+  return withAdbLock(() =>
+    startInTvAppLocked(
+      setName,
+      isCancelled,
+      startMark,
+      profileKey,
+      onPlaybackChange,
+    ),
+  )
+}
+
+async function startInTvAppLocked(
+  setName: string,
+  isCancelled: () => boolean,
+  startMark: number,
+  profileKey: string | null,
+  onPlaybackChange: (() => void) | undefined,
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
+): Promise<{ ok: boolean; error?: string }> {
   const target = adbTarget()
   const isStopped = (): boolean =>
     isStoppedSince(target, startMark)
@@ -472,12 +493,12 @@ export async function startInTvApp(
   })
   // Stopped during the routing check (a Power Off among them): the Shield is not woken.
   if (isCancelledOrStopped()) return stoppedResult()
-  if (!adb.connect())
+  if (!(await adb.connect()))
     return {
       ok: false,
       error: `cannot reach ${adbTarget()} over adb`,
     }
-  if (adb.isAwake() !== true) {
+  if ((await adb.isAwake()) !== true) {
     await adb.press("KEYCODE_WAKEUP")
     await sleep(1000)
   }
@@ -514,7 +535,7 @@ export async function startInTvApp(
   ]
   // A failed command is logged; the ticket stays usable for ten minutes, so the log never shows it.
   onPlaybackChange?.()
-  const out = adb.run(
+  const out = await adb.run(
     command(ticket),
     null,
     command("<ticket>"),
@@ -541,7 +562,13 @@ export async function startInTvApp(
     // Each read and each pause is bounded by the time left, and a read that answers after the
     // deadline does not count, so a start the caller hears failed is one whose ticket was
     // withdrawn.
-    const front = adb.foregroundActivity(left / 1000)
+    const front = await adb.foregroundActivity(left / 1000)
+    // The read no longer stops the server, so a Stop or a newer start can arrive while it is
+    // in flight. That one is refused like any other stop seen before the start reports.
+    if (isCancelledOrStopped()) {
+      withdrawStartTicket(ticket)
+      return stoppedResult()
+    }
     if (
       Date.now() < deadline &&
       (front || "").startsWith(`${TV_APP_PACKAGE}/`)

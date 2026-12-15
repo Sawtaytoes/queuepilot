@@ -110,9 +110,7 @@ function publishAwait(awaiting: string): void {
 // PLEX_PKG is not re-exported from adb.js (only TITLE_ID is); hardcode the package.
 const PLEX_PKG = "com.plexapp.android"
 async function plexForeground(): Promise<boolean> {
-  const act = await Promise.resolve(
-    adb.foregroundActivity(),
-  )
+  const act = await adb.foregroundActivity()
   return Boolean(act && String(act).includes(PLEX_PKG))
 }
 
@@ -270,7 +268,7 @@ async function driveProfile(
   // Modern Plex needs a costly accessibility dump for both questions. Inspect once
   // so the skip decision sees onboarding and the picker from the same screen.
   const screen = ADB_ENABLED
-    ? adb.profileScreen()
+    ? await adb.profileScreen()
     : { onboarding: false, picker: false }
   if (screen.onboarding)
     return {
@@ -427,7 +425,7 @@ async function drivePlay(
       await ensurePlex()
     }
     if (
-      !adb.usesModernPlayback(device) &&
+      !(await adb.usesModernPlayback(device)) &&
       !(await playback.companionReady(host, port))
     ) {
       console.log(
