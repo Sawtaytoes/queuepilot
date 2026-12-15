@@ -25,8 +25,13 @@
    itself.
 4. **A command whose operation was replaced while it waited is not sent.** `run()` checks
    `deviceOperationCancelled()` again after it gets the lock.
-5. **A QueuePilot TV start checks for a Stop after each foreground read.** A Stop can now arrive
-   while the read runs, and it is refused the same way as a Stop seen before the read.
+5. **A request can now arrive while a read runs, so the code checks again after each read that
+   guards an input.** A QueuePilot TV start checks for a Stop, a Power Off, or a newer start after
+   its `connect`, `isAwake`, and foreground reads, so none of them wakes the Shield or counts as
+   a start. A legacy picker walk checks its scan's cancel flag after each dump, before every
+   D-pad press and before CENTER. The legacy (non-FSM) profile switch in `session.ts` also runs
+   under `withCancellation`, so once a newer scan cancels it, every adb command it sends returns
+   null.
 
 ## Context
 
@@ -70,5 +75,9 @@ presses, so one switch could stall the server for many seconds.
   - a sleep inside an operation lets a waiting command run, and the operation's commands still
     never overlap;
   - a command whose operation was replaced while it waited is never sent.
+- `server/src/adbLegacySwitchCancel.test.ts`: a legacy walk cancelled during each of its three
+  dumps sends no later press (the re-guard and read-back cases fail without the checks).
+- `server/src/tvAppStart.test.ts`: a Stop while `connect` or `isAwake` runs wakes nothing, and
+  the Stop-during-the-wake tests now wait for the wake key, so they test the wake again.
 - `server/src/adbLegacyRedaction.test.ts` keeps the redaction cases, and adds a timeout whose
   `execFile` message holds the secret.

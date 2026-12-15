@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs"
 import { createServer } from "node:http"
@@ -89,6 +90,7 @@ beforeAll(() => {
   chmodSync(ctl.bin, 0o755)
 })
 afterAll(() => {
+  rmSync(directory, { recursive: true })
   if (previousLog == null)
     delete process.env.QP_ADB_STUB_LOG
   else process.env.QP_ADB_STUB_LOG = previousLog

@@ -501,7 +501,12 @@ async function startInTvAppLocked(
       ok: false,
       error: `cannot reach ${adbTarget()} over adb`,
     }
-  if ((await adb.isAwake()) !== true) {
+  // Each read no longer stops the server, so a Stop, a Power Off, or a newer start can arrive
+  // while it runs. None of them may wake the Shield.
+  if (isCancelledOrStopped()) return stoppedResult()
+  const isAwake = await adb.isAwake()
+  if (isCancelledOrStopped()) return stoppedResult()
+  if (isAwake !== true) {
     await adb.press("KEYCODE_WAKEUP")
     await sleep(1000)
   }

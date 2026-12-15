@@ -172,7 +172,8 @@ const failureMessage = (code: string): string =>
  * Run the adb binary WITHOUT blocking the event loop.
  *
  * `timeoutMs` kills it with SIGTERM, as spawnSync's `timeout` did, and `maxBuffer` bounds what
- * it may print. Never rejects: every failure is folded into the result.
+ * it may print. Every failure of the process is folded into the result; only a synchronous throw
+ * from `execFile` itself (bad arguments) rejects, and every caller catches that.
  */
 function execAdb(
   argv: string[],
@@ -1050,6 +1051,8 @@ async function summonPickerLocked(
     const [isReady, name] = await pickerReady(knownCurrent)
     if (isReady) return [name, knownCurrent == null]
     const act = (await foregroundActivity()) || ""
+    // The reads above no longer stop the server: a newer scan may have cancelled this one.
+    if (isCancelled(cancel)) return [null, false]
     if (!act.includes(PLEX_PKG)) {
       // A dozing Shield reports the screensaver, not Plex. WAKEUP is not a navigation
       // press — it cannot select or dismiss anything — so it is safe to send blind.
@@ -1205,6 +1208,10 @@ async function switchToLocked(
   let presses = 0
 
   while (true) {
+    // Checked before the read-back that can break straight to the commit: a newer scan can
+    // cancel this one while a dump runs, now that a dump no longer stops the server.
+    if (isCancelled(cancel))
+      return [false, "cancelled by a newer scan"]
     if (Date.now() >= deadline) {
       return [
         false,
@@ -1287,6 +1294,8 @@ async function switchToLocked(
       isVerified = true
       continue
     }
+    if (isCancelled(cancel))
+      return [false, "cancelled by a newer scan"]
 
     const pressCount = Math.min(
       Math.abs(step),
@@ -1330,6 +1339,9 @@ async function switchToLocked(
 
   // Commit. The loop only exits on a VERIFIED read-back showing `target` moments ago, so the
   // right tile WAS highlighted — but that is a statement about the picker, not about Plex.
+  // `sameProfile()` may have waited on plex.tv since that read-back, so check once more.
+  if (isCancelled(cancel))
+    return [false, "cancelled by a newer scan"]
   if (!(await press("KEYCODE_DPAD_CENTER")))
     return [false, "the commit press failed"]
 
