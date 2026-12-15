@@ -56,7 +56,7 @@ Priority to the front removed the accident and exposed the gate.
 
 - Owner, 2026-09-11: "If I'm in the middle of the movie, close Plex, eat dinner, then I scan
   again, what will play? Rank 2 in Priority or Rank 1 again? It should be Rank 1. … Priority rank
-  first, then half-watched, then random." Chat `t3code-6bb5abbb`.
+  first, then half-watched, then random." Private chat; its ID is kept in the private project notes.
 - Repro against the merged engine, Rank 1 half-watched with only its own window spent:
   `play: [Rank2, Rank1, PoolFilm]`. After the change: `play: [Rank1, Rank2, PoolFilm]`.
 - `sets.yaml`: `alex`, `bob_alice` and `kevin_kids` each carry `add_as: random` and

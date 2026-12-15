@@ -71,7 +71,7 @@ the gap either.
 - Owner, 2026-09-23: "In the case of movies, it's always gonna start the first one again. It's
   priority, it's rank 1. It's going first." And, on the unified rule: "only play the required
   number of episodes and then that show is done for that day. Rank 2 comes next or if no more,
-  fall through to the pool." Chat `t3code-a90c694f`.
+  fall through to the pool." Private chat; its ID is kept in the private project notes.
 - Container log, the same evening: `[play] ... offset=0s` at 20:25:25, then
   `'<key>' led — its window restarts now` at 20:25:37, then `held back by their lead window:
   <key>` on the 20:30:49 and 20:32:06 rescans, whose head came back `lane=resuming` at

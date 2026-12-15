@@ -31,7 +31,7 @@ Plex consumer.
 
 ## Evidence
 
-Owner, 2026-08-29, chat `t3code-864630a7`:
+Owner, 2026-08-29, in a private chat (its ID is kept in the private project notes):
 
 > "We should be able to do that somehow in QueuePilot. But we need to do it in a way where you
 > can revert/reset back to the Plex ordering."

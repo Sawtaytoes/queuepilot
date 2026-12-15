@@ -52,7 +52,8 @@ what makes the type honest.
 
 ## Evidence
 
-The owner's report is quoted above, chat `f8d04598`. Before and after are committed beside
+The owner's report is quoted above, from a private chat (its ID is kept in the private project notes).
+Before and after are committed beside
 this record as `docs/images/2026-09-08-nav-walk-{before,after}-{light,dark}.png`, captured
 from the landing in both schemes with `data-scheme` asserted on each shot.
 

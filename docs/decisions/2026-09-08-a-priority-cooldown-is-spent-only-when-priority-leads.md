@@ -54,7 +54,8 @@ its window without appearing in the handed-off lineup at all.
 ## Evidence
 
 - Owner, 2026-09-08: "It's priority, but not showing up in the queue." Then, after the cause
-  and the two-part correction were stated: "Yes fix." Chat `t3code-82e983e6`.
+  and the two-part correction were stated: "Yes fix."
+  Private chat; its ID is kept in the private project notes.
 - The production scan reported one resuming pool batch, one eligible Priority batch, the pool
   batch as the head, and then a lead stamp for the Priority entry. The next scans reported the
   same Priority key as suppressed.

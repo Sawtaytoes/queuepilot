@@ -25,5 +25,6 @@ pointer target without requiring precise aiming. One explicit size also prevents
 
 ## Evidence
 
-Owner, chat `t3code-95952451`: “But don't make them small ones. The ones in QueuePilot
+Owner, in a private chat (its ID is kept in the private project notes):
+“But don't make them small ones. The ones in QueuePilot
 especially should be the larger variants.”

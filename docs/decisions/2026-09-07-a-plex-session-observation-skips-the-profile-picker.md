@@ -61,7 +61,7 @@ observer cannot replace it: the reverse proxy's address appears on profile-stamp
 the Shield's address. Repointing the regular expression at the proxy would let QueuePilot's own
 managed-token requests masquerade as the Shield and would recreate the self-confirming gate.
 
-The owner reported the visible cost in T3 Code chat `t3code-0cc33175`:
+The owner reported the visible cost in a private chat (its ID is kept in the private project notes):
 
 > "Even if I'm on mine, if I start a new queue, it always backs out and changes profiles again,
 > and that's pretty slow. If it was instant, no big, but it's super slow."

@@ -52,7 +52,8 @@ second deployment that had to remain present for QueuePilot to maintain its own 
 
 ## Evidence
 
-- Owner, T3 Code chat `t3code-0c395738`, 2026-08-28: “I thought it'd go in QueuePilot itself
+- Owner, a private chat (its ID is kept in the private project notes), 2026-08-28:
+  “I thought it'd go in QueuePilot itself
   pushing out over MQTT, not Home Assistant.”
 - Live container log, 2026-08-28 09:00 through 10:45 UTC: one `manga_webtoons` top-up check at
   every fifteen-minute boundary, each reporting `7 unread, tops up at 3`.

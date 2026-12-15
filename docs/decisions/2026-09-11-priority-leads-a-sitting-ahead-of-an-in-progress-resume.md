@@ -63,7 +63,7 @@ was §4.4 alone.
   priority queue, it started on some other random shows. Why? Priority means it happens first
   before anything else." Then, after the cause was stated and three options were offered, he
   chose *Priority always leads* and added: "You came up with the name 'priority'. It means it's
-  first in line." Chat `t3code-6bb5abbb`.
+  first in line." Private chat; its ID is kept in the private project notes.
 - The production scan above, from the container log at 2026-09-11T05:50:42Z.
 - `lead_cooldown` rows for that set: `rk:363034` at 2026-09-07T02:10Z, the Collection entry at
   2026-09-05T02:08Z. Both outside the 16h window.
