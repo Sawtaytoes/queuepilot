@@ -4,6 +4,8 @@
 // `personPhoto.test.ts`; this file is the contract a caller sees. It runs against a throwaway
 // book of record in a temp directory, never `/config`. The cast is Ada, Grace and Linus.
 import { mkdtempSync, rmSync } from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Hono } from "hono"
@@ -24,6 +26,7 @@ const directory = mkdtempSync(
 let api: Hono
 let people: typeof import("../store/db/people.js")
 let photos: typeof import("../store/db/personPhotos.js")
+let history: typeof import("../history.js")
 
 beforeAll(async () => {
   // Set BEFORE the first import: `config.ts` reads both at module load.
@@ -40,6 +43,7 @@ beforeAll(async () => {
   const { undoSnapshot } = await import("./undoSnapshot.js")
   people = await import("../store/db/people.js")
   photos = await import("../store/db/personPhotos.js")
+  history = await import("../history.js")
 
   const root = new Hono()
   const inner = new Hono()
@@ -444,6 +448,123 @@ describe("POST /api/people/sync-photos", () => {
       if (previous !== undefined) {
         process.env.QUEUEPILOT_AVATAR_BASE_URL = previous
       }
+    }
+  })
+
+  test("syncs via HTTP, skips undoSnapshot, and preserves a local upload that replaces a synced photo", async () => {
+    people.upsertPerson({
+      displayName: "Ada",
+      id: "ada",
+      position: 0,
+    })
+    const remotePng = await sharp({
+      create: {
+        background: "#1255aa",
+        channels: 3,
+        height: 64,
+        width: 64,
+      },
+    })
+      .png()
+      .toBuffer()
+    const localPng = await sharp({
+      create: {
+        background: "#aa5512",
+        channels: 3,
+        height: 64,
+        width: 64,
+      },
+    })
+      .png()
+      .toBuffer()
+
+    let isAdaInManifest = true
+    const avatarServer = createServer((req, res) => {
+      if (req.url === "/manifest.json") {
+        const avatars = isAdaInManifest
+          ? { ada: { file: "ada.png", version: "ada-v1" } }
+          : {}
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+        })
+        res.end(
+          JSON.stringify({ avatars, schemaVersion: 1 }),
+        )
+        return
+      }
+      if (req.url === "/ada.png") {
+        res.writeHead(200, { "Content-Type": "image/png" })
+        res.end(remotePng)
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => {
+      avatarServer.listen(0, "127.0.0.1", () => resolve())
+    })
+    const { port } = avatarServer.address() as AddressInfo
+    const previous = process.env.QUEUEPILOT_AVATAR_BASE_URL
+    process.env.QUEUEPILOT_AVATAR_BASE_URL = `http://127.0.0.1:${port}`
+
+    try {
+      const undoBefore = history.counts().undo
+      const synced = await api.request(
+        "/api/people/sync-photos",
+        { method: "POST" },
+      )
+      expect(synced.status).toBe(200)
+      const syncBody = (await synced.json()) as {
+        // eslint-disable-next-line @typescript-eslint/naming-convention -- HTTP wire field
+        ok: boolean
+        isConfigured: boolean
+        updated: number
+      }
+      expect(syncBody.ok).toBe(true)
+      expect(syncBody.isConfigured).toBe(true)
+      expect(syncBody.updated).toBe(1)
+      expect(history.counts().undo).toBe(undoBefore)
+      expect(
+        photos.readPersonPhotoSyncTags().get("ada"),
+      ).toBe("manifest:ada-v1")
+
+      // A local upload replaces Ada's synced photo and clears the sync watermark.
+      const uploaded = await put(
+        "ada",
+        new Uint8Array(localPng),
+        "image/png",
+      )
+      expect(uploaded.status).toBe(200)
+      expect(
+        photos.readPersonPhotoSyncTags().has("ada"),
+      ).toBe(false)
+      const localVersion =
+        photos.readPersonPhoto("ada")?.version
+
+      // Removing Ada from the upstream manifest must not delete her locally uploaded photo.
+      isAdaInManifest = false
+      const afterRemove = await api.request(
+        "/api/people/sync-photos",
+        { method: "POST" },
+      )
+      expect(afterRemove.status).toBe(200)
+      const afterBody = (await afterRemove.json()) as {
+        removed: number
+      }
+      expect(afterBody.removed).toBe(0)
+      expect(photos.readPersonPhoto("ada")?.version).toBe(
+        localVersion,
+      )
+    } finally {
+      if (previous === undefined) {
+        delete process.env.QUEUEPILOT_AVATAR_BASE_URL
+      } else {
+        process.env.QUEUEPILOT_AVATAR_BASE_URL = previous
+      }
+      await new Promise<void>((resolve) => {
+        avatarServer.close(() => resolve())
+      })
     }
   })
 })

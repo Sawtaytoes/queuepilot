@@ -21,6 +21,7 @@ let people: typeof import("./store/db/people.js")
 let openDb: typeof import("./store/db/open.js")
 let photos: typeof import("./store/db/personPhotos.js")
 let syncMod: typeof import("./personPhotoSync.js")
+let configMod: typeof import("./config.js")
 
 async function solidPng(
   red: number,
@@ -50,6 +51,7 @@ beforeAll(async () => {
   openDb = await import("./store/db/open.js")
   photos = await import("./store/db/personPhotos.js")
   syncMod = await import("./personPhotoSync.js")
+  configMod = await import("./config.js")
   people.upsertPerson({
     displayName: "Ada",
     id: "ada",
@@ -79,9 +81,9 @@ describe("parseAvatarBaseUrl", () => {
       )?.href,
     ).toBe("https://avatars.example.com/")
     expect(
-      syncMod.parseAvatarBaseUrl("http://192.0.2.10:3902")
+      syncMod.parseAvatarBaseUrl("http://192.0.2.10:8080")
         ?.href,
-    ).toBe("http://192.0.2.10:3902/")
+    ).toBe("http://192.0.2.10:8080/")
     expect(syncMod.parseAvatarBaseUrl("")).toBeNull()
     expect(
       syncMod.parseAvatarBaseUrl("file:///etc/passwd"),
@@ -91,6 +93,34 @@ describe("parseAvatarBaseUrl", () => {
         "https://user:pass@avatars.example.com",
       ),
     ).toBeNull()
+  })
+
+  test("clamps QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS to Node's safe setInterval ceiling and rejects non-digits", () => {
+    const previous =
+      process.env.QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS
+    try {
+      process.env.QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS =
+        "2592000"
+      expect(configMod.avatarSyncIntervalSeconds()).toBe(
+        configMod.MAX_AVATAR_SYNC_INTERVAL_SECONDS,
+      )
+      process.env.QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS =
+        "10s"
+      expect(configMod.avatarSyncIntervalSeconds()).toBe(
+        600,
+      )
+      process.env.QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS =
+        "0"
+      expect(configMod.avatarSyncIntervalSeconds()).toBe(0)
+    } finally {
+      if (previous === undefined) {
+        delete process.env
+          .QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS
+      } else {
+        process.env.QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS =
+          previous
+      }
+    }
   })
 })
 

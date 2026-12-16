@@ -69,6 +69,7 @@ import {
 } from "../store/db/people.js"
 import {
   deletePersonPhoto,
+  deletePersonPhotoSyncTag,
   photoVersionsByPerson,
   readPersonPhoto,
   writePersonPhoto,
@@ -510,6 +511,9 @@ export function peopleRoutes(): Hono {
             },
             db,
           )
+          // Clear any external sync watermark so an upstream removal never deletes a locally
+          // uploaded portrait.
+          deletePersonPhotoSyncTag(id, db)
           // The roster's projection changed (`photoVersion`), so every screen reading it has
           // to hear about it — same counter a rename moves.
           bumpPeopleVersion(db)
@@ -554,6 +558,7 @@ export function peopleRoutes(): Hono {
       let isRemoved = false
       db.withTransaction(() => {
         isRemoved = deletePersonPhoto(id, db)
+        deletePersonPhotoSyncTag(id, db)
         if (isRemoved) bumpPeopleVersion(db)
       })
       return context.json({ ok: true, removed: isRemoved })

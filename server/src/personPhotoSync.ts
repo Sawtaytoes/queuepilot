@@ -345,7 +345,6 @@ async function performSync(
   let skipped = 0
   let removed = 0
   let failed = 0
-  let hasRosterVersionChange = false
 
   for (const person of people) {
     checked += 1
@@ -362,7 +361,7 @@ async function performSync(
               db,
             )
             deletePersonPhotoSyncTag(person.id, db)
-            if (isDeleted) hasRosterVersionChange = true
+            if (isDeleted) bumpPeopleVersion(db)
           })
           removed += 1
         } else {
@@ -436,10 +435,10 @@ async function performSync(
             { personId: person.id, sourceTag },
             db,
           )
+          if (normalized.version !== existingVersion) {
+            bumpPeopleVersion(db)
+          }
         })
-        if (normalized.version !== existingVersion) {
-          hasRosterVersionChange = true
-        }
         updated += 1
       } catch (error) {
         console.log(
@@ -480,7 +479,7 @@ async function performSync(
               db,
             )
             deletePersonPhotoSyncTag(person.id, db)
-            if (isDeleted) hasRosterVersionChange = true
+            if (isDeleted) bumpPeopleVersion(db)
           })
           removed += 1
         } else {
@@ -526,10 +525,10 @@ async function performSync(
           { personId: person.id, sourceTag },
           db,
         )
+        if (normalized.version !== existingVersion) {
+          bumpPeopleVersion(db)
+        }
       })
-      if (normalized.version !== existingVersion) {
-        hasRosterVersionChange = true
-      }
       updated += 1
     } catch (error) {
       console.log(
@@ -537,10 +536,6 @@ async function performSync(
       )
       failed += 1
     }
-  }
-
-  if (hasRosterVersionChange) {
-    bumpPeopleVersion(db)
   }
 
   return {
