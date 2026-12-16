@@ -18,6 +18,7 @@ import { startDeviceNowPlaying } from "./deviceNowPlaying.js"
 import * as finished from "./finished.js"
 import { seedIfMissing } from "./groups.js"
 import * as mqttd from "./mqttd.js"
+import { startPersonPhotoSync } from "./personPhotoSync.js"
 import { SESSION } from "./session.js"
 import * as sets from "./sets.js"
 import { startLiveUpdates } from "./sse.js"
@@ -134,6 +135,7 @@ serve({ fetch: app.fetch, port: WEB_PORT }, () => {
     }),
   })
   warm.start()
+  startPersonPhotoSync()
 
   // The collection sync's own MQTT subscription, on the `board-game-picker/…` base it inherited
   // — the topics did not move when the handler did, because Home Assistant is what publishes

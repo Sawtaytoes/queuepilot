@@ -439,6 +439,18 @@ CREATE TABLE IF NOT EXISTS person_photos (
   updated_at TEXT NOT NULL
 );
 
+-- External avatar sync watermarks (optional, active only when `QUEUEPILOT_AVATAR_BASE_URL` is set).
+--
+-- Records the upstream version/ETag last imported into `person_photos` so repeated sync ticks
+-- never re-download or re-encode an unchanged picture, and so removing an avatar upstream only
+-- clears photos that came from that sync rather than locally uploaded ones. Additive table —
+-- no SCHEMA_VERSION bump needed.
+CREATE TABLE IF NOT EXISTS person_photo_sync (
+  person_id  TEXT PRIMARY KEY REFERENCES people (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  source_tag TEXT NOT NULL,
+  synced_at  TEXT NOT NULL
+);
+
 -- Which people a group stands for — the "saved set of people" half of the decision.
 --
 -- ⚠️ NO FOREIGN KEY ON `group_id`, and this one is not a bridge-release compromise like

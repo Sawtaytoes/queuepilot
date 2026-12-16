@@ -42,6 +42,7 @@ import {
   normalizePersonPhoto,
   PhotoRejected,
 } from "../personPhoto.js"
+import { syncPersonPhotos } from "../personPhotoSync.js"
 import {
   type GroupMembership,
   type GroupRosterMember,
@@ -558,6 +559,25 @@ export function peopleRoutes(): Hono {
       return context.json({ ok: true, removed: isRemoved })
     } catch (error) {
       return context.json({ error: errMessage(error) }, 400)
+    }
+  })
+
+  /** Trigger an immediate pull from `QUEUEPILOT_AVATAR_BASE_URL` into `person_photos`. */
+  app.post("/people/sync-photos", async (context) => {
+    try {
+      const summary = await syncPersonPhotos()
+      if (!summary.isConfigured) {
+        return context.json(
+          {
+            error:
+              "QUEUEPILOT_AVATAR_BASE_URL is not configured",
+          },
+          400,
+        )
+      }
+      return context.json({ ok: true, ...summary })
+    } catch (error) {
+      return context.json({ error: errMessage(error) }, 500)
     }
   })
 

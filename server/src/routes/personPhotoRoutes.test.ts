@@ -423,3 +423,27 @@ describe("person-card chooser photos", () => {
     expect(chooserPerson("missing")).toBeUndefined()
   })
 })
+
+describe("POST /api/people/sync-photos", () => {
+  test("answers 400 when QUEUEPILOT_AVATAR_BASE_URL is unset", async () => {
+    const previous = process.env.QUEUEPILOT_AVATAR_BASE_URL
+    delete process.env.QUEUEPILOT_AVATAR_BASE_URL
+    try {
+      const response = await api.request(
+        "/api/people/sync-photos",
+        { method: "POST" },
+      )
+      expect(response.status).toBe(400)
+      const body = (await response.json()) as {
+        error: string
+      }
+      expect(body.error).toContain(
+        "QUEUEPILOT_AVATAR_BASE_URL",
+      )
+    } finally {
+      if (previous !== undefined) {
+        process.env.QUEUEPILOT_AVATAR_BASE_URL = previous
+      }
+    }
+  })
+})

@@ -52,6 +52,7 @@ export function undoSnapshot(
   ]
   const TOKEN_PATH = /^\/providers\/[^/]+\/token$/
   const PHOTO_PATH = /^\/people\/[^/]+\/photo$/
+  const PHOTO_SYNC_PATH = "/people/sync-photos"
 
   return async (context, next) => {
     const full = context.req.path
@@ -68,7 +69,8 @@ export function undoSnapshot(
           mounted.startsWith(`${prefix}/`),
       ) ||
       TOKEN_PATH.test(mounted) ||
-      PHOTO_PATH.test(mounted)
+      PHOTO_PATH.test(mounted) ||
+      mounted === PHOTO_SYNC_PATH
     if (isMutating && !isManaged) {
       try {
         await history.snapshot()

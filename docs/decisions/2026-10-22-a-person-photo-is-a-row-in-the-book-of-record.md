@@ -4,7 +4,7 @@
 - **Date:** 2026-10-22
 - **Type:** Product / storage / UI / API
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** In part, [Person photos can sync from an external avatar service](2026-12-16-person-photos-can-sync-from-an-external-avatar-service.md) (allows `person_photos` to be fed from an external avatar service when `QUEUEPILOT_AVATAR_BASE_URL` is configured)
 
 ## Decision
 

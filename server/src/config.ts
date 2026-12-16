@@ -136,5 +136,21 @@ export const HISTORY_PATH =
   process.env.HISTORY_PATH ||
   path.join(path.dirname(QUEUES_PATH), ".history.json")
 
+/** Optional shared avatar service base URL (e.g. `https://avatars.example.com`). */
+export function avatarBaseUrl(): string {
+  return rstrip(process.env.QUEUEPILOT_AVATAR_BASE_URL)
+}
+
+/** Background poll interval in seconds for external avatar sync; 0 disables the timer. */
+export function avatarSyncIntervalSeconds(): number {
+  const raw =
+    process.env.QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS
+  if (raw === undefined || raw.trim() === "") return 600
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed >= 0
+    ? parsed
+    : 600
+}
+
 // Set membership/labels/order now live in the sets.yaml registry (web/src/sets.js) —
 // the UI-editable single source of truth shared with queue_builder/config.py.
