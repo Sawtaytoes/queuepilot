@@ -42,6 +42,7 @@ import {
   normalizePersonPhoto,
   PhotoRejected,
 } from "../personPhoto.js"
+import { syncPersonPhotos } from "../personPhotoSync.js"
 import {
   type GroupMembership,
   type GroupRosterMember,
@@ -68,6 +69,7 @@ import {
 } from "../store/db/people.js"
 import {
   deletePersonPhoto,
+  deletePersonPhotoSyncTag,
   photoVersionsByPerson,
   readPersonPhoto,
   writePersonPhoto,
@@ -509,6 +511,9 @@ export function peopleRoutes(): Hono {
             },
             db,
           )
+          // Clear any external sync watermark so an upstream removal never deletes a locally
+          // uploaded portrait.
+          deletePersonPhotoSyncTag(id, db)
           // The roster's projection changed (`photoVersion`), so every screen reading it has
           // to hear about it — same counter a rename moves.
           bumpPeopleVersion(db)
@@ -553,11 +558,31 @@ export function peopleRoutes(): Hono {
       let isRemoved = false
       db.withTransaction(() => {
         isRemoved = deletePersonPhoto(id, db)
+        deletePersonPhotoSyncTag(id, db)
         if (isRemoved) bumpPeopleVersion(db)
       })
       return context.json({ ok: true, removed: isRemoved })
     } catch (error) {
       return context.json({ error: errMessage(error) }, 400)
+    }
+  })
+
+  /** Trigger an immediate pull from `QUEUEPILOT_AVATAR_BASE_URL` into `person_photos`. */
+  app.post("/people/sync-photos", async (context) => {
+    try {
+      const summary = await syncPersonPhotos()
+      if (!summary.isConfigured) {
+        return context.json(
+          {
+            error:
+              "QUEUEPILOT_AVATAR_BASE_URL is not configured",
+          },
+          400,
+        )
+      }
+      return context.json({ ok: true, ...summary })
+    } catch (error) {
+      return context.json({ error: errMessage(error) }, 500)
     }
   })
 

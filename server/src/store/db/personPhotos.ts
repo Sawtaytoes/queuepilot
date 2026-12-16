@@ -116,3 +116,54 @@ export function deletePersonPhoto(
   ).run({ person_id: personId })
   return Number(result.changes) > 0
 }
+
+/** Last synced external source tag per person, used to avoid re-encoding unchanged remote avatars. */
+export function readPersonPhotoSyncTags(
+  db: SqliteDatabase = bookOfRecord(),
+): Map<string, string> {
+  const rows = prepareChecked<{
+    person_id: string
+    source_tag: string
+  }>(
+    db,
+    "SELECT person_id, source_tag FROM person_photo_sync",
+  ).all()
+  return new Map(
+    rows.map((row) => [row.person_id, row.source_tag]),
+  )
+}
+
+/** Record the external source tag last imported for a person's photo. */
+export function writePersonPhotoSyncTag(
+  entry: {
+    personId: string
+    sourceTag: string
+    syncedAt?: string
+  },
+  db: SqliteDatabase = bookOfRecord(),
+): void {
+  prepareChecked(
+    db,
+    `INSERT INTO person_photo_sync (person_id, source_tag, synced_at)
+     VALUES (:person_id, :source_tag, :synced_at)
+     ON CONFLICT (person_id) DO UPDATE SET
+       source_tag = excluded.source_tag,
+       synced_at = excluded.synced_at`,
+  ).run({
+    person_id: entry.personId,
+    source_tag: entry.sourceTag,
+    synced_at: entry.syncedAt ?? new Date().toISOString(),
+  })
+}
+
+/** Remove one person's external photo sync watermark. */
+export function deletePersonPhotoSyncTag(
+  personId: string,
+  db: SqliteDatabase = bookOfRecord(),
+): boolean {
+  const result = prepareChecked(
+    db,
+    "DELETE FROM person_photo_sync WHERE person_id = :person_id",
+  ).run({ person_id: personId })
+  return Number(result.changes) > 0
+}

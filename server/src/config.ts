@@ -136,5 +136,25 @@ export const HISTORY_PATH =
   process.env.HISTORY_PATH ||
   path.join(path.dirname(QUEUES_PATH), ".history.json")
 
+/** Optional shared avatar service base URL (e.g. `https://avatars.example.com`). */
+export function avatarBaseUrl(): string {
+  return rstrip(process.env.QUEUEPILOT_AVATAR_BASE_URL)
+}
+
+/** Maximum setInterval delay in seconds that fits in Node's 32-bit signed millisecond timer. */
+export const MAX_AVATAR_SYNC_INTERVAL_SECONDS = 2_147_483
+
+/** Background poll interval in seconds for external avatar sync; 0 disables the timer. */
+export function avatarSyncIntervalSeconds(): number {
+  const raw =
+    process.env.QUEUEPILOT_AVATAR_SYNC_INTERVAL_SECONDS
+  if (raw === undefined || raw.trim() === "") return 600
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return 600
+  const parsed = Number.parseInt(trimmed, 10)
+  if (!Number.isFinite(parsed) || parsed < 0) return 600
+  return Math.min(parsed, MAX_AVATAR_SYNC_INTERVAL_SECONDS)
+}
+
 // Set membership/labels/order now live in the sets.yaml registry (web/src/sets.js) —
 // the UI-editable single source of truth shared with queue_builder/config.py.
