@@ -28,7 +28,7 @@
 - The engine's draw does not change: `nextQueue()` never sets the flag. A start from a chosen
   item does change, because it reads the same listing (`spliceStart`):
   - A start can now begin on a watched episode, such as a shuffled rewatch.
-  - `continue` from that episode then plays the entry's unwatched episodes after it, in Plex
+  - `continue` from that episode then plays the entry's unfinished episodes after it, in Plex
     order, and then the rest of the lineup.
   - `continue` from a later episode leaves out a lineup rewatch of an earlier episode of the
     same entry. This follows the rule that a start leaves the entry's earlier items for a later
