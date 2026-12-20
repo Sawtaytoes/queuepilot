@@ -684,4 +684,32 @@ describe("a shuffled shared-server entry in the full queue", () => {
       continued.map((value) => value.ratingKey),
     ).toEqual(["10", "11", "12"])
   })
+
+  test("a continue start from a later episode leaves a lineup rewatch of an earlier one for later", async () => {
+    // A start leaves the entry's earlier items for a later sitting, rewatches included, as it
+    // already does for a home-server or queue-owned shuffled entry.
+    const expanded = await expandShared({
+      ratingKey: "42",
+      item_order: "shuffle",
+    })
+    const lineup: PlexPlayItem[] = ["12", "10"].map(
+      (ratingKey) => ({
+        ...play(ratingKey, sharedShowKey),
+        plexServer: sharedServer,
+      }),
+    )
+    const continued = spliceStart(
+      expanded,
+      {
+        entryKey: sharedShowKey,
+        ratingKey: "12",
+        plexServer: sharedServer,
+        mode: "continue",
+      },
+      lineup,
+    )
+    expect(
+      continued.map((value) => value.ratingKey),
+    ).toEqual(["12"])
+  })
 })

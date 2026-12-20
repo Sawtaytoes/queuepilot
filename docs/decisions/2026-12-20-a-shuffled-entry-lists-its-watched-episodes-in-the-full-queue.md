@@ -25,7 +25,14 @@
 - The film and collection branches are unchanged. A film's provider resume offset is added only
   when the engine has no queue ledger. So `expandEntry` sets this flag rather than passing an
   empty ledger, which would drop that offset.
-- A session never sets the flag, so what plays does not change.
+- The engine's draw does not change: `nextQueue()` never sets the flag. A start from a chosen
+  item does change, because it reads the same listing (`spliceStart`):
+  - A start can now begin on a watched episode, such as a shuffled rewatch.
+  - `continue` from that episode then plays the entry's unwatched episodes after it, in Plex
+    order, and then the rest of the lineup.
+  - `continue` from a later episode leaves out a lineup rewatch of an earlier episode of the
+    same entry. This follows the rule that a start leaves the entry's earlier items for a later
+    sitting, and home-server and queue-owned shuffled entries already worked this way.
 
 ## Context
 
@@ -42,4 +49,6 @@ not blocking, and it was tracked for a later fix.
   the listing holds the watched, half-watched, and new episodes in Plex order with their resume
   points; an in-order entry still leaves out the watched one; a shuffled shared-server film
   keeps its resume point and its watched state; and a lineup rewatch keeps its entry key, while
-  both start modes find it. The first and last tests fail without the flag.
+  both start modes find it. The first and last tests fail without the flag. A further test
+  pins that a `continue` start from a later episode leaves out a lineup rewatch of an earlier
+  one.

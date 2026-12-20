@@ -348,8 +348,8 @@ export async function expandEntry(
  *
  * A lineup item that no listed copy holds is listed too, in one lineup group with no entry key,
  * so the TV's Up next is never short of what plays. An item named for an entry that does not
- * list it goes there too, never onto another entry's copy. A shuffled entry lists its watched episodes (`expandEntry`), so a shuffled
- * rewatch stays on its own entry.
+ * list it goes there too, never onto another entry's copy. A shuffled entry lists its watched
+ * episodes (`expandEntry`), so a shuffled rewatch stays on its own entry.
  *
  * The item cap never drops a lineup item: the lineup is listed whole, and the other items fill
  * what is left of `FULL_QUEUE_MAX_ITEMS`, so the TV's Up next is whole when the list is cut.
