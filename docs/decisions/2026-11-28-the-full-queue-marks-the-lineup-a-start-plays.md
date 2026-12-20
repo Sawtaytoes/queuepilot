@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Type:** API / native TV
 - **Supersedes:** In part, item 1 of [The native TV reads the whole queue, starts from any item, reads history by sitting, and marks queue-owned items](2026-10-22-the-native-full-queue-history-and-watched-api.md): its rule that a lineup item is claimed by the first entry holding it, and its item cap, which could drop a lineup item.
-- **Superseded by:** In part — item 2's seed kept per TV for 10 minutes, by [A queue keeps one shuffled lineup until something plays](2026-12-21-a-queue-keeps-one-shuffled-lineup-until-something-plays.md)
+- **Superseded by:** In part — item 2's seed kept per TV for 10 minutes, by [A queue keeps one shuffled lineup until something plays](2026-12-21-a-queue-keeps-one-shuffled-lineup-until-something-plays.md); and item 4's statement that a shuffled shared-server pick can be left out of its entry's listing, by [A shuffled entry lists its watched episodes in the full queue](2026-12-20-a-shuffled-entry-lists-its-watched-episodes-in-the-full-queue.md)
 
 ## Decision
 

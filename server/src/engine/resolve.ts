@@ -1319,6 +1319,9 @@ function shuffleEntryItems(
 // Resolve ONE member descriptor into a play batch. Port of resolve_member. Returns null when
 // UNRESOLVED; otherwise {title, type, ratingKey?, items, multi_season?} (empty items = FINISHED).
 // The count cap says how many; batchStop says where the batch may end (see batchStop above).
+// `isWatchedIncluded` keeps a show's watched episodes in an in-order listing, as a shuffled
+// entry keeps them, without the shuffle's reordering. The full queue lists a shuffled entry
+// this way; a session never sets it.
 export async function resolveMember(
   client: PlexClient,
   desc: EntryDescriptor,
@@ -1329,6 +1332,7 @@ export async function resolveMember(
   isResuming = false,
   rng: Rng | null = null,
   progress: EntryProgress | null = null,
+  isWatchedIncluded = false,
 ): Promise<ResolvedMember | null> {
   const skipped = skippedKeys(cfg)
   const isShuffled = desc.itemOrder === "shuffle"
@@ -1455,7 +1459,7 @@ export async function resolveMember(
     orderedPlayableEpisodes(allEps, episodeCfg, isResuming),
     start,
   )
-  if (!isShuffled) {
+  if (!isShuffled && !isWatchedIncluded) {
     eps = eps.filter(
       (episode) =>
         !(desc.plexServer && progress == null

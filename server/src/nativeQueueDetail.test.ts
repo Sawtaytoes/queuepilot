@@ -1,13 +1,15 @@
 import { describe, expect, test } from "vitest"
+import { describe as describeEntry } from "./engine/resolve.js"
 import {
   assembleFullQueue,
   type ExpandedEntry,
+  expandEntry,
   FULL_QUEUE_MAX_ITEMS,
   fillDurations,
   fillYears,
   spliceStart,
 } from "./nativeQueueDetail.js"
-import type { PlexPlayItem } from "./types.js"
+import type { PlexClient, PlexPlayItem } from "./types.js"
 
 // Invented entries: tonight's lineup as the TV's Up next reads it, through `lineupIndex`.
 const item = (
@@ -144,7 +146,7 @@ describe("the full queue's lineup marks", () => {
   })
 
   test("a lineup item no listed copy holds is listed in a lineup group with no entry key", () => {
-    // A shuffled shared-server show picked an episode its play count keeps out of the listing.
+    // The lineup holds an episode that the entry's listing does not.
     const full = assembleFullQueue(
       "watch",
       "home",
@@ -471,5 +473,215 @@ describe("the full queue's lineup marks", () => {
       count: 2,
       endPosition: FULL_QUEUE_MAX_ITEMS - 1,
     })
+  })
+})
+
+// An invented shared server: a show whose first episode was watched there, whose second is half
+// watched, and whose third is new; and two films, one half watched and one watched.
+const sharedServer = "friend-server"
+const sharedShowKey = `server:${sharedServer}:rk:42`
+const sharedClient: PlexClient = {
+  container(path) {
+    const metadata: Record<string, unknown[]> = {
+      "/library/metadata/42": [
+        {
+          ratingKey: "42",
+          type: "show",
+          title: "Harbor Lights",
+        },
+      ],
+      "/library/metadata/42/allLeaves": [
+        {
+          ratingKey: "10",
+          type: "episode",
+          title: "Low Tide",
+          grandparentTitle: "Harbor Lights",
+          parentIndex: 1,
+          index: 1,
+          duration: 1_320_000,
+          viewCount: 1,
+        },
+        {
+          ratingKey: "11",
+          type: "episode",
+          title: "Fog Bell",
+          grandparentTitle: "Harbor Lights",
+          parentIndex: 1,
+          index: 2,
+          duration: 1_320_000,
+          viewOffset: 300_000,
+        },
+        {
+          ratingKey: "12",
+          type: "episode",
+          title: "Night Ferry",
+          grandparentTitle: "Harbor Lights",
+          parentIndex: 1,
+          index: 3,
+          duration: 1_320_000,
+        },
+      ],
+      "/library/metadata/70": [
+        {
+          ratingKey: "70",
+          type: "movie",
+          title: "Paper Lanterns",
+          viewOffset: 900_000,
+        },
+      ],
+      "/library/metadata/71": [
+        {
+          ratingKey: "71",
+          type: "movie",
+          title: "Glass Orchard",
+          viewCount: 2,
+        },
+      ],
+    }
+    const found = metadata[path]
+    if (!found) throw new Error(`Unexpected path: ${path}`)
+    return { Metadata: found } as ReturnType<
+      PlexClient["container"]
+    >
+  },
+  accountToken: async () => null,
+}
+
+const sharedAccess = {
+  setId: "harbor",
+  cfg: { kind: "picks", source: "queue" },
+  client: sharedClient,
+  clientForServer: async () => sharedClient,
+  token: "invented-token",
+} as unknown as Parameters<typeof expandEntry>[0]
+
+const expandShared = (raw: Record<string, unknown>) =>
+  expandEntry(
+    sharedAccess,
+    describeEntry({ plex_server: sharedServer, ...raw }),
+    new Set(),
+  )
+
+const listed = (expanded: ExpandedEntry) =>
+  expanded.items.map((value) => ({
+    ratingKey: value.ratingKey,
+    state: value.state,
+    offsetMs: value.offsetMs,
+  }))
+
+describe("a shuffled shared-server entry in the full queue", () => {
+  test("lists its watched episodes in Plex order, with the half-watched one's resume point", async () => {
+    const expanded = await expandShared({
+      ratingKey: "42",
+      item_order: "shuffle",
+    })
+    expect(listed(expanded)).toEqual([
+      { ratingKey: "10", state: "watched", offsetMs: 0 },
+      {
+        ratingKey: "11",
+        state: "in_progress",
+        offsetMs: 300_000,
+      },
+      { ratingKey: "12", state: "unwatched", offsetMs: 0 },
+    ])
+    expect(
+      expanded.items.every(
+        (value) => value.plexServer === sharedServer,
+      ),
+    ).toBe(true)
+  })
+
+  test("an in-order entry still leaves out what it will not play", async () => {
+    // The engine plays an in-order shared-server show from its first unplayed episode, so the
+    // listing keeps matching what the engine would consider.
+    const expanded = await expandShared({ ratingKey: "42" })
+    expect(listed(expanded)).toEqual([
+      {
+        ratingKey: "11",
+        state: "in_progress",
+        offsetMs: 300_000,
+      },
+      { ratingKey: "12", state: "unwatched", offsetMs: 0 },
+    ])
+  })
+
+  test("a shuffled shared-server film keeps its resume point and its watched state", async () => {
+    const halfWatched = await expandShared({
+      ratingKey: "70",
+      item_order: "shuffle",
+    })
+    expect(listed(halfWatched)).toEqual([
+      {
+        ratingKey: "70",
+        state: "in_progress",
+        offsetMs: 900_000,
+      },
+    ])
+    const watched = await expandShared({
+      ratingKey: "71",
+      item_order: "shuffle",
+    })
+    expect(listed(watched)).toEqual([
+      { ratingKey: "71", state: "watched", offsetMs: 0 },
+    ])
+  })
+
+  test("a lineup rewatch of a watched episode keeps its entry key, and both start modes find it", async () => {
+    const expanded = await expandShared({
+      ratingKey: "42",
+      item_order: "shuffle",
+    })
+    const lineup: PlexPlayItem[] = ["10", "12"].map(
+      (ratingKey) => ({
+        ...play(ratingKey, sharedShowKey),
+        plexServer: sharedServer,
+      }),
+    )
+    const full = assembleFullQueue(
+      "harbor",
+      "home",
+      [expanded],
+      lineup,
+      { isLineupShuffled: true },
+    )
+    expect(lineupOf(full)).toEqual([
+      `${sharedShowKey}/10`,
+      `${sharedShowKey}/12`,
+    ])
+    expect(
+      full.entries.some((value) => value.entryKey === null),
+    ).toBe(false)
+    expect(full.entries[0]?.items[0]).toMatchObject({
+      ratingKey: "10",
+      state: "watched",
+      isNext: true,
+    })
+
+    const start = {
+      entryKey: sharedShowKey,
+      ratingKey: "10",
+      plexServer: sharedServer,
+    }
+    const only = spliceStart(
+      expanded,
+      { ...start, mode: "only" },
+      lineup,
+    )
+    expect(
+      only.map((value) => [
+        value.ratingKey,
+        value.plexServer,
+      ]),
+    ).toEqual([["10", sharedServer]])
+    // `continue` plays the pick, then the rest of the entry that is not finished. The lineup's
+    // own copies of those are not played a second time.
+    const continued = spliceStart(
+      expanded,
+      { ...start, mode: "continue" },
+      lineup,
+    )
+    expect(
+      continued.map((value) => value.ratingKey),
+    ).toEqual(["10", "11", "12"])
   })
 })

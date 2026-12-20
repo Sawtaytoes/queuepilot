@@ -181,7 +181,8 @@ export interface ExpandedEntry {
  * `resolveMember()` is called with an EMPTY watched set, no batch cap and no shuffle, which is
  * the engine's own way of listing an entry whole. The state is then read the way `nextQueue()`
  * reads it: the queue's private ledger for a `watch_history: queue` entry, otherwise the
- * profile's Plex history (home server) or the item's play count (shared server).
+ * profile's Plex history (home server) or the item's play count (shared server). A shuffled
+ * entry keeps its watched episodes on a shared server too, because its shuffle draws from them.
  */
 export async function expandEntry(
   access: Pick<
@@ -217,6 +218,11 @@ export async function expandEntry(
   // A queue-owned entry's ledger goes to the engine, as `nextQueue()` passes it. Without it a
   // shared-server listing drops an episode by its Plex play count that the queue has not
   // played, and that the lineup can pick.
+  // A shuffled entry draws from its watched episodes too, so its listing keeps them. Without
+  // that, a shared-server listing drops an episode by its Plex play count that the shuffle can
+  // still pick, and the pick loses its entry key and its start actions. The engine is told to
+  // keep them rather than handed an empty ledger, because an empty ledger also drops the
+  // provider resume offset the engine adds to a film only when it has no ledger.
   const own =
     watchHistory === "queue" && desc.key
       ? queueHistory.progressFor(access.setId, desc.key)
@@ -237,6 +243,7 @@ export async function expandEntry(
         true,
         null,
         own,
+        desc.itemOrder === "shuffle",
       )
     : null
   if (!res)
@@ -339,10 +346,10 @@ export async function expandEntry(
  * a slot a later item names. An unnamed item then takes the first copy left that is not watched,
  * which is the one the engine can have chosen, else the first copy left.
  *
- * A lineup item that no listed copy holds is listed too, in one lineup group with no entry key.
- * A shuffled shared-server show can pick an episode that its play count keeps out of the
- * listing, and the TV's Up next must not be short of what plays. An item named for an entry that
- * does not list it goes there too, never onto another entry's copy.
+ * A lineup item that no listed copy holds is listed too, in one lineup group with no entry key,
+ * so the TV's Up next is never short of what plays. An item named for an entry that does not
+ * list it goes there too, never onto another entry's copy. A shuffled entry lists its watched episodes (`expandEntry`), so a shuffled
+ * rewatch stays on its own entry.
  *
  * The item cap never drops a lineup item: the lineup is listed whole, and the other items fill
  * what is left of `FULL_QUEUE_MAX_ITEMS`, so the TV's Up next is whole when the list is cut.
