@@ -43,6 +43,16 @@ episode that was already watched. The listing left that episode out, so the pick
 Play only this item for it. A review of the 2026-11-28 change rated this low in likelihood and
 not blocking, and it was tracked for a later fix.
 
+## Why
+
+- **The listing must hold what the shuffle can pick.** A pick that its own entry does not list has
+  no entry key, and the TV offers its start actions only for an item with one.
+- **A flag changes only the watched filter.** An empty ledger would also keep the watched episodes,
+  but it would drop a film's provider resume offset. Passing the shuffle itself would list the
+  entry out of Plex order.
+- **An in-order entry keeps its filter.** The engine never picks a watched shared-server episode
+  for it, so listing one would show an item that the entry does not play.
+
 ## Evidence
 
 - `server/src/nativeQueueDetail.test.ts`, "a shuffled shared-server entry in the full queue":

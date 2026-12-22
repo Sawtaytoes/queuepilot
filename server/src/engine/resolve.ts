@@ -1321,7 +1321,7 @@ function shuffleEntryItems(
 // The count cap says how many; batchStop says where the batch may end (see batchStop above).
 // `isWatchedIncluded` keeps a show's watched episodes in an in-order listing, as a shuffled
 // entry keeps them, without the shuffle's reordering. The full queue lists a shuffled entry
-// this way; a session never sets it.
+// this way; `nextQueue()` never sets it.
 export async function resolveMember(
   client: PlexClient,
   desc: EntryDescriptor,
