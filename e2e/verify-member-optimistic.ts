@@ -252,17 +252,17 @@ try {
   const releaseSave = async ({ isLast = true } = {}) => {
     await waitForHeldSave()
     const saves = answeredSaves
+    // Counted before the release: a quick answer can bring the read with it.
+    const reads = membersReads
     held.shift()?.()
     await waitUntil(
       "the released save is answered",
       () => answeredSaves > saves,
     )
-    const reads = membersReads
     if (isLast)
       await waitUntil(
         "the members are read after the save",
-        () =>
-          membersReads > reads || onMembersRead !== null,
+        () => membersReads > reads,
       )
     await waitForQuiet()
   }
@@ -591,6 +591,7 @@ try {
   let letRead = await refuseAndHoldRead()
   await removeFirst()
   letRead()
+  await waitForQuiet()
   await releaseSave()
   ok(
     "a remove after a refused one does not keep its member and delete another",
@@ -606,6 +607,7 @@ try {
   letRead = await refuseAndHoldRead()
   await pickWeight("Amber Lane")
   letRead()
+  await waitForQuiet()
   await releaseSave()
   ok(
     "a weight on a refused add saves that member, not an entry with no name",
@@ -712,6 +714,79 @@ try {
     [await storedKeys(), await tiles()],
   )
 
+  // --- AN ADD BEFORE THE FIRST READ, ON A PAGE THAT IS LEFT -------------------------------------- //
+  // What that read answers can be old by the time it arrives, so the add is dropped, and said so.
+  await storeMembers(["701", "702"])
+  const late = Promise.withResolvers<void>()
+  onMembersRead = async (route) => {
+    await late.promise
+    await route.continue()
+  }
+  await page.goto(`${BASE}/channels/pool`, {
+    waitUntil: "domcontentloaded",
+  })
+  await page.waitForSelector("#chmsearch", {
+    timeout: 15000,
+  })
+  await addAmber()
+  await page.evaluate(() => {
+    history.pushState(null, "", "/channels/other")
+    dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await page.waitForSelector(
+    '#chmembers li.tile[data-key="704"]',
+    { timeout: 15000 },
+  )
+  const leftStatus = await status()
+  late.resolve()
+  onMembersRead = null
+  await waitForQuiet()
+  ok(
+    "an add on a page that was left is dropped, and the status line says so",
+    leftStatus.includes("Not added: “Amber Lane”") &&
+      held.length === 0 &&
+      (await storedKeys()).join() === "701,702",
+    [leftStatus, held.length, await storedKeys()],
+  )
+
+  // --- AN UNDO BEFORE THE PAGE HEARD OF THE SAVE ------------------------------------------------- //
+  // The registry then says the same before the save and after the undo. Only the tiles changed.
+  await storeMembers(["701", "702"])
+  await open(2)
+  const undone = Promise.withResolvers<void>()
+  let isUndone = false
+  await page.route("**/api/sets", async (route) => {
+    await undone.promise
+    await route.continue()
+  })
+  page.on("requestfinished", (request) => {
+    if (!request.url().includes("/api/undo")) return
+    isUndone = true
+    undone.resolve()
+  })
+  await removeFirst()
+  await waitForHeldSave()
+  const readsBefore = membersReads
+  held.shift()?.()
+  await waitUntil(
+    "the members are read after the save",
+    () => membersReads > readsBefore,
+  )
+  await page.waitForSelector("#undo:not([disabled])", {
+    timeout: 15000,
+  })
+  await page.evaluate(() =>
+    document.querySelector<HTMLElement>("#undo")?.click(),
+  )
+  await waitUntil("the undo is answered", () => isUndone)
+  await waitForQuiet()
+  ok(
+    "an undo right after a save brings its member back on screen",
+    (await tiles()).join() === "701,702" &&
+      (await storedKeys()).join() === "701,702",
+    [await tiles(), await storedKeys()],
+  )
+
   // --- TWO QUEUES SAVING AT ONCE ----------------------------------------------------------------- //
   // A registry answer from before the second queue's save arrives after that queue is done. It
   // says the queue is empty, which it was.
@@ -732,6 +807,7 @@ try {
     await fetch(`${BASE}/api/sets`)
   ).json()
   let isOldAnswerDue = true
+  let isOldAnswerSent = false
   await page.route("**/api/sets", async (route) => {
     if (!isOldAnswerDue) return route.continue()
     isOldAnswerDue = false
@@ -745,20 +821,25 @@ try {
       json: oldRegistry,
       status: 200,
     })
+    isOldAnswerSent = true
   })
   const bothSaves = answeredSaves + 2
   await releaseSave()
+  await waitUntil(
+    "the old registry answer is sent",
+    () => isOldAnswerSent,
+  )
+  await waitForQuiet()
   ok(
     "an old registry answer does not empty the queue saved after it",
-    !isOldAnswerDue &&
-      (await tiles()).join() === ADDED_RK &&
+    (await tiles()).join() === ADDED_RK &&
       (await storedKeys("other")).join() === ADDED_RK,
     [await tiles(), await storedKeys("other")],
   )
 
   ok(
     "every write was held by this suite",
-    saveCount === 21,
+    saveCount === 22,
     saveCount,
   )
   ok("no page errors", pageErrors.length === 0, pageErrors)

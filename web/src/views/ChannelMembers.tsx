@@ -22,6 +22,7 @@ import { titleWithYear } from "../lib/mediaTitle"
 import {
   findTile,
   hasMember,
+  storedMembers,
   withoutTile,
   withStart,
   withWeight,
@@ -112,6 +113,15 @@ export function ChannelMembers({
    */
   const tilesRef = useRef<ChannelMember[] | null>(null)
   const settledSaves = useSettledMemberSaves(channel.id)
+  /** The read that is on its way, by its number in `reqRef`. */
+  const readingRef = useRef(0)
+  /** The profile and the save that the tiles on screen were read for. Null when neither is. */
+  const readForRef = useRef<string | null>(null)
+  const readFor = `${accountUuid} ${settledSaves}`
+  /** Picked before the members were read. The read that is on its way adds them. */
+  const waitingRef = useRef<
+    { hit: SearchHit; label: string }[]
+  >([])
   const paintedRef = useRef<string | null>(null)
 
   const isSamePaint = paintedRef.current === channel.id
@@ -138,33 +148,39 @@ export function ChannelMembers({
   const currentTiles = () =>
     unsavedMembers(channel.id) ?? tilesRef.current
 
-  const readTiles = async () => {
-    const { members: found } = await api<{
-      members: ChannelMember[]
-    }>(
-      "GET",
-      `/api/sets/${channel.id}/members${
-        accountUuid
-          ? `?uuid=${encodeURIComponent(accountUuid)}`
-          : ""
-      }`,
-    )
-
-    return found.sort(byTitle)
-  }
-
   const reload = async () => {
     const req = ++reqRef.current
 
+    readingRef.current = req
+
     try {
-      const found = await readTiles()
+      const { members: found } = await api<{
+        members: ChannelMember[]
+      }>(
+        "GET",
+        `/api/sets/${channel.id}/members${
+          accountUuid
+            ? `?uuid=${encodeURIComponent(accountUuid)}`
+            : ""
+        }`,
+      )
 
       if (req !== reqRef.current) return // switched away
 
-      paint(found)
+      readingRef.current = 0
+      readForRef.current = readFor
+      paint(found.sort(byTitle))
       paintedRef.current = channel.id
+
+      for (const {
+        hit,
+        label,
+      } of waitingRef.current.splice(0))
+        addMember(hit, label)
     } catch (error) {
       if (req === reqRef.current) {
+        readingRef.current = 0
+        waitingRef.current = []
         paint(null)
         setStatus(
           `Members failed: ${(error as Error).message}`,
@@ -174,13 +190,12 @@ export function ChannelMembers({
     }
   }
 
-  // The entries and not their count: another page or an undo can swap one for another.
-  const storedKey = JSON.stringify(channel.members ?? [])
   // The load reads the current closure, and only the four keys below start it.
   const loadMembers = useEffectEvent(reload)
 
-  // `settledSaves` and `storedKey` are signals: the members changed, so read the tiles. `paint`
-  // is left out too, because it only sets a ref and a state.
+  // `channel.members` is a new list each time the registry is read, even when it says the same.
+  // That matters: after a save and an undo it says what it said before the save, and only the
+  // tiles know the difference. `paint` is left out because it only sets a ref and a state.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     // A save is on its way, so the server's answer is older than these tiles.
@@ -188,19 +203,46 @@ export function ChannelMembers({
 
     if (pending) {
       reqRef.current += 1
+      readForRef.current = null
       paint(pending)
       paintedRef.current = channel.id
 
       return
     }
 
+    if (
+      tilesRef.current &&
+      readForRef.current === readFor &&
+      JSON.stringify(storedMembers(tilesRef.current)) ===
+        JSON.stringify(channel.members ?? [])
+    )
+      return
+
+    readForRef.current = null
     void loadMembers()
 
     return () => {
       // The answer to a view that has moved on is nobody's.
       reqRef.current += 1
     }
-  }, [channel.id, storedKey, accountUuid, settledSaves])
+  }, [channel.id, channel.members, readFor])
+
+  useEffect(
+    () => () => {
+      const waiting = waitingRef.current.splice(0)
+
+      if (waiting.length)
+        setStatus(
+          `Not added: ${waiting
+            .map(({ hit }) => `“${hit.title}”`)
+            .join(
+              ", ",
+            )}. The page closed before the queue’s members were read.`,
+          "err",
+        )
+    },
+    [],
+  )
 
   /** Show the edit at once and save it. Rejects when the save was refused. */
   const writeMembers = async (tiles: ChannelMember[]) => {
@@ -269,35 +311,26 @@ export function ChannelMembers({
       setStatus("Saved", "ok")
   }
 
-  const addMember = async (
-    hit: SearchHit,
-    label: string,
-  ) => {
+  const addMember = (hit: SearchHit, label: string) => {
+    const current = currentTiles()
+
+    if (!current) {
+      // The save replaces the whole list, so it needs the members that are not here yet.
+      waitingRef.current.push({ hit, label })
+      setStatus(`Adding “${hit.title}”…`)
+
+      if (readingRef.current !== reqRef.current)
+        void reload()
+
+      return
+    }
+
     const isCollection = hit.type === "collection"
     // Members store by ratingKey (a Collection stays the literal string the engine
     // expands) — the same write shapes as the queue add flow.
     const raw = isCollection
       ? `Collection: ${hit.title}`
       : { ratingKey: hit.ratingKey, title: label }
-    let current = currentTiles()
-
-    if (!current) {
-      // The save replaces the whole list, so it needs the members that are not here yet.
-      setStatus("Reading this queue’s members…")
-
-      try {
-        const found = await readTiles()
-
-        current = currentTiles() ?? found
-      } catch (error) {
-        setStatus(
-          `Not added — ${(error as Error).message}`,
-          "err",
-        )
-
-        return
-      }
-    }
 
     if (hasMember(current, raw)) {
       setStatus(`Already a member — “${hit.title}”`, "ok")
@@ -328,7 +361,7 @@ export function ChannelMembers({
 
     // Its read-back fills in what only the server knows (a collection's next-up member, a
     // show's next episode).
-    await saveMembersLive([
+    void saveMembersLive([
       ...current.slice(0, at),
       added,
       ...current.slice(at),
@@ -464,7 +497,7 @@ export function ChannelMembers({
               ),
               pick: () => {
                 close()
-                void addMember(hit, label)
+                addMember(hit, label)
               },
             }
           }}
