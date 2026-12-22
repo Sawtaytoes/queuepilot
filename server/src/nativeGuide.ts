@@ -141,12 +141,14 @@ const entriesOf = (
  *   leave more in the pool; a draw short of it is the whole pool.
  * - A Picks queue has more when an unfinished entry gave nothing to the lineup (an ordered
  *   queue past its first window), or when an entry in the lineup still holds an unwatched item
- *   the lineup does not list (an entry gives only its batch of episodes per draw).
+ *   the lineup does not list (an entry gives only its batch of episodes per draw). An entry
+ *   whose items the lineup already took from another entry (`shadowed`) is read the second way.
  * - A Picks queue with `restart_when_exhausted` that has nothing left starts a new round inside
  *   the sitting: the restart clears the done flags and the queue's own ledger
  *   (`exhaustion.ts`), so a queue-owned item this sitting does not play comes back. A Plex
  *   history entry stays watched in Plex, so it does not. An entry that did not resolve is not
- *   done, so it holds the restart back.
+ *   done, so it holds the restart back. So does a queue-owned entry when its item plays from
+ *   another entry, because its own ledger still owes it.
  */
 async function hasMoreAfter(
   access: QueueAccess,
@@ -154,6 +156,7 @@ async function hasMoreAfter(
     play: readonly unknown[]
     remaining?: unknown
     unresolved?: unknown
+    shadowed?: readonly string[]
   },
   lineup: readonly PlexPlayItem[],
   target: number,
@@ -162,13 +165,17 @@ async function hasMoreAfter(
   if (drawn.play.length > lineup.length) return true
   if (cfg.source !== "queue")
     return drawn.play.length >= initialQueueSize(target)
-  const named = entriesOf(lineup)
+  const shadowed = new Set(drawn.shadowed ?? [])
+  const listed = new Set([
+    ...entriesOf(lineup),
+    ...shadowed,
+  ])
   const unresolved = Array.isArray(drawn.unresolved)
     ? drawn.unresolved.length
     : 0
   if (
     typeof drawn.remaining !== "number" ||
-    drawn.remaining - unresolved > named.size
+    drawn.remaining - unresolved > listed.size
   )
     return true
   const shown = new Set(lineup.map(itemKey))
@@ -177,19 +184,29 @@ async function hasMoreAfter(
     cfg,
     binding,
   )
+  // `nextQueue`'s own rule for a queue-owned entry.
+  const isQueueOwned = (desc: resolve.EntryDescriptor) =>
+    (desc.watchHistory ??
+      normalizeWatchHistory(cfg.watch_history) ??
+      "provider") === "queue"
+  const entries = resolve.loadEntries(setId)
   // An entry that did not resolve is not done, and it holds the restart back (`isExhausted`).
   const isRestarting =
     Boolean(cfg.restart_when_exhausted) && unresolved === 0
   let isReplayedAfterRestart = false
-  for (const desc of resolve.loadEntries(setId)) {
+  // A queue-owned entry whose unwatched item plays from ANOTHER entry: its ledger still owes the
+  // item after this sitting, so it is not done and no round starts.
+  let isRestartHeld = false
+  const playsFrom = new Set(
+    lineup.map(
+      (item) => `${namedEntryOf(item)}\n${itemKey(item)}`,
+    ),
+  )
+  for (const desc of entries) {
     if (!desc.key) continue
-    if (!named.has(desc.key)) {
-      // `nextQueue`'s own rule for a queue-owned entry.
+    if (!listed.has(desc.key)) {
       isReplayedAfterRestart ||=
-        isRestarting &&
-        (desc.watchHistory ??
-          normalizeWatchHistory(cfg.watch_history) ??
-          "provider") === "queue"
+        isRestarting && isQueueOwned(desc)
       continue
     }
     const entry = await expandEntry(access, desc, watched)
@@ -205,8 +222,15 @@ async function hasMoreAfter(
       isRestarting &&
       entry.watchHistory === "queue" &&
       entry.items.some((item) => !shown.has(itemKey(item)))
+    isRestartHeld ||=
+      entry.watchHistory === "queue" &&
+      entry.items.some(
+        (item) =>
+          item.state !== "watched" &&
+          !playsFrom.has(`${desc.key}\n${itemKey(item)}`),
+      )
   }
-  return isReplayedAfterRestart
+  return isReplayedAfterRestart && !isRestartHeld
 }
 
 /** The row's items: the lineup in play order, with the facts one metadata read gives. */

@@ -53,6 +53,7 @@ import type {
   Start,
 } from "../types.js"
 import { normalizeWatchHistory } from "../watchHistory.js"
+import { playableIdentity } from "./playableIdentity.js"
 import {
   initialQueueSize,
   playbackLength,
@@ -370,6 +371,11 @@ export interface QueueResult {
   ledItems?: Record<string, string[]>
   /** Priority entries held back by an unexpired lead window, as `key` strings. */
   suppressed?: string[]
+  /**
+   * Entries left out because this lineup already holds every item they resolved to, as `key`
+   * strings. They are counted in `remaining`: they are not finished.
+   */
+  shadowed?: string[]
 }
 
 // --------------------------------------------------------------------------- //
@@ -1745,6 +1751,7 @@ function logLineup(
     suppressed: string[]
     doneFlagged: string[]
     unresolved: string[]
+    shadowed: Batch[]
   },
 ): void {
   const head = lineup.playItems.length
@@ -1793,6 +1800,14 @@ function logLineup(
   if (lineup.suppressed.length) {
     console.log(
       `[lineup] ${setName} held back by their lead window: ${lineup.suppressed.join(", ")}`,
+    )
+  }
+  if (lineup.shadowed.length) {
+    console.log(
+      `[lineup] ${setName} already listed by an earlier entry: ` +
+        lineup.shadowed
+          .map((batch) => batch.title)
+          .join(", "),
     )
   }
   if (
@@ -2106,32 +2121,68 @@ export async function nextQueue(
   // random-default one (where there are no entries to count). Keeping the unit tied to the
   // set is what makes a queue with nothing promoted bit-for-bit what it was.
   const cap = initialQueueSize(playbackLength(cfg))
-  let playItems: ResolvedItem[]
+  const playItems: ResolvedItem[] = []
   // Each batch's CONTRIBUTION, not its whole resolve: a random-order cap can take the first
   // items of a batch and leave the rest, and only what was handed off can be watched.
   const contributingBatches = new Map<
     Batch,
     ResolvedItem[]
   >()
+  // A LINEUP HOLDS EACH PLAYABLE ITEM ONCE. Two entries can resolve to the same item: a show
+  // and a Collection that holds that show, or two lines for one film. Both read the same
+  // history, so both name the same next episode, and the lineup listed it twice. The batch
+  // that comes FIRST in `ordered` keeps the item — the lane, rank and shuffle rules already
+  // decided that order — and a later batch contributes only what it holds that is not taken
+  // yet, which can be nothing. It never resolves further than its own batch, so the shared
+  // item plays once and both entries advance off the same history read on the next scan.
+  // A section is part of the item: two windows of one film are two items
+  // (decision `2026-12-21-a-lineup-holds-each-playable-item-once`).
+  const taken = new Set<string>()
+  const untaken = (batch: Batch): ResolvedItem[] => {
+    const seen = new Set<string>()
+    return batch.items.filter((item) => {
+      const identity = playableIdentity(item)
+      if (taken.has(identity) || seen.has(identity))
+        return false
+      seen.add(identity)
+      return true
+    })
+  }
+  const contribute = (
+    batch: Batch,
+    contribution: ResolvedItem[],
+  ): void => {
+    for (const item of contribution)
+      taken.add(playableIdentity(item))
+    contributingBatches.set(batch, contribution)
+    playItems.push(...contribution)
+  }
   if (isRandomOrder(cfg)) {
-    playItems = []
     for (const batch of ordered) {
-      const contribution = batch.items.slice(
+      const contribution = untaken(batch).slice(
         0,
         cap - playItems.length,
       )
       if (contribution.length)
-        contributingBatches.set(batch, contribution)
-      playItems.push(...contribution)
+        contribute(batch, contribution)
       if (playItems.length >= cap) break
     }
   } else {
-    playItems = []
-    for (const batch of ordered.slice(0, cap)) {
-      contributingBatches.set(batch, batch.items)
-      playItems.push(...batch.items)
+    // The cap counts ENTRIES here, so an entry whose every item is already taken does not
+    // spend a slot: the next entry takes it, as it would if the shadowed one were finished.
+    for (const batch of ordered) {
+      if (contributingBatches.size >= cap) break
+      const contribution = untaken(batch)
+      if (contribution.length)
+        contribute(batch, contribution)
     }
   }
+  // The entries the finished lineup already covers, wherever the cap stopped the walk above.
+  const shadowed = ordered.filter(
+    (batch) =>
+      !contributingBatches.has(batch) &&
+      !untaken(batch).length,
+  )
   const leadBatch: Batch | null = ordered.length
     ? defined(ordered[0])
     : null
@@ -2185,6 +2236,7 @@ export async function nextQueue(
     suppressed,
     doneFlagged,
     unresolved,
+    shadowed,
   })
 
   // A non-empty `playItems` implies a `leadBatch`, as it always did.
@@ -2217,5 +2269,8 @@ export async function nextQueue(
     led,
     ledItems,
     suppressed,
+    shadowed: shadowed.map(
+      (batch) => batch.desc.key as string,
+    ),
   }
 }

@@ -14,6 +14,7 @@
 
 import { defined } from "./defined.js"
 import { drawWithSeed } from "./drawRandom.js"
+import { playableIdentity } from "./engine/playableIdentity.js"
 import * as resolve from "./engine/resolve.js"
 import * as select from "./engine/select.js"
 import {
@@ -979,20 +980,31 @@ export function spliceStart(
   if (start.mode === "only") return picked
   // The engine's lineup may open with this entry's EARLIER items. They are left for a later
   // sitting rather than played straight after the pick, which would undo the choice.
-  // Only this entry's own copies: another entry holding the same file (its own window, its own
-  // place in the lineup) still plays.
+  // Two tests, because the lineup names each item for ONE entry, and an overlapping entry (a show
+  // and a Collection that holds it) can be the one named:
+  //   * this entry's own copies go, whatever window the engine stamped on them;
+  //   * another entry's copy goes when it is the same playable item. Its own window makes it a
+  //     different item, and that one still plays.
+  // An earlier item this entry has WATCHED is not waiting for anything, so another entry that
+  // replays it (a shuffled one, or one with its own ledger) keeps its pick.
+  const earlier = entry.items.slice(0, index)
   const taken = new Set(
-    [...picked, ...entry.items.slice(0, index)].map(
-      itemKey,
-    ),
+    [...picked, ...earlier].map(itemKey),
+  )
+  const takenItems = new Set(
+    [
+      ...picked,
+      ...earlier.filter((item) => item.state !== "watched"),
+    ].map((item) => playableIdentity(item)),
   )
   return [
     ...picked,
     ...lineup.filter(
       (item) =>
-        !taken.has(itemKey(item)) ||
-        (namedEntryOf(item) ?? entry.desc.key) !==
-          entry.desc.key,
+        !takenItems.has(playableIdentity(item)) &&
+        (!taken.has(itemKey(item)) ||
+          (namedEntryOf(item) ?? entry.desc.key) !==
+            entry.desc.key),
     ),
   ]
 }
