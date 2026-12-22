@@ -1,50 +1,59 @@
-// Verifier for OPTIMISTIC add/remove on the channel member grid — the tile must land (and
-// vanish) instantly, before the PATCH + member re-resolve round-trip finishes, and the server
-// must end up agreeing. Mirrors what PR #18 did for the queue grid.
+// OPTIMISTIC add/remove on a rule-based queue's member grid: the tile must land (and vanish)
+// before the save finishes, it must STAY that way, and the server must end up agreeing.
 //
-// Boots its own fake MQTT broker + this checkout's server against the rich fixtures, so it
-// never touches real data. Needs Plex through e2e/gatehouse-plex.ts (no token is read) + playwright.
+// The defect this gates is a race. A member's tile carries its index in the stored array, and
+// the grid re-reads the members whenever their count changes. A remove changes the count before
+// its save has landed, so that re-read answered from the OLD file: the removed tile came back,
+// every index moved back with it, and the next remove addressed the wrong slot. The check that
+// saw it, "second remove kept the other member", failed 2 of 2 from 2026-08-02 on and nobody
+// was told, because this suite needed a live Plex and ran in no workflow.
 //
-//   server/node_modules/.bin/tsx e2e/gatehouse-plex.ts &
-//   PLEX_API_SERVER_URL=http://127.0.0.1:18799 PLEX_TOKEN=gatehouse-adds-the-token \
+// So it now runs against a stub Plex, and it HOLDS every save for `SAVE_HOLD_MS`. The race is
+// then lost on every run instead of on most of them.
+//
+// Every title on screen is fixture data (`stubs/plex-pool-members.mjs`).
+//
+// Run (after `pnpm --filter queuepilot-web run build`):
 //   server/node_modules/.bin/tsx e2e/verify-member-optimistic.ts
+import { promises as fs } from "node:fs"
 import { chromium } from "./playwright.js"
-import { pickValueMaybe } from "./pick.js"
+import {
+  ADDED_RK,
+  SETS_YAML,
+  startStubPlex,
+} from "./stubs/plex-pool-members.mjs"
 import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
-import { promises as fs } from "node:fs"
-import { fileURLToPath } from "node:url"
-import path from "node:path"
-import { startFakeMqtt } from "./fake-mqtt.js"
 
-/**
- * A JSON body off the API. `Response.json()` is honestly `unknown`; this suite reads the
- * registry the server itself wrote (`sets[].members`), so the cast lives here once rather
- * than at each read.
- */
-// biome-ignore lint/suspicious/noExplicitAny: the app's HTTP JSON response, whose shape server/src/routes fixes; read unchecked, as documented above
-type JsonBody = Record<string, any>
-
-const ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
+const PORT = parseInt(
+  process.env.WEB_PORT_MEMBERS || "18785",
+  10,
 )
-const PORT = parseInt(process.env.WEB_PORT || "18785", 10)
-const FAKE_MQTT_PORT = parseInt(
-  process.env.FAKE_MQTT_PORT || "11888",
+const PLEX_PORT = parseInt(
+  process.env.STUB_PLEX_PORT_MEMBERS || "18786",
   10,
 )
 const BASE = `http://localhost:${PORT}`
-const OUT = `${ROOT}/__screenshots__`
-// How long an optimistic mutation may take to show up. The real PATCH + re-resolve is
-// seconds; anything under this proves the UI did not wait for it.
-const INSTANT_MS = 600
+const TMP = `/tmp/qp-member-optimistic-${process.pid}`
+/** How long each save is held before it reaches the server. */
+const SAVE_HOLD_MS = 1200
+/** Long enough for the held save, the registry read and the members read behind it. */
+const SETTLE_MS = SAVE_HOLD_MS * 2 + 1500
 
-const ok = (name: string, isPassing: boolean) => {
-  console.log(`${isPassing ? "PASS" : "FAIL"} ${name}`)
-  if (!isPassing) process.exitCode = 1
+const FAILS: string[] = []
+function ok(
+  name: string,
+  isPassing: boolean,
+  detail: unknown = "",
+): void {
+  console.log(
+    `${isPassing ? "PASS" : "FAIL"} ${name}${
+      isPassing ? "" : `  -- ${JSON.stringify(detail)}`
+    }`,
+  )
+  if (!isPassing) FAILS.push(name)
 }
 
 async function waitReady(
@@ -64,244 +73,273 @@ async function waitReady(
   }
 }
 
-await fs.mkdir(OUT, { recursive: true })
-await fs.copyFile(
-  `${ROOT}/e2e/fixtures/queues.harness.yaml`,
-  "/tmp/queues-optm.yaml",
-)
-await fs.copyFile(
-  `${ROOT}/e2e/fixtures/sets.fixture.yaml`,
-  "/tmp/sets-optm.yaml",
-)
-for (const filePath of [
-  "/tmp/queues-optm.yaml.lock",
-  "/tmp/sets-optm.yaml.lock",
-  "/tmp/.history-optm.json",
-]) {
-  await fs.rm(filePath, { recursive: true, force: true })
+/** The stored members' ratingKeys, in file order, read back off the server. */
+const storedKeys = async (): Promise<string[]> => {
+  const reg = (await (
+    await fetch(`${BASE}/api/sets`)
+  ).json()) as {
+    sets: {
+      id: string
+      members?: (string | { ratingKey?: string })[]
+    }[]
+  }
+
+  return (
+    reg.sets.find((set) => set.id === "pool")?.members ?? []
+  ).map((member) =>
+    typeof member === "object"
+      ? String(member.ratingKey)
+      : String(member),
+  )
 }
 
-const fake = await startFakeMqtt({ port: FAKE_MQTT_PORT })
+const storeMembers = async (keys: string[]) => {
+  const response = await fetch(`${BASE}/api/sets/pool`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ members: keys }),
+  })
+  if (!response.ok)
+    throw new Error(`seeding failed: ${response.status}`)
+}
+
+await fs.mkdir(TMP, { recursive: true })
+await fs.writeFile(`${TMP}/queues.yaml`, "{}\n")
+await fs.writeFile(`${TMP}/sets.yaml`, SETS_YAML)
+
+const plex = startStubPlex(PLEX_PORT)
+await plex.ready
+
 const srv = spawnServer({
   env: {
     ...process.env,
-    QUEUES_PATH: "/tmp/queues-optm.yaml",
-    SETS_PATH: "/tmp/sets-optm.yaml",
-    HISTORY_PATH: "/tmp/.history-optm.json",
+    ADB_ENABLED: "false",
+    CACHE_PATH: `${TMP}/cache.sqlite`,
+    HISTORY_PATH: `${TMP}/.history.json`,
+    MQTT_HOST: "",
+    PLEX_API_SERVER_URL: `http://127.0.0.1:${PLEX_PORT}`,
+    PLEX_TOKEN: "stub",
+    QUEUES_PATH: `${TMP}/queues.yaml`,
+    SETS_PATH: `${TMP}/sets.yaml`,
+    STORE_PATH: `${TMP}/store.sqlite`,
     WEB_PORT: String(PORT),
-    MQTT_HOST: "127.0.0.1",
-    MQTT_PORT: String(FAKE_MQTT_PORT),
-    NODE_TLS_REJECT_UNAUTHORIZED: "0",
   },
   stdio: ["ignore", "inherit", "inherit"],
 })
 
-async function shutdown(code: number): Promise<void> {
-  killServer(srv)
-  try {
-    fake.client.end(true)
-  } catch {
-    /* */
-  }
-  try {
-    fake.server.close()
-  } catch {
-    /* */
-  }
-  try {
-    fake.aedes.close()
-  } catch {
-    /* */
-  }
-  process.exit(code)
-}
-
-const members = async (): Promise<JsonBody[]> => {
-  const reg = (await fetch(`${BASE}/api/sets`).then(
-    (response) => response.json(),
-  )) as JsonBody
-  return (
-    reg.sets.find((set: JsonBody) => set.id === "younger")
-      .members || []
-  )
-}
-
 try {
-  await waitReady(`${BASE}/api/queues`)
-  await fetch(`${BASE}/api/sets/younger`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      members: [
-        "104060",
-        { ratingKey: "104933", title: "Toy Story (1995)" },
-      ],
-    }),
-  })
+  await waitReady(`${BASE}/api/sets`)
+  await storeMembers(["701", "702"])
 
   const browser = await chromium.launch()
   const page = await browser.newPage({
     viewport: { width: 1400, height: 1200 },
   })
-  const errors: string[] = []
-  page.on("console", (message) => {
-    if (message.type() === "error")
-      errors.push(message.text())
-  })
+  const pageErrors: string[] = []
   page.on("pageerror", (error) =>
-    errors.push(String(error)),
+    pageErrors.push(String(error)),
   )
+  await page.route("**/api/thumb/**", (route) =>
+    route.fulfill({ body: "", status: 404 }),
+  )
+
+  let isSaveRefused = false
+  let saveCount = 0
+  await page.route("**/api/sets/pool", async (route) => {
+    if (route.request().method() !== "PATCH")
+      return route.continue()
+    saveCount += 1
+    await new Promise((resolve) =>
+      setTimeout(resolve, SAVE_HOLD_MS),
+    )
+    if (isSaveRefused)
+      return route.fulfill({
+        contentType: "application/json",
+        json: { error: "refused by the gate" },
+        status: 500,
+      })
+
+    return route.continue()
+  })
+
+  /** The painted tiles' ratingKeys, in screen order. */
   const tiles = () =>
-    page.locator("#chmembers li.tile").count()
+    page.$$eval("#chmembers li.tile", (nodes) =>
+      nodes.map(
+        (node) => node.getAttribute("data-key") ?? "",
+      ),
+    )
+  const waitForTiles = (count: number) =>
+    page.waitForFunction(
+      (want) =>
+        document.querySelectorAll("#chmembers li.tile")
+          .length === want,
+      count,
+      { timeout: 15000 },
+    )
+  /**
+   * Press the first tile's ✕ and answer the tiles painted right after. Programmatic on purpose: a real click waits for the hover lift to settle, which
+   * would let the save this suite is racing finish first.
+   */
+  const removeFirst = async () => {
+    await page.evaluate(() => {
+      const button = document.querySelector<HTMLElement>(
+        "#chmembers li.tile .remove",
+      )
+      if (!button)
+        throw new Error("no remove control on a tile")
+      button.click()
+    })
 
-  await page.goto(`${BASE}/channels/shows`, {
-    waitUntil: "domcontentloaded",
-  })
-  await page.waitForSelector("#channels:not([hidden])", {
-    timeout: 30000,
-  })
-  await pickValueMaybe(
-    page,
-    '[data-testid="chprofile"]',
-    "younger",
-  )
-  await page.waitForSelector("#chmembers li.tile", {
-    timeout: 30000,
-  })
-  await page.waitForTimeout(1000)
-  ok("starts with 2 members", (await tiles()) === 2)
+    return tiles()
+  }
 
-  // --- ADD: the tile must appear before the PATCH + re-resolve finishes -------- //
-  await page.fill("#chmsearch", "bananya")
+  const open = async (count: number) => {
+    await page.goto(`${BASE}/channels/pool`, {
+      waitUntil: "domcontentloaded",
+    })
+    await waitForTiles(count)
+    // The first paint and the load behind the live-update stream are both done.
+    await page.waitForTimeout(1000)
+  }
+
+  await open(2)
+
+  // --- ADD ---------------------------------------------------------------------- //
+  await page.fill("#chmsearch", "amber")
   await page.waitForSelector("#chmresults.open li", {
-    timeout: 30000,
+    timeout: 15000,
   })
-  const t0 = Date.now()
   await page.click("#chmresults li")
-  await page.waitForFunction(
-    () =>
-      document.querySelectorAll("#chmembers li.tile")
-        .length === 3,
-    undefined,
-    { timeout: 5000 },
-  )
-  const addMs = Date.now() - t0
+  await page.waitForTimeout(SAVE_HOLD_MS / 3)
   ok(
-    `add lands instantly (${addMs}ms < ${INSTANT_MS}ms)`,
-    addMs < INSTANT_MS,
+    "the added tile lands before its save, in title order",
+    (await tiles()).join() === `${ADDED_RK},701,702`,
+    await tiles(),
   )
   ok(
-    "added tile is alphabetically placed",
-    (
-      await page
-        .locator("#chmembers li.tile .title")
-        .allInnerTexts()
-    ).findIndex((allInnerText) =>
-      allInnerText.startsWith("Bananya"),
-    ) === 0,
+    "nothing has reached the server yet",
+    (await storedKeys()).join() === "701,702",
+    await storedKeys(),
   )
-  await page.screenshot({
-    path: `${OUT}/member-optimistic-add.png`,
-  })
-
-  // …and the server catches up on its own.
-  await page.waitForTimeout(6000)
+  await page.waitForTimeout(SETTLE_MS)
   ok(
     "add reached the server",
-    (await members()).length === 3,
+    (await storedKeys()).join() === `701,702,${ADDED_RK}`,
+    await storedKeys(),
   )
   ok(
-    "no duplicate tile after reconcile",
-    (await tiles()) === 3,
+    "no duplicate tile after the grid re-reads",
+    (await tiles()).join() === `${ADDED_RK},701,702`,
+    await tiles(),
   )
   ok(
-    "reconciled tile carries its next-up episode (only the server knows it)",
+    "the added tile gets its next episode, which only the server knows",
     /E\d+/.test(
       await page
-        .locator("#chmembers li.tile")
+        .locator("#chmembers li.tile .next")
         .first()
-        .locator(".next")
         .innerText(),
     ),
   )
 
-  // --- REMOVE: the tile must vanish before the PATCH finishes ------------------ //
-  // Measured IN PAGE around a programmatic click: a real click's actionability wait (the
-  // poster lifts 3px on hover, so Playwright waits for it to settle) would swamp the app's
-  // own latency, which is the thing under test. The handler removes the tile synchronously
-  // and PATCHes afterwards, so this number is the whole user-visible cost.
-  const rmMs = await page.evaluate(() => {
-    const startedAt = performance.now()
-    // Throw rather than optional-chain on a missing control: a silent no-op here would
-    // report an impossibly fast "remove" and pass.
-    const btn = document.querySelector<HTMLElement>(
-      "#chmembers li.tile .remove",
-    )
-    if (!btn)
-      throw new Error(
-        "no remove control on the first member tile",
-      )
-    btn.click()
-    return performance.now() - startedAt
-  })
+  // --- REMOVE ------------------------------------------------------------------- //
+  // The first tile is the LAST stored slot, so the screen order and the file order disagree.
   ok(
-    `remove lands instantly (${Math.round(rmMs)}ms < ${INSTANT_MS}ms)`,
-    rmMs < INSTANT_MS,
+    "the removed tile is gone before its save",
+    (await removeFirst()).join() === "701,702",
+    await tiles(),
+  )
+  await page.waitForTimeout(SAVE_HOLD_MS / 2)
+  ok(
+    "the removed tile stays gone while its save is on its way",
+    (await tiles()).join() === "701,702",
+    await tiles(),
+  )
+  await page.waitForTimeout(SETTLE_MS)
+  ok(
+    "the RIGHT member was removed on the server",
+    (await storedKeys()).join() === "701,702",
+    await storedKeys(),
   )
   ok(
-    "tile is gone before the PATCH resolves",
-    (await tiles()) === 2,
-  )
-  await page.waitForTimeout(5000)
-  const after = await members()
-  ok(
-    "remove reached the server (2 left)",
-    after.length === 2,
-  )
-  ok(
-    "the RIGHT member was removed",
-    !JSON.stringify(after).toLowerCase().includes("360420"),
+    "the removed tile stays gone after its save",
+    (await tiles()).join() === "701,702",
+    await tiles(),
   )
 
-  // --- indices stay correct after an optimistic remove ------------------------- //
-  // Removing the (now) first tile must delete ITS stored slot, not a shifted neighbour.
-  const remaining = await page
-    .locator("#chmembers li.tile .title")
-    .allInnerTexts()
-  await page.evaluate(() => {
-    const btn = document.querySelector<HTMLElement>(
-      "#chmembers li.tile .remove",
-    )
-    if (!btn)
-      throw new Error(
-        "no remove control on the first member tile",
-      )
-    btn.click()
-  })
-  await page.waitForTimeout(5000)
-  const left = await members()
+  await removeFirst()
+  await page.waitForTimeout(SETTLE_MS)
   ok(
     "second remove kept the other member",
-    left.length === 1,
+    (await storedKeys()).join() === "702",
+    await storedKeys(),
   )
   ok(
     "the survivor is the one still on screen",
-    JSON.stringify(left).includes(
-      String(remaining[1]).startsWith("Toy Story")
-        ? "104933"
-        : "104060",
+    (await tiles()).join() === "702",
+    await tiles(),
+  )
+
+  // --- TWO REMOVES INSIDE ONE SAVE ------------------------------------------------ //
+  await storeMembers(["704", "702", "701"])
+  await open(3)
+  await removeFirst()
+  await page.waitForTimeout(SAVE_HOLD_MS / 2)
+  await removeFirst()
+  // Past the first save and its read-back, while the second is still held.
+  await page.waitForTimeout(SAVE_HOLD_MS)
+  ok(
+    "the first save's answer does not bring back the second removed tile",
+    (await tiles()).join() === "704",
+    await tiles(),
+  )
+  await page.waitForTimeout(SETTLE_MS)
+  ok(
+    "two quick removes delete those two members",
+    (await storedKeys()).join() === "704",
+    await storedKeys(),
+  )
+  ok(
+    "and the screen agrees",
+    (await tiles()).join() === "704",
+    await tiles(),
+  )
+
+  // --- A REFUSED SAVE ------------------------------------------------------------- //
+  await storeMembers(["701", "702"])
+  await open(2)
+  isSaveRefused = true
+  await removeFirst()
+  await page.waitForTimeout(SETTLE_MS)
+  ok(
+    "a refused remove puts the tile back",
+    (await tiles()).join() === "701,702",
+    await tiles(),
+  )
+  ok(
+    "and says so",
+    (await page.locator("body").innerText()).includes(
+      "Save failed: refused by the gate",
     ),
   )
 
-  ok("no console errors", errors.length === 0)
-  if (errors.length) console.log(errors)
-  await page.screenshot({
-    path: `${OUT}/member-optimistic-after.png`,
-  })
+  ok(
+    "every write was held by this suite",
+    saveCount === 6,
+    saveCount,
+  )
+  ok("no page errors", pageErrors.length === 0, pageErrors)
   await browser.close()
-  console.log("done")
-  await shutdown(Number(process.exitCode) || 0)
-} catch (error) {
-  console.error("verify-member-optimistic FAILED:", error)
-  await shutdown(1)
+} finally {
+  killServer(srv)
+  await plex.close()
+  await fs.rm(TMP, { recursive: true, force: true })
 }
+
+console.log(
+  FAILS.length
+    ? `\n${FAILS.length} FAILED: ${FAILS.join(", ")}`
+    : "\nverify-member-optimistic: ALL PASS",
+)
+process.exit(FAILS.length ? 1 : 0)

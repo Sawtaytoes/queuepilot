@@ -1701,7 +1701,7 @@ exactly this reason.
 
 The Playwright browser suites are gated on the `PLEX_TOKEN` secret and are **skipped on every
 PR**; the no-Plex browser gates always run, which is why picker/layout/routing claims belong
-there rather than in the gated block. All seventeen of them, in the order `ci.yml` runs them:
+there rather than in the gated block. All eighteen of them, in the order `ci.yml` runs them:
 
 | Gate | What it pins |
 | --- | --- |
@@ -1716,6 +1716,7 @@ there rather than in the gated block. All seventeen of them, in the order `ci.ym
 | `routing-test.ts` | the client router and the server's SPA fallback, together |
 | `pick-contract-test.ts` | the `pick.ts` ↔ `SelectListbox` contract |
 | `pool-editor-keeps-blocked-test.ts` | a pool edit does not drop Blocked |
+| `verify-member-optimistic.ts` | a member added to or removed from a rule-based queue stays that way while its save is on its way, and two quick removes delete those two |
 | `collection-reorder-test.ts` | a collection RE-ORDERED in Plex reaches the "What plays" panel |
 | `provider-cache-test.ts` | a warm `/api/queues` makes no provider call, and `?fresh=1` is what re-reads |
 | `shelf-remove-test.ts` | the shelf's remove ✕ |

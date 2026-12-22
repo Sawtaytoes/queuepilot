@@ -38,6 +38,7 @@ import type {
   ChannelMember,
   RegistrySet,
   SearchHit,
+  SetsResponse,
 } from "../lib/types"
 import {
   type EntryActions,
@@ -95,6 +96,20 @@ export function ChannelMembers({
   )
   const gridRef = useRef<HTMLUListElement>(null)
   const reqRef = useRef(0)
+  /**
+   * The newest members list of each queue whose save has not settled yet.
+   *
+   * While a queue is in here, the server's answer is OLDER than the screen, so nothing may
+   * paint from it: a remove changes the member count at once, and the re-read that count
+   * starts used to win against the save, bring the removed tile back, and put every index one
+   * slot off for the next remove.
+   */
+  const unsavedRef = useRef(new Map<string, unknown[]>())
+  /** Saves go out one at a time: each replaces the whole list, so the last must land last. */
+  const saveChainRef = useRef<Promise<void>>(
+    Promise.resolve(),
+  )
+  const [settledSaves, setSettledSaves] = useState(0)
   const paintedRef = useRef<string | null>(null)
 
   const isSamePaint = paintedRef.current === channel.id
@@ -113,14 +128,18 @@ export function ChannelMembers({
   })
 
   const rawMembers = () =>
-    (getState().reg?.sets.find(
+    unsavedRef.current.get(channel.id) ??
+    ((getState().reg?.sets.find(
       (set) => set.id === channel.id,
-    )?.members ?? []) as unknown[]
+    )?.members ?? []) as unknown[])
 
   const reload = async (
     chId: string,
     uuid: string | null = accountUuid,
   ) => {
+    // The save's own read-back paints this queue once the save settles.
+    if (unsavedRef.current.has(chId)) return
+
     const req = ++reqRef.current
 
     try {
@@ -150,9 +169,11 @@ export function ChannelMembers({
   }
 
   const memberCount = (channel.members || []).length
-  // The load reads the current closure, and only the three keys below start it.
+  // The load reads the current closure, and only the four keys below start it.
   const loadMembers = useEffectEvent(reload)
 
+  // `settledSaves` is a signal, not a value the body reads: a save settled, so read the tiles.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     if (!memberCount) {
       reqRef.current += 1
@@ -163,49 +184,91 @@ export function ChannelMembers({
     }
 
     void loadMembers(channel.id, accountUuid)
-  }, [channel.id, memberCount, accountUuid])
+  }, [channel.id, memberCount, accountUuid, settledSaves])
+
+  /**
+   * After a save answered: re-read the registry, then let the effect above re-read the tiles.
+   * A save that a newer one has overtaken does nothing here, because the newer one settles for
+   * both of them.
+   */
+  const settleSave = async (
+    chId: string,
+    saved: unknown[],
+  ) => {
+    const isNewest = () =>
+      unsavedRef.current.get(chId) === saved
+
+    if (!isNewest()) return
+
+    try {
+      const reg = await api<SetsResponse>(
+        "GET",
+        "/api/sets",
+      )
+
+      if (!isNewest()) return
+
+      setState({ reg })
+    } catch {
+      /* offline: leave the local view */
+    }
+
+    if (!isNewest()) return
+
+    unsavedRef.current.delete(chId)
+    setSettledSaves((count) => count + 1)
+  }
 
   /**
    * OPTIMISTIC write: put the new array into the local registry FIRST (so the grid
-   * and the very next edit both see it) and PATCH in the background. A failure
-   * re-syncs from the server and repaints, so the optimistic tile can't linger.
+   * and the very next edit both see it) and PATCH in the background. Whatever the answer,
+   * the grid then re-syncs from the server, so a refused edit can't linger. Rejects when the
+   * save was refused.
    */
-  const saveMembersLive = async (
+  const writeMembers = async (
     chId: string,
     next: unknown[],
   ) => {
+    unsavedRef.current.set(chId, next)
+    // A read that is already on its way answers from before this edit.
+    reqRef.current += 1
+
     const local = getState().reg?.sets.find(
       (set) => set.id === chId,
     )
 
     if (local) local.members = next
 
-    try {
-      await api("PATCH", `/api/sets/${chId}`, {
+    const save = saveChainRef.current.then(() =>
+      api<unknown>("PATCH", `/api/sets/${chId}`, {
         members: next,
-      })
+      }),
+    )
 
-      const reg = await api<{
-        sets: RegistrySet[]
-        libraries: never[]
-      }>("GET", "/api/sets")
+    saveChainRef.current = save.then(
+      () => undefined,
+      () => undefined,
+    )
 
-      setState({ reg: reg as never })
+    try {
+      await save
+    } finally {
+      await settleSave(chId, next)
+    }
+  }
+
+  /** `writeMembers`, with a refusal reported in the status line instead of thrown. */
+  const saveMembersLive = async (
+    chId: string,
+    next: unknown[],
+  ) => {
+    try {
+      await writeMembers(chId, next)
     } catch (error) {
       setStatus(
         `Save failed: ${(error as Error).message}`,
         "err",
       )
-
-      try {
-        const reg = await api("GET", "/api/sets")
-
-        setState({ reg: reg as never })
-      } catch {
-        /* offline: leave the local view */
-      }
-
-      await reload(chId)
     }
   }
 
@@ -291,13 +354,7 @@ export function ChannelMembers({
       else delete base.start
 
       current[member.index] = base
-      await api("PATCH", `/api/sets/${channel.id}`, {
-        members: current,
-      })
-
-      const reg = await api("GET", "/api/sets")
-
-      setState({ reg: reg as never })
+      await writeMembers(channel.id, current)
     },
   })
 
@@ -479,14 +536,12 @@ export function ChannelMembers({
                 })
                 setStatus(`Added “${hit.title}”`, "ok")
 
+                // Its read-back fills in what only the server knows (a collection's
+                // next-up member, a show's next episode).
                 void saveMembersLive(channel.id, [
                   ...current,
                   value,
-                ]).then(() => {
-                  // Reconcile: fills in what only the server knows (a collection's
-                  // next-up member, a show's next episode).
-                  void reload(channel.id)
-                })
+                ])
               },
             }
           }}
