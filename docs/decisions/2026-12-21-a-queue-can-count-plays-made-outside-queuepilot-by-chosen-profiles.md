@@ -89,6 +89,22 @@ The owner chose which profiles count; the private project notes hold that eviden
   is reused for that long.
 - A collection entry is matched by the collection's name tag on the played item, one metadata
   read per item, kept for the life of the process.
-- Gates: `server/src/historyPeriod.test.ts`, `server/src/outsidePlays.test.ts`,
-  `server/src/providers/plexOutsidePlays.test.ts`, `e2e/set-passthrough-parity.ts`
-  (`outside_plays`) and `e2e/history-profiles-ui-test.ts` (browser, no Plex).
+
+## Evidence
+
+- The owner's request and the profile choice, quoted with dates, are in the private project
+  notes; this public record carries only the inclusive-selection quote above.
+- `server/src/outsidePlays.ts` — the count: period, ownership, once-per-row ledger, reset
+  ordering. `server/src/historyPeriod.ts` — the pure period rule.
+- `server/src/providers/plex.ts` `outsidePlays` / `collectionsOf` and
+  `server/src/engine/select.ts` `historySince` — the bounded per-account history read.
+- `server/src/historyPeriod.test.ts`, `server/src/outsidePlays.test.ts` and
+  `server/src/providers/plexOutsidePlays.test.ts` — unit gates, including the new-year
+  boundary, the owed-reset wait, "Mark unwatched" sticking, and an account outside the named
+  profiles never being read.
+- `e2e/set-passthrough-parity.ts` (`outside_plays`) — the loader carries the key.
+- `e2e/history-profiles-ui-test.ts` — the editor boxes, sparse storage, Plex-history hiding,
+  the Narrow View, and the rotation-pool refusal (browser, no Plex). Before/after images:
+  `docs/images/history-profiles-editor-before.png`,
+  `docs/images/history-profiles-editor-after.png`,
+  `docs/images/history-profiles-narrow-after.png`.
