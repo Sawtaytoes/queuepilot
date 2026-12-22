@@ -207,6 +207,23 @@ export const offNowPlaying = (
   fn: NowPlayingListener,
 ): boolean => nowListeners.delete(fn)
 
+const plexStartListeners = new Set<
+  (deviceId: string) => void
+>()
+/** Told the player's id when Plex CHANGES to playing there, also when it is not the selected one. */
+export const onPlexStart = (
+  fn: (deviceId: string) => void,
+): void => {
+  plexStartListeners.add(fn)
+}
+/**
+ * Whether Plex was last seen playing, per player. Kept from the first message on and for every
+ * player, unlike `deviceNow` and `nowListeners`. A player with no observation has no entry: Plex
+ * is still reported as playing for a moment after QueuePilot TV takes the TV, so a first "playing"
+ * proves no change.
+ */
+const isPlexPlayingOn = new Map<string, boolean>()
+
 export function devices(): AnnouncedDevice[] {
   // Default first, then by name — the dropdown's order.
   return [...DEVICES.values()].sort(
@@ -290,6 +307,15 @@ export function recordDeviceNowPlaying(
 ): void {
   const tagged = now ? { ...now, deviceId } : null
   deviceNow.set(deviceId, tagged)
+  const isPlaying =
+    now?.state === "playing" || now?.state === "buffering"
+  const isStart =
+    isPlaying && isPlexPlayingOn.get(deviceId) === false
+  isPlexPlayingOn.set(deviceId, isPlaying)
+  if (isStart)
+    plexStartListeners.forEach((fn) => {
+      fn(deviceId)
+    })
   if (deviceId !== (LAST_STATE?.deviceId || "shield"))
     return
   LAST_NOW = tagged
