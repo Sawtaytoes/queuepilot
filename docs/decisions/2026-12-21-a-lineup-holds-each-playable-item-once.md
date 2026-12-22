@@ -58,10 +58,10 @@ same happened in a random-order queue that holds a franchise Collection and one 
 - **The first entry keeps it because the order is already decided.** Lanes, rank, the
   in-progress hoist, weights, and the shuffle decided which entry leads. Keeping the first copy
   does not change that order, and it uses no extra random draw, so a seeded draw is unchanged.
-- **No further resolve.** Asking a later entry for "its next distinct item" would read past its
-  batch. For an in-order show, that is the episode after one that has not played yet, which
-  would play out of order once the shared episode is watched elsewhere. A shadowed entry plays
-  again on the next scan, when its next item is new to the lineup.
+- **No further resolve.** The batch is already resolved, so dropping its taken items costs no
+  Plex read and no random draw. Reading past it would add Plex reads to every draw, and the
+  item it found is the one the overlapping entries reach anyway once the shared item is
+  watched. A shadowed entry plays again when its next item is new to the lineup.
 - **A section is part of the item.** A demo reel and a section line exist to play one file over
   different windows.
 
