@@ -120,6 +120,8 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   `GET /native/sessions/:id`) carries `hasSessionRefusalField: true`, which says that this
   server marks its refusals. A plan without it came from an older server, where only
   the status and `error` tell.
+  Each accepted event also fills the web app's Now playing bar for the session's player
+  (`nativeNowPlaying.ts`). Decision: `docs/decisions/2026-12-22-the-now-playing-bar-shows-a-queuepilot-tv-sitting.md`.
 - `POST /api/native/sessions/:id/continue` requires the same key. After the current plan is
   finished, the engine can produce the next window within the sitting's playback length.
   Previously handed-over identities are excluded. Exhaustion returns `{complete:true}`.

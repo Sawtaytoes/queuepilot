@@ -4282,6 +4282,11 @@ body.rowdragging {
   color: var(--color-content-secondary);
 }
 
+/* An instruction that must be read whole: "Enter the TV PIN on the TV to start …". */
+.npbar.is-waiting .npbar-what {
+  white-space: normal;
+}
+
 .npbar-controls {
   grid-area: controls;
   display: flex;
@@ -4316,6 +4321,17 @@ body.rowdragging {
       "what controls"
       "seek seek";
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  /* A start that waits has nothing to scrub, so its text takes the first row. */
+  .npbar.is-waiting {
+    grid-template-areas:
+      "what"
+      "controls";
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .npbar.is-waiting .npbar-seek {
+    display: none;
   }
 }
 

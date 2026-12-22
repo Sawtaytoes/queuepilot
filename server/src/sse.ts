@@ -22,6 +22,12 @@ import { streamSSE } from "hono/streaming"
 import * as cache from "./cache.js"
 import { errMessage } from "./errors.js"
 import * as mqttc from "./mqttc.js"
+import {
+  type NativeNow,
+  nativeNow,
+  onNativeNow,
+  plexBeganPlaying,
+} from "./nativeNowPlaying.js"
 import * as plex from "./plex.js"
 import {
   plexServerAccessForProfile,
@@ -152,26 +158,41 @@ async function enrichContext(
       plexServer: null,
       context: await plex.playingContext(now.ratingKey),
     }
-  const contextKey = `${server}:${now.ratingKey}`
+  return {
+    ...now,
+    plexServer: server,
+    context: await sharedContext(
+      server,
+      now.ratingKey,
+      SESSION.userUuid,
+    ),
+  }
+}
+
+/** The tile an item of a shared Plex server belongs to, or null when the profile cannot read it. */
+async function sharedContext(
+  server: string,
+  ratingKey: string,
+  userUuid: string | null,
+): Promise<PlayingContext | null> {
+  const contextKey = `${server}:${ratingKey}`
   const cached = sharedContexts.get(contextKey)
-  if (cached)
-    return { ...now, plexServer: server, context: cached }
+  if (cached) return cached
   try {
     const access = await plexServerAccessForProfile(
-      SESSION.userUuid,
+      userUuid,
       server,
     )
-    if (!access)
-      return { ...now, plexServer: server, context: null }
+    if (!access) return null
     const md = (
       await plexServerGet(
         access,
-        `/library/metadata/${now.ratingKey}`,
+        `/library/metadata/${ratingKey}`,
       )
     ).MediaContainer?.Metadata?.[0]
     const context: PlayingContext | null = md
       ? {
-          ratingKey: String(now.ratingKey),
+          ratingKey: String(ratingKey),
           type: md.type || null,
           showRatingKey:
             md.grandparentRatingKey == null
@@ -183,20 +204,70 @@ async function enrichContext(
         }
       : null
     if (context) sharedContexts.set(contextKey, context)
-    return { ...now, plexServer: server, context }
+    return context
   } catch {
-    return { ...now, plexServer: server, context: null }
+    return null
   }
 }
 
-/** The `{now, set}` snapshot every `now` frame carries (live push and on-connect replay). */
-const nowPayload = (set?: string | null) => ({
-  now: lastNow(),
-  set:
-    set === undefined
-      ? mqttc.lastState()?.set || null
-      : set,
-})
+/** The tile each QueuePilot TV item on screen belongs to, by server and rating key. */
+const nativeContexts = new Map<string, PlayingContext>()
+const nativeContextKey = ({ now }: NativeNow): string =>
+  `${now.plexServer || ""}:${now.ratingKey}`
+
+/** Looks up a playing QueuePilot TV item's tile. True when it was not known before. */
+async function readNativeContext(
+  shown: NativeNow,
+): Promise<boolean> {
+  const { ratingKey, plexServer, state } = shown.now
+  const key = nativeContextKey(shown)
+  if (
+    !ratingKey ||
+    (state !== "playing" && state !== "paused") ||
+    nativeContexts.has(key)
+  )
+    return false
+  const context = plexServer
+    ? await sharedContext(
+        plexServer,
+        ratingKey,
+        shown.profileUuid,
+      )
+    : await plex.playingContext(ratingKey)
+  if (context) nativeContexts.set(key, context)
+  return context != null
+}
+
+const selectedPlayer = (): string =>
+  mqttc.lastState()?.deviceId || "shield"
+
+/**
+ * The `{now, set}` snapshot every `now` frame carries (live push and on-connect replay), and
+ * `/api/now` answers. A QueuePilot TV sitting on the selected player comes first: its own events
+ * say what is on that TV, and its queue is its session's, not the one Plex last started.
+ */
+export const nowSnapshot = (
+  set?: string | null,
+): { now: NowPlaying | null; set: string | null } => {
+  const shown = nativeNow(selectedPlayer())
+  if (shown)
+    return {
+      now: {
+        ...shown.now,
+        context:
+          nativeContexts.get(nativeContextKey(shown)) ??
+          null,
+      },
+      set: shown.set,
+    }
+  return {
+    now: lastNow(),
+    set:
+      set === undefined
+        ? mqttc.lastState()?.set || null
+        : set,
+  }
+}
 
 /** `GET /api/events` — mounted under the `/api` sub-app. */
 export function sseRoutes(): Hono {
@@ -225,7 +296,7 @@ export function sseRoutes(): Hono {
         // Express version was, so a change landing mid-handshake is not missed.
         await stream.writeSSE({
           event: "now",
-          data: JSON.stringify(nowPayload()),
+          data: JSON.stringify(nowSnapshot()),
         })
 
         // Hold the response open until the client goes away. Without this the handler returns,
@@ -317,13 +388,46 @@ export function startLiveUpdates(): void {
     broadcast("state", state || {})
     // The active-queue badge keys off state.set, so a new session must repaint it even when
     // the Plex-side payload hasn't changed yet.
-    broadcast("now", nowPayload(state?.set || null))
+    broadcast("now", nowSnapshot(state?.set || null))
   })
+
+  // A QueuePilot TV sitting pushes from its own events. It is sent at once, then again when Plex
+  // names the tile the item belongs to.
+  onNativeNow((playerId) => {
+    if (playerId !== selectedPlayer()) return
+    broadcast("now", nowSnapshot())
+    const shown = nativeNow(playerId)
+    if (shown)
+      void readNativeContext(shown).then(
+        (isNew) => {
+          if (isNew) broadcast("now", nowSnapshot())
+        },
+        () => {
+          /* The bar needs no tile. The next event asks again. */
+        },
+      )
+  })
+  // The last Plex observation per player. Only a CHANGE to playing says that Plex took the TV:
+  // Plex is still reported as playing for a moment after a card start hands the TV over.
+  let plexSeen: {
+    playerId: string
+    isPlaying: boolean
+  } | null = null
 
   // Live playback pushes the same way — every state/attribute change on the Shield's
   // media_player, so the highlight follows the queue as it auto-advances.
   mqttc.onNowPlaying(async (now: NowPlaying | null) => {
     const revision = ++nowRevision
+    const playerId = selectedPlayer()
+    const isPlaying =
+      now?.state === "playing" || now?.state === "buffering"
+    if (
+      isPlaying &&
+      plexSeen?.playerId === playerId &&
+      !plexSeen.isPlaying
+    )
+      plexBeganPlaying(playerId)
+    plexSeen = { playerId, isPlaying }
     if (SESSION.isPreparing) return
     const sittingId = SESSION.sittingId
     const deviceId = mqttc.lastState()?.deviceId || "shield"
@@ -359,6 +463,6 @@ export function startLiveUpdates(): void {
     } catch {
       /* cache is best-effort */
     }
-    if (isCurrent()) broadcast("now", nowPayload())
+    if (isCurrent()) broadcast("now", nowSnapshot())
   })
 }

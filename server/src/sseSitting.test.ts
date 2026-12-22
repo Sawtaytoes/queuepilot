@@ -48,9 +48,11 @@ vi.mock("./cache.js", () => ({
 }))
 vi.mock("./warm.js", () => ({ kick: vi.fn() }))
 
+import { observeNativeEvent } from "./nativeNowPlaying.js"
 import { SESSION } from "./session.js"
 import {
   lastNow,
+  nowSnapshot,
   startLiveUpdates,
   withContext,
 } from "./sse.js"
@@ -156,4 +158,63 @@ test("drops a context lookup and cached snapshot after sitting replacement", asy
   release(null)
   expect(await pending).toBeNull()
   expect(lastNow()).toBeNull()
+})
+test("a QueuePilot TV sitting is shown with its own queue and tile, until Plex begins to play there", async () => {
+  hooks.context.mockReset().mockResolvedValue({
+    ratingKey: "7",
+    type: "episode",
+    showRatingKey: "70",
+    collections: [],
+  })
+  const plexReports = async (state: string) =>
+    defined(hooks.now)({
+      deviceId: "test-player",
+      state,
+      ratingKey: "9",
+    })
+  const plan = {
+    playerId: "test-player",
+    setId: "tv-queue",
+    startedAt: 1,
+    items: [{ ratingKey: "7", title: "Item" }],
+    startedPositions: [],
+    hasMore: false,
+    profileUuid: null,
+  }
+  const report = (id: string, state: string) =>
+    observeNativeEvent(plan, {
+      id,
+      state,
+      index: 0,
+      positionMs: 0,
+      durationMs: 1,
+    })
+  // Plex still reports the item this start replaced.
+  await plexReports("playing")
+  report("one", "playing")
+  await plexReports("playing")
+  await vi.waitFor(() =>
+    expect(nowSnapshot()).toMatchObject({
+      set: "tv-queue",
+      now: {
+        app: "queuepilot-tv",
+        ratingKey: "7",
+        context: { showRatingKey: "70" },
+      },
+    }),
+  )
+  // A later start that is still preparing does not take a playing sitting off the bar.
+  SESSION.isPreparing = true
+  expect(nowSnapshot().set).toBe("tv-queue")
+  SESSION.isPreparing = false
+  report("two", "paused")
+  await plexReports("playing")
+  expect(nowSnapshot().set).toBe("tv-queue")
+  await plexReports("idle")
+  expect(nowSnapshot().set).toBe("tv-queue")
+  await plexReports("playing")
+  expect(nowSnapshot()).toMatchObject({
+    set: "sample",
+    now: { ratingKey: "9" },
+  })
 })

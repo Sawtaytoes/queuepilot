@@ -6,6 +6,10 @@ import {
   NativeLockError,
   setPin,
 } from "../nativeLock.js"
+import {
+  endNativeSitting,
+  showNativePinWait,
+} from "../nativeNowPlaying.js"
 import type { NativeStart } from "../nativeQueueDetail.js"
 import {
   avatarBytes,
@@ -34,6 +38,7 @@ import {
   claimStartTicket,
   plexOnlySetting,
   releaseStartTicket,
+  startOfTicket,
   startTicketRefusal,
   takeStartTicket,
 } from "../tvAppStart.js"
@@ -225,6 +230,7 @@ export function nativeTvRoutes(): Hono {
     (isRemoteStart: boolean) =>
     async (context: Context) => {
       let ticket: string | null = null
+      let sent: ReturnType<typeof startOfTicket> = null
       try {
         const body = await readBody(context),
           proof =
@@ -256,10 +262,15 @@ export function nativeTvRoutes(): Hono {
               409,
             )
           ticket = offered
+          sent = startOfTicket(offered)
         }
         const plan = await createNativePlan(
           setId,
-          { ...callerOf(context), proof },
+          {
+            ...callerOf(context),
+            proof,
+            ...(sent ? { playerId: sent.playerId } : {}),
+          },
           start,
           isRemoteStart,
           isRemoteStart
@@ -287,6 +298,15 @@ export function nativeTvRoutes(): Hono {
       } catch (error) {
         // A refusal (the TV PIN's 423 among them) leaves the ticket for the retry.
         if (ticket != null) releaseStartTicket(ticket)
+        // The web app shows the wait for the TV PIN. Any other refusal ends the start there.
+        if (sent) {
+          if (
+            error instanceof NativeLockError &&
+            error.status === 423
+          )
+            showNativePinWait(sent, sent.expiresAt)
+          else endNativeSitting(sent)
+        }
         if (error instanceof StartWithheldError)
           return context.json({ error: error.message }, 409)
         const { body, status } = refusal(

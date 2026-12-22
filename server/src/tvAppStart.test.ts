@@ -120,6 +120,10 @@ import { join } from "node:path"
 import { withDevice } from "./deviceScope.js"
 import { loadSets } from "./engine/routing.js"
 import {
+  _resetNativeNow,
+  nativeNow,
+} from "./nativeNowPlaying.js"
+import {
   claimStartTicket,
   hasStartTicket,
   issueStartTicket,
@@ -987,6 +991,29 @@ describe("startInTvApp", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+  test("the web app shows a start on its own player from the dispatch, and drops one that failed", async () => {
+    _resetNativeNow()
+    const tvTwo = {
+      id: "tv-two",
+      mode: "client",
+      adbTarget: "192.0.2.31:5555",
+    } as Device
+    expect(
+      await withDevice(tvTwo, () =>
+        startInTvApp("holiday"),
+      ),
+    ).toEqual({ ok: true })
+    expect(nativeNow("tv-two")).toMatchObject({
+      set: "holiday",
+      now: { state: "starting", deviceId: "tv-two" },
+    })
+    expect(nativeNow(null)).toBeNull()
+    ctl.startOutput = null
+    await startInTvApp("holiday")
+    expect(nativeNow(null)).toBeNull()
+    expect(nativeNow("tv-two")).not.toBeNull()
+    _resetNativeNow()
   })
   test("reports an intent Android refused", async () => {
     ctl.startOutput =

@@ -29,7 +29,7 @@
 import { randomUUID } from "node:crypto"
 import * as adb from "./adb.js"
 import { pauseAdbLock, withAdbLock } from "./adbLock.js"
-import { adbTarget } from "./deviceScope.js"
+import { adbTarget, scopedDevice } from "./deviceScope.js"
 import {
   ADB_ENABLED,
   PLAYBACK_MODE,
@@ -39,6 +39,11 @@ import {
   authorizeQueue,
   profileKeyOf,
 } from "./nativeAccess.js"
+import {
+  endNativeSitting,
+  type NativeSittingRef,
+  showNativeStart,
+} from "./nativeNowPlaying.js"
 import type * as plex from "./plex.js"
 import { providerIdForSet } from "./providers/blocks.js"
 import { providerFor } from "./providers/index.js"
@@ -82,6 +87,10 @@ const startTickets = new Map<
   string,
   {
     setName: string
+    // The registry id of the player the start goes to (null: the default one), and when it was
+    // sent: what the web app's Now playing bar shows the start as.
+    playerId: string | null
+    issuedAt: number
     expiresAt: number
     // A request holds it now.
     isClaimed: boolean
@@ -114,6 +123,8 @@ export function issueStartTicket(
   const ticket = randomUUID()
   startTickets.set(ticket, {
     setName,
+    playerId: scopedDevice()?.id ?? null,
+    issuedAt: now,
     expiresAt: now + START_TICKET_MS,
     isClaimed: false,
     hasReachedTv: false,
@@ -173,6 +184,21 @@ function isStoppedSince(
     (target != null &&
       (lastStops.get(shieldOf(target)) ?? 0) > mark)
   )
+}
+
+/** The start behind `ticket`, as the Now playing bar names it, or null once the ticket is gone. */
+export function startOfTicket(
+  ticket: string,
+): (NativeSittingRef & { expiresAt: number }) | null {
+  const pending = startTickets.get(ticket)
+  return pending
+    ? {
+        playerId: pending.playerId,
+        setId: pending.setName,
+        startedAt: pending.issuedAt,
+        expiresAt: pending.expiresAt,
+      }
+    : null
 }
 
 /** Whether this server sent `ticket` for `setName`, and it has not expired or been used. */
@@ -543,6 +569,35 @@ async function startInTvAppLocked(
   ]
   // A failed command is logged; the ticket stays usable for ten minutes, so the log never shows it.
   onPlaybackChange?.()
+  // The web app shows the start, with its Stop, from here: the TV can ask for the TV PIN before
+  // it is seen in front. A start that fails takes itself out of the bar again.
+  const start = startOfTicket(ticket)
+  if (start) showNativeStart(start)
+  const result = await sendStart(ticket, command, {
+    isStopped,
+    isCancelledOrStopped,
+    stoppedResult,
+  })
+  if (!result.ok && start) endNativeSitting(start)
+  return result
+}
+
+/** Sends the intent and waits until QueuePilot TV is in front, or the start ends another way. */
+async function sendStart(
+  ticket: string,
+  command: (shownTicket: string) => string[],
+  {
+    isStopped,
+    isCancelledOrStopped,
+    stoppedResult,
+  }: {
+    isStopped: () => boolean
+    isCancelledOrStopped: () => boolean
+    // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
+    stoppedResult: () => { ok: boolean; error: string }
+  },
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- matches the device-command result shape used across adb.ts
+): Promise<{ ok: boolean; error?: string }> {
   const out = await adb.run(
     command(ticket),
     null,

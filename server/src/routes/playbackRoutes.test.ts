@@ -46,6 +46,11 @@ vi.mock("../tvAppStart.js", async () => {
 
 import { invalidateDeviceOperations } from "../deviceScope.js"
 import * as mqttc from "../mqttc.js"
+import {
+  _resetNativeNow,
+  nativeNow,
+  showNativeStart,
+} from "../nativeNowPlaying.js"
 import * as playback from "../playback.js"
 import * as tvAppStart from "../tvAppStart.js"
 import { playbackRoutes } from "./playbackRoutes.js"
@@ -60,6 +65,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   state.deviceId = "tv-two"
   state.set = "original-queue"
+  _resetNativeNow()
 })
 test("routes omitted control targets to the active sitting, including seek and power off", async () => {
   expect(
@@ -196,4 +202,32 @@ test("a Stop that names its player stops only the starts on that player", async 
   }
   // In that player's scope, where its own ADB endpoint is read.
   expect(state.stopScopes).toEqual(["tv-two", "tv-two"])
+})
+test("a QueuePilot TV sitting is what /now answers for its player, until Stop or Power Off", async () => {
+  for (const action of ["stop", "power_off"]) {
+    showNativeStart({
+      playerId: "tv-two",
+      setId: "family",
+      startedAt: Date.now(),
+    })
+    expect(
+      await (await playbackRoutes().request("/now")).json(),
+    ).toMatchObject({
+      now: { app: "queuepilot-tv", state: "starting" },
+      set: "family",
+    })
+    await request("/control", { action: "pause" })
+    expect(nativeNow("tv-two")).not.toBeNull()
+    // A sitting left behind Home has no player in front to stop, and still leaves the bar.
+    vi.mocked(playback.transport).mockResolvedValueOnce({
+      ok: false,
+      error: "nothing to stop",
+    })
+    await request("/control", { action, target: "tv-two" })
+    expect(nativeNow("tv-two")).toBeNull()
+    expect(
+      await (await playbackRoutes().request("/now")).json(),
+    ).toMatchObject({ now: null, set: "original-queue" })
+    _resetNativeNow()
+  }
 })

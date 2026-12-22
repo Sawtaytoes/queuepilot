@@ -54,6 +54,12 @@ import {
   unlock,
 } from "./nativeLock.js"
 import {
+  endNativeSitting,
+  observeNativeEvent,
+  playerIdOf,
+  showNativeStart,
+} from "./nativeNowPlaying.js"
+import {
   type NativeLanguages,
   nativeClient,
   nativeGrant,
@@ -122,6 +128,12 @@ export interface NativePlan {
   isRewatch?: boolean
   /** A rewatch sitting's TV (`X-QueuePilot-Device`), whose last film `lastRewatchPick` keeps. */
   rewatchDevice?: string
+  /**
+   * The registry id of the player this sitting is on, for the web app's Now playing bar, and the
+   * TV (`X-QueuePilot-Device`) that made it. Absent when the server cannot tell the player.
+   */
+  playerId?: string
+  installId?: string
   /** Epoch ms. Absent on a plan written before 2026-10-22; read `expiresAt - 24h` then. */
   createdAt?: number
   setId: string
@@ -234,6 +246,8 @@ export interface NativeCaller {
   deviceId?: string
   /** `X-QueuePilot-Unlock`. */
   unlockToken?: string
+  /** Not a header: the player the start's ticket was sent to (null: the default one). */
+  playerId?: string | null
 }
 
 /** Verify the caller as a household device. Throws (403) for anybody outside the Plex Home. */
@@ -248,7 +262,55 @@ export async function nativeDevice(
     ),
     deviceId: nativeCaller.deviceId ?? "",
     unlockToken: nativeCaller.unlockToken ?? "",
+    ...(nativeCaller.playerId === undefined
+      ? {}
+      : { playerId: nativeCaller.playerId }),
   }
+}
+
+/**
+ * The player a TV install is, learned from the last start this server sent it: its ticket names
+ * the player, and the TV answers with its own install id. A sitting the person starts on the TV
+ * itself is then shown for the same player. Read from the saved sessions once per install.
+ */
+const playerOfInstall = new Map<string, string | null>()
+function playerFor(
+  device: NativeDevice | null,
+  previous: NativePlan | undefined,
+): string | undefined {
+  if (!device) return previous?.playerId
+  const installId = device.deviceId
+  if (device.playerId !== undefined) {
+    const playerId = playerIdOf(device.playerId)
+    if (installId) playerOfInstall.set(installId, playerId)
+    return playerId
+  }
+  if (!installId) return undefined
+  if (!playerOfInstall.has(installId))
+    playerOfInstall.set(
+      installId,
+      prepareChecked<{ player: string }>(
+        bookOfRecord(),
+        "SELECT json_extract(data,'$.playerId') AS player FROM native_tv_sessions WHERE json_extract(data,'$.installId')=:install AND json_extract(data,'$.playerId') IS NOT NULL ORDER BY json_extract(data,'$.createdAt') DESC LIMIT 1",
+      ).get({ install: installId })?.player ?? null,
+    )
+  return playerOfInstall.get(installId) ?? undefined
+}
+/** Tests only: a restarted server remembers no install. */
+export function _resetPlayerOfInstall(): void {
+  playerOfInstall.clear()
+}
+
+/** A plan as the Now playing bar names it, or null when its player is unknown. */
+function sittingOf(plan: NativePlan) {
+  return plan.playerId == null
+    ? null
+    : {
+        playerId: plan.playerId,
+        setId: plan.setId,
+        startedAt:
+          plan.createdAt ?? plan.expiresAt - 24 * 3600_000,
+      }
 }
 
 /** `POST /api/native/unlock`: trade the household TV PIN for an unlock on this device. */
@@ -897,9 +959,13 @@ async function planForQueue(
             : Number(md.viewOffset) || 0),
     })
   }
+  const playerId = playerFor(device, previous)
+  const installId = device?.deviceId || previous?.installId
   const plan: NativePlan = {
     id: randomUUID(),
     setId,
+    ...(playerId ? { playerId } : {}),
+    ...(playerId && installId ? { installId } : {}),
     profileName,
     profileUuid: profile.uuid,
     expiresAt: Date.now() + 24 * 3600000,
@@ -976,6 +1042,8 @@ async function planForQueue(
     data: JSON.stringify(plan),
   })
   grants.set(plan.id, { proof: credential, servers })
+  const sitting = sittingOf(plan)
+  if (sitting) showNativeStart(sitting, plan.profileUuid)
   return {
     ...plan,
     ...SESSION_REFUSAL_SUPPORT,
@@ -1102,6 +1170,28 @@ export async function nativeEvent(
         }
       validateNativeEvent(plan, event)
       const item = defined(plan.items[event.index])
+      const sitting = sittingOf(plan)
+      if (sitting)
+        observeNativeEvent(
+          {
+            ...sitting,
+            items: plan.items.map((planItem) => ({
+              ratingKey: String(planItem.ratingKey),
+              // A home item names no server, as its queue tile does.
+              plexServer:
+                planItem.plexServer === plan.homeServerId
+                  ? null
+                  : (planItem.plexServer ?? null),
+              title: planItem.title ?? null,
+              show: planItem.show ?? null,
+              durationMs: Number(planItem.duration) || null,
+            })),
+            startedPositions: plan.startedPositions,
+            hasMore: plan.refill,
+            profileUuid: plan.profileUuid,
+          },
+          event,
+        )
       // Remembered before any Plex call, so the film counts as playing whatever Plex answers;
       // the item that reports playing, so a film skipped before it played never counts; and
       // only at its first report, so a retried report never replaces a newer sitting's film.
@@ -1417,7 +1507,14 @@ export async function continueNativePlan(
   const previous = readNativePlan(id, key)
   if (previous.cursor !== previous.items.length)
     throw new Error("The current lineup has not finished")
-  if (!previous.refill) return { complete: true }
+  // Nothing follows the last item: the web app stops showing this sitting.
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- a field of the app's HTTP JSON
+  const complete = (): { complete: true } => {
+    const sitting = sittingOf(previous)
+    if (sitting) endNativeSitting(sitting)
+    return { complete: true }
+  }
+  if (!previous.refill) return complete()
   try {
     // The session key is the authorization; the queue is resolved again, so the refill plays
     // as whatever profile the queue is configured for now.
@@ -1431,7 +1528,7 @@ export async function continueNativePlan(
       error instanceof Error &&
       /nothing left|no new eligible/i.test(error.message)
     )
-      return { complete: true }
+      return complete()
     throw error
   }
 }

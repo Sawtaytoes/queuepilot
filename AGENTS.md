@@ -1682,6 +1682,8 @@ server/node_modules/.bin/tsx e2e/board-game-transport-parity-test.ts  # both boa
 server/node_modules/.bin/tsx e2e/board-game-sync-mqtt-test.ts  # the nightly's MQTT topic contract
 server/node_modules/.bin/tsx e2e/nfc-wire-contract-test.ts  # the cards' set ids, over a real broker
 PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
+  server/node_modules/.bin/tsx e2e/native-now-playing-test.ts  # the Now playing bar for a QueuePilot TV sitting on a second player
+PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
   server/node_modules/.bin/tsx e2e/tonight-preset-test.ts  # a preset card lands on the result card
 ```
 

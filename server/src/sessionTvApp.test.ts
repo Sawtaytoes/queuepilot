@@ -16,6 +16,11 @@ import {
   keptLineupSeed,
   lineupSeed,
 } from "./nativeLineup.js"
+import {
+  _resetNativeNow,
+  nativeNow,
+  showNativeStart,
+} from "./nativeNowPlaying.js"
 import * as playback from "./playback.js"
 import * as resume from "./resume.js"
 import * as section from "./section.js"
@@ -841,4 +846,28 @@ test("a Plex start with no lineup shown draws as it always did", async () => {
   expect(keptLineupSeed("holiday")).not.toBeNull()
   vi.useRealTimers()
   random.mockRestore()
+})
+
+test("a sitting QueuePilot TV shows leaves the bar only when a start changes playback", async () => {
+  _resetNativeNow()
+  const show = () =>
+    showNativeStart({
+      playerId: null,
+      setId: "earlier",
+      startedAt: Date.now(),
+    })
+  show()
+  // Fails while it still prepares: the TV plays on.
+  ctl.isIntentSent = false
+  ctl.started = { ok: false, error: "cannot reach the TV" }
+  await startSession({ set: "holiday" })
+  expect(nativeNow(null)?.set).toBe("earlier")
+  // Plex comes to the front: the TV app keeps the sitting, paused behind it.
+  ctl.route = { app: "plex", reason: "test" }
+  await expect(
+    startSession({ set: "holiday" }),
+  ).rejects.toThrow("the Plex path was taken")
+  expect(ctl.plexOpened).toBe(1)
+  expect(nativeNow(null)).toBeNull()
+  _resetNativeNow()
 })

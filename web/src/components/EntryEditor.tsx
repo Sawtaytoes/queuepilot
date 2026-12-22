@@ -6,7 +6,10 @@ import {
   leadWindowLabel,
   normalizeAddAs,
 } from "../lib/kind"
-import { isPlayingItem } from "../lib/nowPlaying"
+import {
+  isOnQueuePilotTv,
+  isPlayingItem,
+} from "../lib/nowPlaying"
 import {
   runtimeMs,
   sectionOf,
@@ -182,7 +185,9 @@ export function EntryEditor({
     item.type === "movie"
       ? item.ratingKey
       : item.nextEp?.ratingKey
-  const isCurrentPlexItem = isPlayingItem(now, item)
+  // QueuePilot TV reports its own plays, so only a Plex play can be adopted.
+  const isCurrentPlexItem =
+    !isOnQueuePilotTv(now) && isPlayingItem(now, item)
 
   return (
     <Modal
