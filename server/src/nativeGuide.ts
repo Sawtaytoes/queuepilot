@@ -143,8 +143,8 @@ const entriesOf = (
  *   the sitting: the restart clears the done flags and the queue's own ledger
  *   (`exhaustion.ts`), so a queue-owned item this sitting does not play comes back. A Plex
  *   history entry stays watched in Plex, so it does not. An entry that did not resolve is not
- *   done, so it holds the restart back. So does a shadowed queue-owned entry: the item plays
- *   from the other entry, so its own ledger still owes it.
+ *   done, so it holds the restart back. So does a queue-owned entry when its item plays from
+ *   another entry, because its own ledger still owes it.
  */
 async function hasMoreAfter(
   access: QueueAccess,
@@ -188,15 +188,16 @@ async function hasMoreAfter(
   const entries = resolve.loadEntries(setId)
   // An entry that did not resolve is not done, and it holds the restart back (`isExhausted`).
   const isRestarting =
-    Boolean(cfg.restart_when_exhausted) &&
-    unresolved === 0 &&
-    !entries.some(
-      (desc) =>
-        desc.key != null &&
-        shadowed.has(desc.key) &&
-        isQueueOwned(desc),
-    )
+    Boolean(cfg.restart_when_exhausted) && unresolved === 0
   let isReplayedAfterRestart = false
+  // A queue-owned entry whose unwatched item plays from ANOTHER entry: its ledger still owes the
+  // item after this sitting, so it is not done and no round starts.
+  let isRestartHeld = false
+  const playsFrom = new Set(
+    lineup.map(
+      (item) => `${namedEntryOf(item)}\n${itemKey(item)}`,
+    ),
+  )
   for (const desc of entries) {
     if (!desc.key) continue
     if (!listed.has(desc.key)) {
@@ -217,8 +218,15 @@ async function hasMoreAfter(
       isRestarting &&
       entry.watchHistory === "queue" &&
       entry.items.some((item) => !shown.has(itemKey(item)))
+    isRestartHeld ||=
+      entry.watchHistory === "queue" &&
+      entry.items.some(
+        (item) =>
+          item.state !== "watched" &&
+          !playsFrom.has(`${desc.key}\n${itemKey(item)}`),
+      )
   }
-  return isReplayedAfterRestart
+  return isReplayedAfterRestart && !isRestartHeld
 }
 
 /** The row's items: the lineup in play order, with the facts one metadata read gives. */

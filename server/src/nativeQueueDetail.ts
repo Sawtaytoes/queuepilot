@@ -975,10 +975,17 @@ export function spliceStart(
   //   * this entry's own copies go, whatever window the engine stamped on them;
   //   * another entry's copy goes when it is the same playable item. Its own window makes it a
   //     different item, and that one still plays.
-  const left = [...picked, ...entry.items.slice(0, index)]
-  const taken = new Set(left.map(itemKey))
+  // An earlier item this entry has WATCHED is not waiting for anything, so another entry that
+  // replays it (a shuffled one, or one with its own ledger) keeps its pick.
+  const earlier = entry.items.slice(0, index)
+  const taken = new Set(
+    [...picked, ...earlier].map(itemKey),
+  )
   const takenItems = new Set(
-    left.map((item) => playableIdentity(item)),
+    [
+      ...picked,
+      ...earlier.filter((item) => item.state !== "watched"),
+    ].map((item) => playableIdentity(item)),
   )
   return [
     ...picked,
