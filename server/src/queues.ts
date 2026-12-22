@@ -26,6 +26,8 @@ import {
   entryIdOf,
   hasSection,
   mintEntryId,
+  normalizeCollectionOrder,
+  normalizeStart,
   toEntryObject,
   toPositionMs,
 } from "./entryFormat.js"
@@ -146,6 +148,7 @@ export {
   hasSection,
   isLegacyScalarEntry,
   legacyEntryMessage,
+  normalizeStart,
   toEntryObject,
   toPositionMs,
 } from "./entryFormat.js"
@@ -1223,61 +1226,6 @@ export async function setBatchStop(
     : { ok: false }
 }
 
-// Normalize a manual START point off the wire. A SHOW start is {season, episode}; a
-// COLLECTION start also names the member to begin at — `series` is that member's ratingKey
-// (a hand-written YAML entry may name it by title instead), and season/episode are optional
-// (a movie member has neither). A start may also name a POSITION inside the unit it picked,
-// and a MOVIE SECTION is a position ALONE — no series, no episode, because a film has neither
-// (decision `2026-09-01-a-start-point-carries-a-position-and-end-is-its-mirror`).
-//
-// ⚠️ That last clause is why the "no start" test reads all THREE fields. It used to read two
-// (`!hasSeries && src.episode == null`), which was right while a start could only pick a unit
-// and would have discarded every film section silently — the position arrived, the guard saw
-// no series and no episode, and the whole start came back null with nothing logged.
-// `e2e/yaml-roundtrip-test.ts` pins the movie case for exactly that reason.
-//
-// Sparse throughout: an absent, blank, negative or non-numeric value drops its own key, and a
-// start left with none of the three is null rather than an empty mapping.
-export function normalizeStart(
-  start: unknown,
-): Start | null {
-  if (!start || typeof start !== "object") return null
-  const src = start as {
-    series?: unknown
-    season?: unknown
-    episode?: unknown
-    position_ms?: unknown
-    history?: unknown
-  }
-  const hasSeries =
-    src.series != null && String(src.series).trim() !== ""
-  const positionMs = toPositionMs(src.position_ms)
-  if (
-    !hasSeries &&
-    src.episode == null &&
-    positionMs == null
-  )
-    return null
-  const normalized: Start = {}
-  if (hasSeries)
-    normalized.series = String(src.series).trim()
-  if (src.episode != null) {
-    normalized.season = Math.max(
-      1,
-      parseInt(String(src.season), 10) || 1,
-    )
-    normalized.episode = Math.max(
-      1,
-      parseInt(String(src.episode), 10) || 1,
-    )
-  }
-  if (positionMs != null)
-    normalized.position_ms = positionMs
-  if (src.history === "queue" || src.history === "provider")
-    normalized.history = src.history
-  return normalized
-}
-
 // Normalize an END point off the wire — where the first played unit STOPS. `start`'s mirror,
 // and deliberately a mapping with one key rather than a bare number, so that a later "stop
 // after season 2 episode 6" is an addition here instead of a second key on the entry.
@@ -1460,16 +1408,7 @@ export async function setCollectionOrder(
   // eslint-disable-next-line @typescript-eslint/naming-convention -- a field of the app's HTTP JSON
   | { ok: false }
 > {
-  const order = Array.isArray(value)
-    ? [
-        ...new Set(
-          value
-            .map(String)
-            .map((member) => member.trim())
-            .filter(Boolean),
-        ),
-      ]
-    : []
+  const order = normalizeCollectionOrder(value)
   const isOk = await rewriteEntry(setName, key, (split) => {
     if (order.length) split.extras.collection_order = order
     else delete split.extras.collection_order

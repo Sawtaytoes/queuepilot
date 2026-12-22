@@ -59,13 +59,21 @@ const leaves = (showRk: string, showTitle: string) =>
     duration: 1_400_000,
   }))
 
+/** Episodes the profile has watched, for the one case that needs some. */
+let watchedKeys: string[] = []
+
 const fakeClient = {
   async accountToken() {
     return null
   },
   async container(path: string) {
     if (path.startsWith("/status/sessions/history/all"))
-      return { Metadata: [], totalSize: 0 }
+      return {
+        Metadata: watchedKeys.map((ratingKey) => ({
+          ratingKey,
+        })),
+        totalSize: watchedKeys.length,
+      }
     if (
       path.startsWith(
         `/library/sections/${SECTION}/collections`,
@@ -94,6 +102,18 @@ const fakeClient = {
       )
     )
       return { Metadata: SHOWS }
+    // A member that names its show by title alone is found by this search.
+    const search = new RegExp(
+      `^/library/sections/${SECTION}/all\\?title=([^&]+)`,
+    ).exec(path)
+    if (search)
+      return {
+        Metadata: SHOWS.filter(
+          (show) =>
+            show.title ===
+            decodeURIComponent(search[1] ?? ""),
+        ),
+      }
     // A SPLIT child is resolved as a plain show member, which asks Plex what the ratingKey
     // IS before reading its leaves — the collection branch never takes this path.
     const meta = /^\/library\/metadata\/(\d+)$/.exec(path)
@@ -262,6 +282,111 @@ check(
   split.length,
   new Set(keys(split)).size,
 )
+
+// --- a start point ------------------------------------------------------------ //
+// Both modes read a collection's start the same way: the shows before the named one stay out,
+// and the named one begins at the episode.
+const START = { series: "601", season: 1, episode: 2 }
+const started = (collectionMembers: string) =>
+  channelBuckets(
+    fakeClient,
+    {
+      ...cfgFor(collectionMembers),
+      members: [{ collection: COLLECTION, start: START }],
+    },
+    binding,
+  )
+const playable = (bs: Bucket[]) =>
+  bs
+    .flatMap((bucket) =>
+      bucket.episodes.map((episode) => episode.title),
+    )
+    .filter((title) => title?.startsWith("Batman"))
+for (const mode of ["whole", "split"])
+  check(
+    `${mode}: a collection's start skips what is before it`,
+    playable(await started(mode)),
+    ["Batman Beyond E2", "Batman Beyond E3"],
+  )
+
+// The custom order decides what "before" means.
+check(
+  "split: the start follows the collection's own order",
+  playable(
+    await channelBuckets(
+      fakeClient,
+      {
+        ...cfgFor("split"),
+        members: [
+          {
+            collection: COLLECTION,
+            collection_order: ["601", "600"],
+            start: { series: "600" },
+          },
+        ],
+      },
+      binding,
+    ),
+  ),
+  [
+    "Batman: The Animated Series E1",
+    "Batman: The Animated Series E2",
+    "Batman: The Animated Series E3",
+  ],
+)
+
+// A show member that is also in the rule pool, played from its start to the end. Its member
+// bucket is empty, and the rule pool must not offer the episode the start skipped.
+watchedKeys = ["6022", "6023"]
+for (const [how, member] of [
+  ["by its key", { ratingKey: "602" }],
+  // An old list can name a show by its title alone, and only the lookup knows its key.
+  ["by its title alone", { title: "Beast Wars" }],
+] as const)
+  check(
+    `a finished member named ${how} does not come back for the episodes before its start`,
+    titles(
+      await channelBuckets(
+        fakeClient,
+        {
+          ...cfgFor(),
+          members: [
+            { ...member, start: { season: 1, episode: 2 } },
+          ],
+        },
+        binding,
+      ),
+    ),
+    ["Batman Beyond", "Batman: The Animated Series"],
+  )
+
+// A hand-written start that names no episode skips nothing, so the show's own entry in the
+// queue's `starts` map still decides. A show that repeats when it is finished shows which won.
+watchedKeys = ["6021", "6022", "6023"]
+check(
+  "a member's start without an episode leaves the queue's own start in place",
+  (
+    await channelBuckets(
+      fakeClient,
+      {
+        ...cfgFor(),
+        members: [
+          {
+            ratingKey: "602",
+            start: { position_ms: 60000 },
+          },
+        ],
+        on_complete: "restart",
+        starts: { "602": { season: 1, episode: 3 } },
+      },
+      binding,
+    )
+  )
+    .find((bucket) => bucket.ratingKey === "602")
+    ?.episodes.map((episode) => episode.title),
+  ["Beast Wars E3"],
+)
+watchedKeys = []
 
 // --- no members at all -------------------------------------------------------- //
 // The cover must not reach a pool that named no collection: the rule pool is untouched.

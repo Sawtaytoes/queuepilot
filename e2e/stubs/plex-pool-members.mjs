@@ -41,6 +41,11 @@ const leaves = (rk) =>
     duration: 1_420_011,
   }))
 
+/** The one collection, and its items in Plex's own order. */
+export const COLLECTION = "Placeholder Collection"
+const COLLECTION_RK = "900"
+const COLLECTION_ITEMS = ["701", "702"]
+
 /** Rule-based queues with no profile binding, so nothing asks plex.tv for a token. */
 export const SETS_YAML = `sets:
   - id: pool
@@ -84,6 +89,21 @@ export function startStubPlex(port) {
           { key: "5", type: "show", title: "Shows" },
         ],
       })
+
+    if (url.pathname === "/library/sections/5/collections")
+      return send([
+        {
+          ratingKey: COLLECTION_RK,
+          title: COLLECTION,
+          type: "collection",
+        },
+      ])
+
+    if (
+      url.pathname ===
+      `/library/collections/${COLLECTION_RK}/children`
+    )
+      return send(COLLECTION_ITEMS.map(showNode))
 
     if (url.pathname === "/library/sections/5/all") {
       const want = String(

@@ -21,12 +21,15 @@ import type {
   PlexClient,
   PlexMetadata,
   PoolItem,
+  Start,
 } from "../types.js"
 import type { EntryDescriptor } from "./resolve.js"
 import {
   describe,
+  orderCollectionChildren,
   resolveMember,
   resolveQueueEntry,
+  startMemberIndex,
 } from "./resolve.js"
 import { setSections } from "./routing.js"
 import {
@@ -244,26 +247,58 @@ export async function memberBuckets(
   cfg: RotationCfg,
   binding: EngineBinding,
 ): Promise<Bucket[]> {
+  return (await resolveMembers(client, cfg, binding))
+    .buckets
+}
+
+/**
+ * The member buckets, and the start of every member that resolved to a show.
+ *
+ * `starts` holds a member that played to its end too, which has no bucket. It is keyed by the
+ * RESOLVED ratingKey, because a member may name its show by title alone.
+ */
+async function resolveMembers(
+  client: PlexClient,
+  cfg: RotationCfg,
+  binding: EngineBinding,
+): Promise<{
+  buckets: Bucket[]
+  starts: Record<string, Start>
+}> {
   const tok = await client.accountToken(binding.user_uuid)
   const watched = await watchedAll(client, binding)
   const isSplitting = isSplittingCollections(cfg)
   const buckets: Bucket[] = []
+  const starts: Record<string, Start> = {}
   for (const desc of memberDescs(cfg)) {
     // SPLIT: the collection stops being a member and its children become members instead —
     // one bucket each, resolved exactly as a hand-added show member would be, so each one
     // rotates on its own. `weight` rides down to every child: it was the collection's share
     // of a round, and after the split each child asks for that share.
+    //
+    // The collection's START means what it means on a whole collection (resolve.ts
+    // collectionItems): the children before the named one stay out, and the named one begins
+    // at the season and episode.
     if (desc.collection && isSplitting) {
-      for (const child of await collectionChildrenOf(
-        client,
-        cfg,
-        desc.collection,
-        tok,
-      )) {
+      const children = orderCollectionChildren(
+        await collectionChildrenOf(
+          client,
+          cfg,
+          desc.collection,
+          tok,
+        ),
+        desc.collectionOrder,
+      )
+      const floorAt = startMemberIndex(children, desc.start)
+      for (const [index, child] of children.entries()) {
+        if (index < floorAt) continue
         const childDesc = describe({
           ratingKey: String(child.ratingKey),
           title: child.title,
           weight: desc.weight,
+          ...(index === floorAt
+            ? { start: desc.start }
+            : {}),
         })
         const res = await resolveMember(
           client,
@@ -290,6 +325,14 @@ export async function memberBuckets(
       watched,
       tok,
     )
+    // Only a start that names an episode is a floor for a show. Any other would replace the
+    // channel's own `starts` entry with one that skips nothing.
+    if (
+      !desc.collection &&
+      res?.ratingKey &&
+      desc.start?.episode != null
+    )
+      starts[String(res.ratingKey)] = desc.start
     if (!res?.items.length) continue
     buckets.push({
       show: res.title,
@@ -303,7 +346,7 @@ export async function memberBuckets(
       weight: res.weight,
     })
   }
-  return buckets
+  return { buckets, starts }
 }
 
 // A rotation channel's pool: the dynamic rule PLUS its explicit `members:` (additive includes —
@@ -315,14 +358,22 @@ export async function channelBuckets(
   binding: EngineBinding,
   rng: Rng | null = null,
 ): Promise<Bucket[]> {
-  const rule = await unwatchedBuckets(
+  if (!cfg.members?.length)
+    return unwatchedBuckets(client, cfg, binding, rng)
+  const { buckets: members, starts } = await resolveMembers(
     client,
     cfg,
     binding,
+  )
+  // A member that has played to its end contributes no bucket, so the dedupe below cannot see it
+  // and the rule pool offers the same show again. Without the member's own start as the floor,
+  // that is every unwatched episode BEFORE it, which is what the start was set to skip.
+  const rule = await unwatchedBuckets(
+    client,
+    { ...cfg, starts: { ...cfg.starts, ...starts } },
+    binding,
     rng,
   )
-  if (!cfg.members?.length) return rule
-  const members = await memberBuckets(client, cfg, binding)
   const seen = new Set(
     members.map((member) => String(member.ratingKey)),
   )

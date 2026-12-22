@@ -774,6 +774,9 @@ jobs:
           # in the pool as standalone shows too — it played them both ways at once, the
           # collection in order and the same shows again at random.
           "$TSX" e2e/collection-covers-its-shows-test.ts
+          # A start point set on a rule-based queue's member is saved, plays, and survives undo.
+          # The page offered the picker and the engine read the field, but the write dropped it.
+          "$TSX" e2e/member-start-test.ts
           # Movies Rules queues use the same manual-member control as Shows. The rewatch
           # branch must merge direct movie members into its candidate maps; otherwise the
           # editor saves a member that playback silently ignores.
