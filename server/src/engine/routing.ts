@@ -1,13 +1,11 @@
-// D2 of the Python → Node port: the `set:"auto"` ROUTING read-side. A faithful port of the
-// four pure-config functions in `queue_builder/config.py` — `binding_for` (:223),
-// `channel_for` (:240), `set_sections` (:438), `rewatch_sections` (:443) — plus the subset of
-// `_load_sets_yaml` normalization those four read. NO Plex, no MQTT: pure sets.yaml logic.
+// The read side of a set: its registry, the BINDING it plays under, and its sections. A
+// faithful port of three pure-config functions in `queue_builder/config.py` — `binding_for`
+// (:223), `set_sections` (:438), `rewatch_sections` (:443) — plus the subset of
+// `_load_sets_yaml` normalization those three read. NO Plex, no MQTT: pure sets.yaml logic.
 //
-// Gated: the preview endpoint consults this only when ENGINE=node (default `python`, see
-// env.js). It is dead-but-correct code behind the switch until D3 wires the selection engine
-// onto it. `e2e/binding-parity.mjs` diffs every function against the Python oracle
-// (`python -m queue_builder.cli route` + `… sections`) over `e2e/fixtures/routing.sets.yaml`,
-// and CI runs that gate — so a drift from Python is a red build, not a wrong play on the TV.
+// `e2e/binding-parity.ts` diffs all three against the Python oracle's recorded answers over
+// `e2e/fixtures/routing.sets.yaml`, and CI runs that gate — so a drift from Python is a red
+// build, not a wrong play on the TV.
 
 import { defined } from "../defined.js"
 import { SEC_MOVIES } from "../env.js"
@@ -18,7 +16,6 @@ import {
   inheritFilteredQueues,
   parentIdOf,
 } from "../filteredQueues.js"
-import { setForProfile } from "../profiles.js"
 import { store } from "../store/index.js"
 import type {
   EngineBinding,
@@ -224,7 +221,7 @@ export function loadSets(
     if (ent.source === "rotation") {
       // A channel carries a `profiles` list of per-profile bindings. Absent (every legacy
       // set) → synthesize ONE binding from the top-level fields. A "real" profiles[] array
-      // (≥1 dict) is what has_explicit_profiles gates channel_for on.
+      // (≥1 dict) is what has_explicit_profiles records.
       const raw = ent.profiles
       const isBinding = (profile: unknown): boolean =>
         Boolean(profile) &&
@@ -548,40 +545,6 @@ export function bindingFor(
   return defined(profiles[0]) // non-empty per the guard above
 }
 
-// Port of config.channel_for: route a set:"auto" scan to a function-channel id, or null to
-// fall back to PROFILE_SET_MAP. Only a channel that EXPLICITLY binds the profile qualifies
-// (has_explicit_profiles + exact plex_user match), is enabled and not superseded, and whose
-// rewatch-ness matches the request. First match in file order wins.
-//
-// After picks|rules, product kind alone cannot pick Movies vs shows for auto — both are
-// `rules`. Pass `wantRewatch` from isAutoRewatch({ kind, behavior }) instead. The `kind`
-// argument is kept for call-site compatibility but is ignored when `wantRewatch` is set.
-export function channelFor(
-  kind: string | null | undefined,
-  profileTitle: string | null | undefined,
-  reg: RoutingRegistry,
-  isRewatchWanted?: boolean,
-): string | null {
-  const isMovieKind =
-    isRewatchWanted !== undefined
-      ? isRewatchWanted
-      : kind === "movie" // legacy wire kind, one-release fallback
-  for (const sid of reg.order) {
-    // `!cfg` replaces the original `|| {}`: an id in `order` with no entry in `sets` failed the
-    // `source !== 'rotation'` test there and is skipped here — same walk, same result.
-    const cfg = reg.sets[sid]
-    if (cfg?.source !== "rotation" || !cfg.enabled) continue
-    if (!cfg.has_explicit_profiles || cfg.superseded_by)
-      continue
-    const isRewatch =
-      (cfg.behavior || cfg.mode) === "rewatch"
-    if (isRewatch !== isMovieKind) continue
-    for (const binding of cfg.profiles || [])
-      if (binding.plex_user === profileTitle) return sid
-  }
-  return null
-}
-
 /**
  * The section-bearing slice of a cfg. Looser than `RoutingSetCfg` on purpose: `setSections` is
  * also handed the built-in/ultra-legacy shapes, and both fields are read defensively.
@@ -631,21 +594,9 @@ export interface ForSetResult {
   rewatch_sections: number[]
 }
 
-/**
- * What `route()` hands the caller. Local for the same reason — and note the two section lists
- * are ABSENT (not null) on the three early-return paths, exactly as the JS returned them.
- */
-export interface RouteResult {
-  sid: string | null
-  via: string | null
-  binding: EngineBinding | null
-  set_sections?: number[]
-  rewatch_sections?: number[]
-}
-
 // The preview-endpoint consumer (D2 seam): the binding + section pools a KNOWN set resolves to
-// under a profile — what D3's selection engine will pool from. Distinct from route(), which
-// resolves an unknown set:"auto" scan. Returns null for an unknown / non-rotation id.
+// under a profile — what D3's selection engine will pool from. Returns null for an unknown /
+// non-rotation id.
 export function forSet(
   sid: string,
   profileTitle: string | null = "",
@@ -661,36 +612,6 @@ export function forSet(
       plex_user: binding.plex_user ?? null,
       account_id: binding.account_id ?? null,
     },
-    set_sections: setSections(cfg),
-    rewatch_sections: rewatchSections(cfg),
-  }
-}
-
-// Port of cli._route's decision: (card kind + profile title) → { sid, via, binding, sections }.
-// `via` is 'channel_for' when an explicit channel captured it, else 'PROFILE_SET_MAP' (the
-// legacy tier map), else null when nothing maps (an unbound profile still errors, as today).
-export function route(
-  kind: string | null | undefined,
-  profileTitle: string | null | undefined,
-  reg: RoutingRegistry | null = loadSets(),
-): RouteResult {
-  if (!reg) return { sid: null, via: null, binding: null }
-  let sid = channelFor(kind, profileTitle, reg)
-  let via = "channel_for"
-  if (sid == null) {
-    // Cast, not a guard: `setForProfile` is a plain map lookup, and a null/absent title has
-    // always simply missed it (returning null) rather than being special-cased here.
-    sid = setForProfile(profileTitle as string)
-    via = "PROFILE_SET_MAP"
-  }
-  if (sid == null)
-    return { sid: null, via: null, binding: null }
-  const cfg = reg.sets[sid]
-  if (!cfg) return { sid, via, binding: null } // PROFILE_SET_MAP named a set not in the registry
-  return {
-    sid,
-    via,
-    binding: bindingFor(cfg, profileTitle),
     set_sections: setSections(cfg),
     rewatch_sections: rewatchSections(cfg),
   }

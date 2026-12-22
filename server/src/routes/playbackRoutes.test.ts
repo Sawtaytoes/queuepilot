@@ -52,6 +52,7 @@ import {
   showNativeStart,
 } from "../nativeNowPlaying.js"
 import * as playback from "../playback.js"
+import * as sets from "../sets.js"
 import * as tvAppStart from "../tvAppStart.js"
 import { playbackRoutes } from "./playbackRoutes.js"
 
@@ -146,13 +147,43 @@ test("rejects unknown explicit start and control targets without changing a play
   expect(
     (
       await request("/play", {
-        set: "auto",
+        set: "original-queue",
         target: "missing",
       })
     ).status,
   ).toBe(400)
   expect(playback.transport).not.toHaveBeenCalled()
   expect(mqttc.play).not.toHaveBeenCalled()
+})
+
+test.each([
+  ["auto"],
+  [""],
+  [undefined],
+  // The body is untyped JSON.
+  [false],
+  [0],
+  [{}],
+  [["holiday"]],
+])(
+  "refuses a play that names no queue (%j) and publishes nothing",
+  async (set) => {
+    const response = await request("/play", { set })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining("names no queue"),
+    })
+    expect(mqttc.play).not.toHaveBeenCalled()
+  },
+)
+
+test("a play reads the queue id as the MQTT topic does, without the spaces around it", async () => {
+  const getSet = vi
+    .spyOn(sets, "getSet")
+    .mockResolvedValue(null)
+  await request("/play", { set: " holiday " })
+  expect(getSet).toHaveBeenCalledWith("holiday")
+  getSet.mockRestore()
 })
 
 test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause does not", async () => {

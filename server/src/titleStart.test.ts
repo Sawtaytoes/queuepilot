@@ -76,13 +76,14 @@ test("a payload without a title is not a title start", () => {
   expect(titleRequest({ set: "holiday" })).toBeNull()
 })
 
-test("a title is digits, as a string or a number", () => {
-  expect(titleRequest({ rating_key: "4821" })).toEqual({
-    ratingKey: "4821",
-  })
-  expect(titleRequest({ rating_key: 4821 })).toEqual({
-    ratingKey: "4821",
-  })
+test("a title is digits, as a string or a number, with the profile it plays as", () => {
+  for (const key of ["4821", 4821])
+    expect(
+      titleRequest({
+        rating_key: key,
+        profile: " Older Kids ",
+      }),
+    ).toEqual({ ratingKey: "4821", profile: "Older Kids" })
 })
 
 test.each([
@@ -95,7 +96,12 @@ test.each([
   -7,
   1.5,
 ])("a key that is not digits is refused: %j", (value) => {
-  expect(titleRequest({ rating_key: value })).toEqual({
+  expect(
+    titleRequest({
+      rating_key: value,
+      profile: "Older Kids",
+    }),
+  ).toEqual({
     error: "That start did not name a Plex title.",
   })
 })
@@ -103,15 +109,33 @@ test.each([
 test.each([
   { set: "holiday" },
   { set: "auto" },
-  { profile: "Older Kids" },
   { only: "entry" },
 ])("a title beside %j is refused", (beside) => {
   expect(
-    titleRequest({ rating_key: "7", ...beside }),
-  ).toHaveProperty("error")
+    titleRequest({
+      rating_key: "7",
+      profile: "Older Kids",
+      ...beside,
+    }),
+  ).toEqual({
+    error:
+      "That start named a title and a queue, so nothing was started.",
+  })
 })
 
-test("a movie resumes where the signed-in profile left it, read with that profile's token", async () => {
+test.each([{}, { profile: "" }, { profile: "  " }])(
+  "a title with no profile is refused: %j",
+  (profile) => {
+    expect(
+      titleRequest({ rating_key: "7", ...profile }),
+    ).toEqual({
+      error:
+        "That start named a title without a Plex profile, so nothing was started.",
+    })
+  },
+)
+
+test("a movie resumes where the named profile left it, read with that profile's token", async () => {
   ctl.rows["/library/metadata/5"] = [
     {
       ratingKey: "5",

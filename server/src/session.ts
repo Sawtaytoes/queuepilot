@@ -31,8 +31,9 @@ import {
 } from "./env.js"
 import { errMessage, isCancelled } from "./errors.js"
 import * as finished from "./finished.js"
-import { isAutoRewatch, wireKindForSet } from "./kind.js"
+import { wireKindForSet } from "./kind.js"
 import * as mqttc from "./mqttc.js"
+import { NO_QUEUE_NAMED, namedSet } from "./namedSet.js"
 import {
   keptLineupSeed,
   retireLineupSeed,
@@ -58,7 +59,11 @@ import {
   seasonReturnLabel,
 } from "./season.js"
 import * as section from "./section.js"
-import { titleLineup, titleRequest } from "./titleStart.js"
+import {
+  type TitleRequest,
+  titleLineup,
+  titleRequest,
+} from "./titleStart.js"
 import * as tvAppStart from "./tvAppStart.js"
 import type {
   CancelFlag,
@@ -355,64 +360,22 @@ async function startInQueuePilotTv(
   return { ok: true, playback, set: setName, count: 0 }
 }
 
-/** The profile Plex is signed in as on the player, read from it or from the server's log. */
-async function signedInProfile(
-  payload: SessionStartPayload,
-  cancel: CancelFlag,
-): Promise<string | null> {
-  _publishState({
-    awaiting: "profile",
-    ...SESSION.asDict(),
-  })
-  const active = await playback.currentAccount({
-    device:
-      typeof payload.target === "object"
-        ? payload.target
-        : null,
-    timeoutMs: 1_000,
-  })
-  return (
-    active?.title ??
-    (await profiles.waitForProfile({
-      cancel,
-      match: null,
-    }))
-  )
-}
-
-function refuseWithoutProfile(): SessionResult {
-  _publishState({
-    error:
-      "no profile is signed in on the Shield. Open Plex and pick one.",
-    ...SESSION.asDict(),
-  })
-  return { error: "no profile" }
-}
-
 /**
- * Start one title in Plex, as the profile signed in there (`titleStart.ts`).
+ * Start one title in Plex, as the profile the start names (`titleStart.ts`).
  *
  * Like a QueuePilot TV start, this keeps no sitting: no set, lineup, or playQueue. Advance and
  * top-up have nothing to extend, and the completion watcher has no queue to reconcile. It keeps
  * the player and the account, so the controls reach what is playing.
  */
 async function startOneTitle(
-  ratingKey: string,
-  payload: SessionStartPayload,
+  { ratingKey, profile }: TitleRequest,
+  device: Device | null,
   cancel: CancelFlag,
   isSuperseded: () => boolean,
   beginPlaybackChange: BeginPlaybackChange,
 ): Promise<SessionResult> {
-  await openPlex(cancel, beginPlaybackChange)
-  if (isSuperseded()) return { cancelled: true }
-  const profileTitle = await signedInProfile(
-    payload,
-    cancel,
-  )
-  if (isSuperseded()) return { cancelled: true }
-  if (!profileTitle) return refuseWithoutProfile()
-
-  const lineup = await titleLineup(ratingKey, profileTitle)
+  // Read before Plex comes forward: a title that cannot play leaves the screen alone.
+  const lineup = await titleLineup(ratingKey, profile)
   if (isSuperseded()) return { cancelled: true }
   if ("error" in lineup) {
     _publishState({
@@ -424,8 +387,10 @@ async function startOneTitle(
   const { label, items, offsetMs, userUuid, accountId } =
     lineup
   console.log(
-    `[session] title ${ratingKey}: playing ${items.length} item(s) as '${profileTitle}'`,
+    `[session] title ${ratingKey}: playing ${items.length} item(s) as '${profile}'`,
   )
+  await openPlex(cancel, beginPlaybackChange)
+  if (isSuperseded()) return { cancelled: true }
 
   const provider = providerFor("plex")
   const artifact = provider.materialize(items, {
@@ -433,7 +398,7 @@ async function startOneTitle(
     setName: null,
     setLabel: label,
     binding: {
-      plex_user: profileTitle,
+      plex_user: profile,
       account_id: accountId,
       user_uuid: userUuid,
       allowed_ratings: null,
@@ -442,25 +407,18 @@ async function startOneTitle(
       movie_excludes: [],
     },
   }) as ProviderArtifact
-  const device =
-    typeof payload.target === "object"
-      ? (payload.target ?? null)
-      : null
   // As for a queue: the push can go out with ADB off, so the old sitting ends before it.
   beginPlaybackChange()
+  // Always the driver, whatever `PLAYBACK_FSM` says: it is what gates and audits the profile.
   const result = await withCancellation(
     () => isCancelled(cancel),
     () =>
       provider.handoff(artifact, {
-        isFsmUsed: PLAYBACK_FSM,
+        isFsmUsed: true,
         device,
-        ...(PLAYBACK_FSM
-          ? {
-              requiredProfile: null,
-              cancel,
-              setLabel: label,
-            }
-          : {}),
+        requiredProfile: profile,
+        cancel,
+        setLabel: label,
       }),
   )
   if (isSuperseded()) return { cancelled: true }
@@ -474,11 +432,7 @@ async function startOneTitle(
     })
     return result
   }
-  Object.assign(SESSION, {
-    device,
-    profile: profileTitle,
-    userUuid,
-  })
+  Object.assign(SESSION, { device, profile, userUuid })
   _publishLastPlayed(lastPlayedFromItem(items[0]))
   _publishState({ playback: result, ...SESSION.asDict() })
   return {
@@ -493,96 +447,35 @@ async function startOneTitle(
  * Start a session from an MQTT/API payload.
  */
 async function startSessionOnDevice(
+  setId: string,
   payload: SessionStartPayload,
   cancel: CancelFlag,
   isSuperseded: () => boolean,
   beginPlaybackChange: BeginPlaybackChange,
 ): Promise<SessionResult> {
   if (isSuperseded()) return { cancelled: true }
-  // Before "auto", which is what a payload without a `set` means.
-  const title = titleRequest(payload)
-  if (title && "error" in title) {
-    _publishState({
-      error: title.error,
-      ...SESSION.asDict(),
-    })
-    return { error: "title" }
-  }
-  if (title)
-    return startOneTitle(
-      title.ratingKey,
-      payload,
-      cancel,
-      isSuperseded,
-      beginPlaybackChange,
-    )
-  let setName: string | null = payload.set || "auto"
+  const setName = setId
   const cardProfile = payload.profile || null
   // "Play THIS entry" — an entry key from the web grid's per-tile ▶, narrowing the lineup to
   // one member of a curated queue/channel. Everything else about the start is unchanged: the
   // same profile gate, the same device, the same resume/mark-done bookkeeping. A physical
   // card never sends it; it only ever arrives from the UI.
   const only = payload.only ? String(payload.only) : null
-  const isAuto =
-    setName === "auto" || setName === "" || setName == null
-  const isRewatchWanted = isAutoRewatch({
-    kind: payload.kind,
-    behavior: payload.behavior,
-    mode: payload.mode,
-  })
-  let profileTitle: string | null = null
-  let detectedProfile: string | null = null
-  // Plex comes forward before anything else on the auto path, which reads its signed-in
-  // profile. A named queue decides its app first (below): it may play in QueuePilot TV.
-  if (isAuto) {
-    await openPlex(cancel, beginPlaybackChange)
-    if (isSuperseded()) return { cancelled: true }
-  }
+  let profileTitle: string | null = cardProfile
 
   // NOTE (found, not fixed): `loadSets()` returns null for "keep the current sets" — the file
   // was absent, unreadable or empty — and this function has never handled that; it reads
   // `reg.sets` straight away and throws. `defined` keeps that throw rather than inventing
   // an error path that mqttd would then publish differently.
-  // Read here only on the auto path, after Plex came forward, as before. A named start reads it
-  // below, where a read that fails sends it the Plex way.
-  const reg = isAuto ? routing.loadSets() : null
-
-  if (isAuto) {
-    const title = await signedInProfile(payload, cancel)
-    if (isSuperseded()) return { cancelled: true }
-    if (!title) return refuseWithoutProfile()
-    profileTitle = detectedProfile = title
-    setName =
-      routing.channelFor(
-        payload.kind,
-        title,
-        defined(reg, "the sets registry"),
-        isRewatchWanted,
-      ) || profiles.setForProfile(title)
-    if (!setName) {
-      _publishState({
-        error: `profile '${title}' has no set mapped`,
-        ...SESSION.asDict(),
-      })
-      return { error: "no set" }
-    }
-    console.log(
-      `[session] '${title}' + auto(rewatch=${isRewatchWanted}) -> set '${setName}'`,
-    )
-  } else {
-    profileTitle = cardProfile
-  }
-
-  const queueName = setName
   // The queue's settings, its availability, and the profile it requires. Read again after Plex
   // comes forward on a named start that plays in Plex, since that waits on the Shield.
   const readQueue = (
-    registry: typeof reg,
+    registry: ReturnType<typeof routing.loadSets>,
   ):
     | { cfg: RoutingSetCfg; required: string | null }
     | { refused: SessionResult; message: string } => {
     const cfg = defined(registry, "the sets registry").sets[
-      queueName
+      setName
     ]
     // AVAILABLE, which is `enabled` AND in season — one predicate, shared with the five other
     // places that used to ask `cfg.enabled === false` on its own. The season half is evaluated
@@ -597,8 +490,8 @@ async function startSessionOnDevice(
 
       return {
         message: returns
-          ? `set '${queueName}' is out of season — it returns ${returns}`
-          : `set '${queueName}' not enabled`,
+          ? `set '${setName}' is out of season — it returns ${returns}`
+          : `set '${setName}' not enabled`,
         refused: {
           error: returns ? "out of season" : "disabled",
         },
@@ -610,76 +503,68 @@ async function startSessionOnDevice(
     if (
       required &&
       cardProfile &&
-      cardProfile !== required &&
-      !isAuto
+      cardProfile !== required
     ) {
       return {
-        message: `card asks for profile '${cardProfile}' but set '${cfg.label || queueName}' requires '${required}'`,
+        message: `card asks for profile '${cardProfile}' but set '${cfg.label || setName}' requires '${required}'`,
         refused: { error: "profile mismatch" },
       }
     }
-    if (!required && !isAuto) required = cardProfile
+    if (!required) required = cardProfile
     return { cfg, required }
   }
   // A named start reads the registry here to choose its app, before Plex comes forward. A
   // registry absent, unreadable, or malformed now goes the Plex way, as on main: Plex comes
   // forward, and the read after that decides, its errors included.
-  const firstRead = isAuto
-    ? null
-    : (() => {
-        try {
-          const registry = routing.loadSets()
-          return registry ? readQueue(registry) : null
-        } catch (error) {
-          console.log(
-            `[session] ${setName}: the queue settings did not read before Plex (${errMessage(error)})`,
-          )
-          return null
-        }
-      })()
-  let queue: ReturnType<typeof readQueue>
-
-  if (isAuto) queue = readQueue(reg)
-  else {
-    // A queue the first read accepts may play in QueuePilot TV. One it refuses goes the Plex way
-    // as on main: Plex comes forward, and only the read after that refuses it.
-    if (firstRead && !("refused" in firstRead)) {
-      const accepted = firstRead
-      const target =
-        typeof payload.target === "object"
-          ? (payload.target ?? null)
-          : null
-      // Before the routing check, which can wait on Plex: a Stop meanwhile stops this start.
-      const stopMark = tvAppStart.stopMark()
-      const route = await tvAppStart.routeStart({
-        setName,
-        cfg: accepted.cfg,
-        isAuto,
-        only,
-        cardProfile,
-        target,
-      })
-      if (isSuperseded()) return { cancelled: true }
-      if (route.app === "queuepilot-tv")
-        return startInQueuePilotTv(
-          setName,
-          accepted.cfg,
-          route,
-          isSuperseded,
-          target,
-          stopMark,
-          beginPlaybackChange,
-        )
+  const firstRead = (() => {
+    try {
+      const registry = routing.loadSets()
+      return registry ? readQueue(registry) : null
+    } catch (error) {
       console.log(
-        `[session] ${setName}: playing in Plex (${route.reason})`,
+        `[session] ${setName}: the queue settings did not read before Plex (${errMessage(error)})`,
       )
+      return null
     }
-    await openPlex(cancel, beginPlaybackChange)
+  })()
+
+  // A queue the first read accepts may play in QueuePilot TV. One it refuses goes the Plex way
+  // as on main: Plex comes forward, and only the read after that refuses it.
+  if (firstRead && !("refused" in firstRead)) {
+    const accepted = firstRead
+    const target =
+      typeof payload.target === "object"
+        ? (payload.target ?? null)
+        : null
+    // Before the routing check, which can wait on Plex: a Stop meanwhile stops this start.
+    const stopMark = tvAppStart.stopMark()
+    const route = await tvAppStart.routeStart({
+      setName,
+      cfg: accepted.cfg,
+      only,
+      cardProfile,
+      target,
+    })
     if (isSuperseded()) return { cancelled: true }
-    // The queue as saved now: it may have been disabled, enabled, or given another profile
-    // while the Shield woke.
-    queue = readQueue(routing.loadSets())
+    if (route.app === "queuepilot-tv")
+      return startInQueuePilotTv(
+        setName,
+        accepted.cfg,
+        route,
+        isSuperseded,
+        target,
+        stopMark,
+        beginPlaybackChange,
+      )
+    console.log(
+      `[session] ${setName}: playing in Plex (${route.reason})`,
+    )
   }
+  await openPlex(cancel, beginPlaybackChange)
+  if (isSuperseded()) return { cancelled: true }
+  // The queue as saved now: it may have been disabled, enabled, or given another profile
+  // while the Shield woke.
+  const queue = readQueue(routing.loadSets())
   if ("refused" in queue) {
     _publishState({
       error: queue.message,
@@ -691,7 +576,7 @@ async function startSessionOnDevice(
 
   if (PLAYBACK_FSM) {
     if (required && !profileTitle) profileTitle = required
-  } else if (required && detectedProfile !== required) {
+  } else if (required) {
     _publishState({
       awaiting: `profile:${required}`,
       ...SESSION.asDict(),
@@ -726,7 +611,7 @@ async function startSessionOnDevice(
       })
       return { error: "profile gate" }
     }
-    profileTitle = detectedProfile = title
+    profileTitle = title
   }
 
   // The engine no longer holds a Plex client — it holds a PROVIDER (decision
@@ -1295,6 +1180,38 @@ export function startSession(
         error: `unknown device '${String(payload.target)}'`,
       })
   }
+  // Before anything is cancelled: a start that names no queue, and no title in place of one,
+  // replaces nothing, so whatever is playing or on its way stays.
+  const title = titleRequest(payload)
+  const setId = title ? null : namedSet(payload.set)
+  const refusal =
+    title && "error" in title
+      ? { code: "title", message: title.error }
+      : !title && !setId
+        ? {
+            code: "no queue named",
+            message: NO_QUEUE_NAMED,
+          }
+        : null
+  if (refusal) {
+    console.log(
+      `[session] start refused: ${refusal.message}`,
+    )
+    // The state topic is retained and holds one message, so the error must not take what is
+    // there away. A start on its way owns the topic: it may be the only thing that says which
+    // player a Stop should reach, so then the refusal is in the log only. A settled sitting
+    // keeps its own fields beside the error: what plays is read off the topic itself, because
+    // not every message on it comes from here.
+    if (!SESSION.isPreparing) {
+      const playback = mqttc.lastState()?.playback
+      _publishState({
+        ...SESSION.asDict(),
+        ...(playback ? { playback } : {}),
+        error: refusal.message,
+      })
+    }
+    return Promise.resolve({ error: refusal.code })
+  }
   const cancel = opts.cancel || cancelFlag()
   const previous = _activeCancel
   const preparation = ++preparationId
@@ -1343,12 +1260,22 @@ export function startSession(
             "the cancel flag's set()",
           ).call(previous)
         _activeCancel = cancel
-        const result = await startSessionOnDevice(
-          { ...payload, target: device },
-          cancel,
-          isSuperseded,
-          beginPlaybackChange,
-        )
+        const result =
+          title && "ratingKey" in title
+            ? await startOneTitle(
+                title,
+                device,
+                cancel,
+                isSuperseded,
+                beginPlaybackChange,
+              )
+            : await startSessionOnDevice(
+                defined(setId, "the queue a start names"),
+                { ...payload, target: device },
+                cancel,
+                isSuperseded,
+                beginPlaybackChange,
+              )
         if (isCurrent() && !("ok" in result && result.ok)) {
           _publishState({
             ...("error" in result

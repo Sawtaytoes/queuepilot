@@ -84,8 +84,10 @@ Choose one playback mode:
 For the `client` path, see [how playback reaches a Shield or Android TV](plex-on-android-tv.md).
 It shows the temporary Plex play queue, the Companion command, and ADB's separate role.
 
-Profile-aware NFC cards can also use `set: "auto"`. Mount the Plex Media Server log directory
-read-only so `PMS_LOG_PATH` points at `Plex Media Server.log`. Set `SHIELD_IP` to the player.
+Every NFC card or button names its queue: `set` is the queue's set id. A start with no `set`, or
+with `set: "auto"`, is refused. A queue can require a Plex profile, and QueuePilot can check it in
+the Plex server's log: mount the Plex Media Server log directory read-only so `PMS_LOG_PATH`
+points at `Plex Media Server.log`, and set `SHIELD_IP` to the player.
 Automatic profile switching is optional and off by default. To use it, set `ADB_ENABLED=true`,
 enable network ADB on the player, approve the connection once on the player, and persist the
 approved private key at `/config/.android/adbkey`.
@@ -294,14 +296,14 @@ by an external control.
 A start can name one Plex title in place of a queue:
 
 ```json
-{"rating_key":"4821","target":"tv-two","via":"ha"}
+{"rating_key":"4821","profile":"Older Kids","target":"tv-two","via":"ha"}
 ```
 
 `rating_key` is the title's Plex rating key, which `GET /api/search?scope=all&q=<words>` returns.
-Leave out `set`, `profile`, and `only`: a start with one of them is refused. The title plays in Plex
-as the profile that is signed in on the player. A movie or an episode resumes where that profile
-stopped. A show starts at that profile's first unwatched episode and plays up to 20 in order. When
-nothing can play, `error` on `queuepilot/state` says why.
+`profile` is the Plex Home profile it plays as, and it is required. Leave out `set` and `only`. The
+title plays in Plex, which switches to that profile first. A movie or an episode resumes where the
+profile stopped. A show starts at the profile's first unwatched episode and plays up to 20 in order.
+When the title cannot play, `error` on `queuepilot/state` says why.
 
 The board-game refresh deliberately keeps its historical `board-game-picker/cmd/sync` topic.
 Do not change `BOARD_GAME_MQTT_BASE` unless you also change every publisher and response

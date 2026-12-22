@@ -4,10 +4,9 @@
 # FIRST matching set, so the two decoy channels (disabled, superseded) sit ahead of the real
 # ones to prove the guards skip them.
 #
-# The gate runs with PROFILE_SET_MAP='{"Younger Kids":"younger","Older Kids":"older","Legacy
-# Kid":"younger"}' so the legacy-map fallback ("Legacy Kid" binds no explicit channel) is
-# reachable; "Younger Kids"/"Older Kids" are captured by channel_for before the map is
-# consulted, exactly as in production.
+# `channel_for` and the PROFILE_SET_MAP fallback it mentions were the oracle's: the app no longer
+# chooses a set (decision 2026-12-22-a-start-names-its-queue-and-set-auto-is-refused). The gate
+# takes the set the oracle chose and compares the binding.
 global:
   excluded_sections: [8]
 

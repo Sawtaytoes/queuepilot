@@ -2,7 +2,7 @@
 //
 // The Python `e2e/profile-gate-test.py` drives the whole service `_do_start`, which is D6 —
 // not portable in isolation. This tests the ISOLABLE unit the port replaces first: the PMS-log
-// tail (`waitForProfile`) and the profile→set map (`setForProfile`), against a synthetic log
+// tail (`waitForProfile`), against a synthetic log
 // that grows the same way the real PMS log does. It asserts the same behaviours the Python's
 // `wait_for_profile` has: first-signed-in wins; a `match` skips the wrong profile until the
 // switch; timeout returns null; log truncation is survived.
@@ -24,10 +24,6 @@ writeFileSync(LOG, "startup line\n")
 process.env.PMS_LOG_PATH = LOG
 process.env.SHIELD_IP = "192.0.2.30"
 process.env.PROFILE_WAIT_SECONDS = "3"
-process.env.PROFILE_SET_MAP = JSON.stringify({
-  "Younger Kids": "younger",
-  "Older Kids": "older",
-})
 
 const profiles = await import("../server/src/profiles.js")
 
@@ -57,17 +53,7 @@ function signInAfter(
   )
 }
 
-// 1. setForProfile mirrors config.PROFILE_SET_MAP.
-ok(
-  "setForProfile maps a known profile",
-  profiles.setForProfile("Younger Kids") === "younger",
-)
-ok(
-  "setForProfile returns null for an unmapped profile",
-  profiles.setForProfile("Nobody") === null,
-)
-
-// 2. First signed-in profile wins (the `auto` card path — no match).
+// 1. First signed-in profile wins when nothing is asked for.
 signInAfter("Younger Kids", 300)
 const first = await profiles.waitForProfile({ poll: 0.1 })
 ok(
@@ -80,7 +66,7 @@ ok(
   profiles.LAST_SEEN.title === "Younger Kids",
 )
 
-// 3. `match` skips the wrong profile and waits for the switch to the required one.
+// 2. `match` skips the wrong profile and waits for the switch to the required one.
 appendFileSync(LOG, signInLine("Younger Kids")) // the "wrong" profile is already there
 signInAfter("Older Kids", 400) // the switch lands shortly after
 const matched = await profiles.waitForProfile({
@@ -93,7 +79,7 @@ ok(
   String(matched),
 )
 
-// 4. Timeout returns null when no profile ever signs in.
+// 3. Timeout returns null when no profile ever signs in.
 const t0 = Date.now()
 const timedOut = await profiles.waitForProfile({
   poll: 0.1,
@@ -106,7 +92,7 @@ ok(
   `${Date.now() - t0}ms`,
 )
 
-// 5. Truncation in place is survived (the tail resets to 0 and keeps matching).
+// 4. Truncation in place is survived (the tail resets to 0 and keeps matching).
 truncateSync(LOG, 0)
 signInAfter("Older Kids", 300)
 const afterTrunc = await profiles.waitForProfile({
@@ -118,7 +104,7 @@ ok(
   String(afterTrunc),
 )
 
-// 6. A line from a DIFFERENT IP is ignored (only the Shield's IP matches).
+// 5. A line from a DIFFERENT IP is ignored (only the Shield's IP matches).
 truncateSync(LOG, 0)
 setTimeout(() => {
   appendFileSync(

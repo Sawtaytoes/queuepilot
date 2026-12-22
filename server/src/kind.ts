@@ -123,8 +123,7 @@ export function isRandomOrder(
 /**
  * Kind string published on `queuepilot/cmd/session/start`.
  *
- * Always a product kind. For `set: auto` the caller still needs a SEPARATE signal
- * (`behavior: rewatch`) to pick the Movies channel — kind alone is `rules` either way.
+ * Always a product kind.
  */
 export function wireKindForSet(
   cfg:
@@ -168,34 +167,6 @@ export function kindForWrite(
   }
   // Default create: priority picks (the old "＋ New queue" / movies path).
   return { kind: "picks", add_as: "priority" }
-}
-
-/**
- * Auto-routing discriminator: should `set:auto` land on a rewatch (Movies) channel?
- *
- * Prefer an explicit `behavior` / `mode` on the start payload. Fall back to the legacy
- * wire kind `movie` so an un-migrated HA button still works for one release.
- */
-export function isAutoRewatch(opts: {
-  kind?: unknown
-  behavior?: unknown
-  mode?: unknown
-}): boolean {
-  const behavior = String(opts.behavior ?? opts.mode ?? "")
-    .trim()
-    .toLowerCase()
-  if (behavior === "rewatch") return true
-  if (
-    behavior === "progress" ||
-    behavior === "episodic" ||
-    behavior === "both"
-  )
-    return false
-  return (
-    String(opts.kind ?? "")
-      .trim()
-      .toLowerCase() === "movie"
-  )
 }
 
 // --------------------------------------------------------------------------- //

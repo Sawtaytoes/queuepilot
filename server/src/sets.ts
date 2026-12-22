@@ -43,6 +43,7 @@ import {
   normalizeAddAs,
   normalizeProductKind,
 } from "./kind.js"
+import { RESERVED_SET_ID } from "./namedSet.js"
 import {
   blocksForSet,
   validateBlocks,
@@ -1158,7 +1159,8 @@ export async function setIds(): Promise<string[]> {
 
 // --- mutations (all under the lock; the Python service only ever reads) ------- //
 
-// A new queue's immutable id: slug of the label, de-duplicated with a numeric suffix.
+// A new queue's immutable id: slug of the label, de-duplicated with a numeric suffix. The
+// reserved id counts as taken: a queue that had it could not be started.
 function slugify(label: unknown, taken: string[]): string {
   let base = String(label)
     .toLowerCase()
@@ -1168,7 +1170,11 @@ function slugify(label: unknown, taken: string[]): string {
     .slice(0, 40)
   if (!base) base = "queue"
   let id = base
-  for (let iteration = 2; taken.includes(id); iteration++)
+  for (
+    let iteration = 2;
+    id === RESERVED_SET_ID || taken.includes(id);
+    iteration++
+  )
     id = `${base}_${iteration}`
   return id
 }
@@ -2220,8 +2226,8 @@ export async function updateSet(
       if (key === "requires_profile") {
         // Gate a curated queue to a Plex Home profile (blank => ungated, drop the key). The
         // value is the PMS-log profile title the play-gate matches on. Rotation channels are
-        // profile-DRIVEN (their set:"auto" scan lets the signed-in profile pick the tier), so
-        // a fixed gate here would break routing — reject a non-empty value on rotation.
+        // profile-DRIVEN (the start's own `profile` picks the tier's binding), so a fixed
+        // gate here would shut out the other tiers — reject a non-empty value on rotation.
         const trimmed =
           value == null ? "" : String(value).trim()
         if (isRotation && trimmed)
@@ -2416,8 +2422,7 @@ export async function deleteSet(
 //   * movies        behavior:rewatch   — same bindings; the pool reads movie_ratings
 // The legacy entries STAY in the file, marked `superseded_by`, so `{set:"younger"}`
 // payloads (HA button path) keep playing identically during the soak; ids are immutable
-// so the new channels get NEW ids and the cards' set:"auto" routing repoints in
-// queue_builder/config.channel_for (2026-07-21-sets-registry-immutable-ids).
+// so the new channels get NEW ids (2026-07-21-sets-registry-immutable-ids).
 export async function migrateLegacyTiers(): Promise<
   // eslint-disable-next-line @typescript-eslint/naming-convention -- a CLI prints this result as JSON
   | { migrated: false; reason: string }

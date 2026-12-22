@@ -4,8 +4,8 @@
  * Decision `2026-11-28-a-card-start-plays-in-queuepilot-tv-when-the-shield-has-it-and-plex-otherwise`.
  * The rule, in order:
  *
- *  1. **Only a named Plex queue.** `set: "auto"` reads the profile Plex is signed into, and a
- *     web "play this entry" names an entry the TV's start does not take, so both stay on Plex.
+ *  1. **Only a whole Plex queue.** A web "play this entry" names an entry the TV's start does
+ *     not take, so it stays on Plex.
  *     QueuePilot TV plays Plex-provider queues only. A queue that powers the room off when done
  *     or picks an audio language stays on Plex, which does both. So does a start to a Cast
  *     receiver, which can be another TV than the Shield ADB reaches.
@@ -318,7 +318,6 @@ export type TvAppRoute =
 export interface TvAppStartRequest {
   setName: string
   cfg: RoutingSetCfg
-  isAuto: boolean
   only: string | null
   cardProfile: string | null
   /** The player the start goes to (null: the default one). */
@@ -353,8 +352,6 @@ export function plexOnlySetting(
 export function queueRefusal(
   request: TvAppStartRequest,
 ): string | null {
-  if (request.isAuto)
-    return "set auto reads the profile Plex is signed into"
   if (request.only)
     return "a single-entry start plays in Plex"
   const plexOnly = plexOnlySetting(request.cfg)

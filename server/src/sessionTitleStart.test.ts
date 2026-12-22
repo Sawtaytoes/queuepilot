@@ -6,8 +6,6 @@ import type { TitleLineup } from "./titleStart.js"
 const ctl = vi.hoisted(() => ({
   lineup: null as unknown,
   lineups: [] as unknown[],
-  account: null as { title: string } | null,
-  logProfile: null as string | null,
   plexOpened: 0,
   registryReads: 0,
   artifacts: [] as unknown[],
@@ -20,7 +18,7 @@ const ctl = vi.hoisted(() => ({
 vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
   ADB_ENABLED: true,
-  PLAYBACK_FSM: true,
+  PLAYBACK_FSM: false,
 }))
 vi.mock("./mqttc.js", () => ({
   lastState: () => null,
@@ -33,7 +31,6 @@ vi.mock("./engine/routing.js", () => ({
     return { sets: {} }
   },
   bindingFor: () => ({}),
-  channelFor: () => null,
 }))
 vi.mock("./adb.js", () => ({
   TV_APP_PACKAGE: "dev.queuepilot.player.prototype",
@@ -41,18 +38,6 @@ vi.mock("./adb.js", () => ({
     ctl.plexOpened += 1
     return true
   },
-}))
-vi.mock("./playback.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("./playback.js")
-  >()),
-  currentAccount: async () => ctl.account,
-}))
-vi.mock("./profiles.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("./profiles.js")
-  >()),
-  waitForProfile: async () => ctl.logProfile,
 }))
 vi.mock("./titleStart.js", async (importOriginal) => ({
   ...(await importOriginal<
@@ -97,6 +82,8 @@ const tvTwo = {
   default: false,
 }
 
+const title = { rating_key: "5", profile: "Older Kids" }
+
 beforeEach(() => {
   ctl.lineup = {
     label: "Sample Movie",
@@ -112,8 +99,6 @@ beforeEach(() => {
     accountId: 22,
   } satisfies TitleLineup
   ctl.lineups = []
-  ctl.account = { title: "Older Kids" }
-  ctl.logProfile = null
   ctl.plexOpened = 0
   ctl.registryReads = 0
   ctl.artifacts = []
@@ -145,9 +130,9 @@ beforeEach(() => {
   })
 })
 
-test("a title plays in Plex as the signed-in profile, and leaves no queue behind", async () => {
+test("a title plays in Plex as the profile it names, and leaves no queue behind", async () => {
   expect(
-    await startSession({ rating_key: "5", target: tvTwo }),
+    await startSession({ ...title, target: tvTwo }),
   ).toEqual({
     ok: true,
     playback: ctl.result,
@@ -168,11 +153,12 @@ test("a title plays in Plex as the signed-in profile, and leaves no queue behind
       }),
     }),
   ])
-  // No profile gate: the profile that is signed in is the one that plays.
+  // Through the driver even with the flag off, because the driver checks the profile.
   expect(ctl.handoffs).toEqual([
     expect.objectContaining({
       device: tvTwo,
-      requiredProfile: null,
+      isFsmUsed: true,
+      requiredProfile: "Older Kids",
       setLabel: "Sample Movie",
     }),
   ])
@@ -203,48 +189,50 @@ test("a title plays in Plex as the signed-in profile, and leaves no queue behind
   })
 })
 
-test("the profile comes from the server's log when nothing is playing", async () => {
-  ctl.account = null
-  ctl.logProfile = "Younger Kids"
-  await startSession({ rating_key: 5 })
-  expect(ctl.lineups).toEqual([["5", "Younger Kids"]])
-})
-
-test("with no profile signed in, nothing is read or played", async () => {
-  ctl.account = null
-  expect(await startSession({ rating_key: "5" })).toEqual({
-    error: "no profile",
-  })
-  expect(ctl.lineups).toEqual([])
-  expect(ctl.handoffs).toEqual([])
-  expect(ctl.states.at(-1)?.error).toMatch(
-    /no profile is signed in/,
-  )
-})
-
-test("a refused request touches neither the player nor the queue that is playing", async () => {
+test("a refused request touches neither the player nor what is playing", async () => {
   for (const payload of [
-    { rating_key: "../1" },
-    { rating_key: "5", set: "earlier" },
+    { ...title, rating_key: "../1" },
+    { ...title, set: "earlier" },
+    { rating_key: "5" },
   ])
     expect(await startSession(payload)).toEqual({
       error: "title",
     })
+  expect(ctl.lineups).toEqual([])
   expect(ctl.plexOpened).toBe(0)
-  expect(ctl.handoffs).toEqual([])
   expect(SESSION.set).toBe("earlier")
   expect(SESSION.playQueueID).toBe(42)
+  expect(ctl.states.at(-1)).toMatchObject({
+    error: expect.stringMatching(/without a Plex profile/),
+    set: "earlier",
+  })
 })
 
-test("a title the profile cannot play is reported in words", async () => {
+test("a refused request does not stop a start on its way", async () => {
+  let release = (): void => {}
+  ctl.holdLineup = new Promise((resolve) => {
+    release = resolve
+  })
+  const first = startSession(title)
+  await vi.waitFor(() => {
+    expect(ctl.lineups).toHaveLength(1)
+  })
+  await startSession({ rating_key: "5" })
+  release()
+  expect(await first).toMatchObject({ ok: true })
+})
+
+test("a title the profile cannot play is reported in words, and Plex stays where it was", async () => {
   ctl.lineup = {
     error:
       "The 'Older Kids' profile cannot find that title in Plex.",
   }
-  expect(await startSession({ rating_key: "5" })).toEqual({
+  expect(await startSession(title)).toEqual({
     error: "title",
   })
+  expect(ctl.plexOpened).toBe(0)
   expect(ctl.handoffs).toEqual([])
+  expect(SESSION.set).toBe("earlier")
   expect(ctl.states.at(-1)?.error).toBe(
     "The 'Older Kids' profile cannot find that title in Plex.",
   )
@@ -253,7 +241,7 @@ test("a title the profile cannot play is reported in words", async () => {
 test("a failed push reports its error and claims no player", async () => {
   ctl.result = { error: "Companion request failed" }
   expect(
-    await startSession({ rating_key: "5", target: tvTwo }),
+    await startSession({ ...title, target: tvTwo }),
   ).toEqual({ error: "Companion request failed" })
   expect(SESSION.device).toBeNull()
   expect(ctl.lastPlayed).toEqual([])
@@ -264,12 +252,12 @@ test("a newer start stops a title that is still being read", async () => {
   ctl.holdLineup = new Promise((resolve) => {
     release = resolve
   })
-  const first = startSession({ rating_key: "5" })
+  const first = startSession(title)
   await vi.waitFor(() => {
     expect(ctl.lineups).toHaveLength(1)
   })
   ctl.holdLineup = null
-  const second = startSession({ rating_key: "6" })
+  const second = startSession({ ...title, rating_key: "6" })
   release()
   expect(await first).toEqual({ cancelled: true })
   expect(await second).toMatchObject({ ok: true })

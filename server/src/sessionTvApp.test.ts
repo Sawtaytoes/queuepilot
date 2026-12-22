@@ -73,6 +73,8 @@ const ctl = vi.hoisted(() => ({
   // What `drawRandom()` gave each Plex-path draw: which seed it ran under.
   draws: [] as number[],
   states: [] as Record<string, unknown>[],
+  // What the retained state topic holds, which is not always what this module sent last.
+  retained: null as Record<string, unknown> | null,
   // The order of the steps that touch the Shield and the Plex server's log.
   steps: [] as string[],
   isFsm: true,
@@ -89,7 +91,7 @@ vi.mock("./env.js", async (importOriginal) => ({
   },
 }))
 vi.mock("./mqttc.js", () => ({
-  lastState: () => null,
+  lastState: () => ctl.retained,
   onNowPlaying: vi.fn(),
   offNowPlaying: vi.fn(),
 }))
@@ -104,7 +106,6 @@ vi.mock("./engine/routing.js", () => ({
       : { sets: { holiday: { ...ctl.holiday } } }
   },
   bindingFor: () => ({}),
-  channelFor: () => null,
 }))
 vi.mock("./adb.js", () => ({
   TV_APP_PACKAGE: "dev.queuepilot.player.prototype",
@@ -236,6 +237,7 @@ beforeEach(() => {
   ctl.buckets = 0
   ctl.draws = []
   ctl.states = []
+  ctl.retained = null
   ctl.steps = []
   ctl.isFsm = true
   ctl.account = null
@@ -278,7 +280,6 @@ test("a card for a queue QueuePilot TV plays starts there, and never opens Plex"
     {
       setName: "holiday",
       cfg: expect.objectContaining({ id: "holiday" }),
-      isAuto: false,
       only: null,
       cardProfile: "Older Kids",
       target: null,
@@ -435,18 +436,82 @@ test("a start routed to Plex reads the queue again after Plex comes forward", as
   expect(ctl.buckets).toBe(0)
 })
 
-// The paths that read the Plex server's log are as they were: Plex opens, then the watch starts.
-test("set auto opens Plex before it reads the profile from the Plex log", async () => {
-  expect(await startSession({ set: "auto" })).toEqual({
-    error: "no profile",
+test.each([
+  ["auto"],
+  [""],
+  [undefined],
+  // MQTT and HTTP bodies are untyped JSON.
+  [false],
+  [0],
+  [{}],
+  [["holiday"]],
+])(
+  "a start that names no queue (%j) touches no player and leaves the sitting alone",
+  async (untypedSet) => {
+    const set = untypedSet as string | undefined
+    const sittingId = SESSION.sittingId
+    SESSION.set = "already-playing"
+    expect(await startSession({ set })).toEqual({
+      error: "no queue named",
+    })
+    expect(ctl.steps).toEqual([])
+    expect(ctl.requests).toEqual([])
+    expect(ctl.starts).toEqual([])
+    expect(SESSION.set).toBe("already-playing")
+    expect(SESSION.sittingId).toBe(sittingId)
+    expect(SESSION.isPreparing).toBe(false)
+  },
+)
+
+test("a start that names no queue adds its error to what a settled start published", async () => {
+  await startSession({ set: "holiday" })
+  expect(ctl.states.at(-1)).toHaveProperty("playback")
+  const settled = ctl.states.at(-1)
+  ctl.retained = settled ?? null
+  await startSession({ set: "auto" })
+  expect(ctl.states.at(-1)).toEqual({
+    ...settled,
+    error: expect.stringContaining("names no queue"),
   })
-  expect(ctl.steps).toEqual([
-    "open Plex",
-    "watch the Plex log",
-  ])
-  expect(ctl.requests).toEqual([])
 })
 
+test("a start that names no queue does not bring back what another message replaced", async () => {
+  await startSession({ set: "holiday" })
+  expect(ctl.states.at(-1)).toHaveProperty("playback")
+  // The daemon's own message about a start that threw, with a wait that is over.
+  ctl.retained = {
+    awaiting: "queuepilot-tv",
+    error: "Plex is unreachable",
+  }
+  await startSession({ set: "auto" })
+  expect(ctl.states.at(-1)).toEqual({
+    ...SESSION.asDict(),
+    error: expect.stringContaining("names no queue"),
+  })
+})
+
+test("a start that names no queue leaves a start on its way alone, and its player on the topic", async () => {
+  const wake = Promise.withResolvers<void>()
+  ctl.holdWake = wake.promise
+  const pending = startSession({
+    set: "holiday",
+    target: tvTwo,
+  })
+  await vi.waitFor(() =>
+    expect(ctl.starts).toEqual(["holiday"]),
+  )
+  const published = [...ctl.states]
+  expect(published.at(-1)?.deviceId).toBe("tv-two")
+  expect(await startSession({ set: "auto" })).toEqual({
+    error: "no queue named",
+  })
+  expect(ctl.states).toEqual(published)
+  expect(ctl.supersededChecks[0]?.()).toBe(false)
+  wake.resolve()
+  expect(await pending).toMatchObject({ ok: true })
+})
+
+// The path that reads the Plex server's log is as it was: Plex opens, then the watch starts.
 test("the log-based profile gate (PLAYBACK_FSM off) opens Plex before it watches", async () => {
   ctl.isFsm = false
   ctl.route = { app: "plex", reason: "no remote start" }

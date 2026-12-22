@@ -28,7 +28,6 @@ import {
 import {
   PMS_LOG_PATH,
   PROFILE_OBSERVATION_TTL_SECONDS,
-  PROFILE_SET_MAP,
   PROFILE_WAIT_SECONDS,
 } from "./env.js"
 import { errMessage } from "./errors.js"
@@ -209,13 +208,6 @@ export function observationAgeSeconds(): number | null {
   )
 }
 
-// Map a Plex Home profile title to a set name, or null if unmapped. (config.set_for_profile)
-export function setForProfile(
-  title: string,
-): string | null {
-  return PROFILE_SET_MAP[title] ?? null
-}
-
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -241,7 +233,7 @@ export interface WaitForProfileOptions {
 //
 // With `match` set (a set's requires_profile), profiles OTHER than that one are skipped rather
 // than returned, so the wait spans the on-screen profile switch. Without it, the FIRST
-// signed-in profile wins (the `auto` cards, where whoever is signed in IS the answer).
+// signed-in profile wins. No start uses that form since `set: auto` was retired.
 //
 // `cancel` is any object with a `.isSet()` method (mirrors the Python threading.Event); poll
 // is the seconds between reads (default 0.5, matching the Python).

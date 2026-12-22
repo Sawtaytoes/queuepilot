@@ -511,7 +511,7 @@ jobs:
       - name: Kavita volumes + curated entries (offline)
         run: $TSX e2e/kavita-volumes-and-members-test.ts
 
-      # Prove server/src/engine/routing.js decides set:"auto" routing (channel_for/binding_for/
+      # Prove server/src/engine/routing.js reads a pool's binding and sections (binding_for/
       # set_sections/rewatch_sections) exactly as the retired Python did, by diffing it against
       # that engine's RECORDED answers (e2e/fixtures/golden/routing.json) over
       # e2e/fixtures/routing.sets.yaml. The golden is a contract: a failure means Node moved.
