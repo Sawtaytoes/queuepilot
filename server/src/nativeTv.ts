@@ -71,6 +71,7 @@ import {
   type NativeStart,
   spliceStart,
 } from "./nativeQueueDetail.js"
+import * as outsidePlays from "./outsidePlays.js"
 import type { PlexServerAccess } from "./plexSources.js"
 import * as promote from "./promote.js"
 import { providerIdForSet } from "./providers/blocks.js"
@@ -694,8 +695,11 @@ async function planForQueue(
   // Read while the lineup is chosen. Never fails the plan: null leaves Plex's selection alone.
   const languages = nativeLanguages(credential)
   const token = home.token
-  if (cfg.source === "queue")
+  if (cfg.source === "queue") {
     await watchedReset.applySeasonalReset(setId, cfg)
+    // After the reset and before the draw — see `session.startSession`.
+    await outsidePlays.countOutsidePlays(setId, cfg)
+  }
   // The film the TV has on its screen, else the film it last reported playing. A TV that sent
   // no device id is not told apart from another, so its start leaves nothing out.
   const remembered =
@@ -1397,8 +1401,10 @@ export async function nativeFullQueue(
   const access = await authorizeQueue(setId, device)
   // A due seasonal reset runs here, as at a start, so Up next shows what Continue plays. It is
   // due either way; the first read of the queue settles it, which is what a start would do.
-  if (access.cfg.source === "queue")
+  if (access.cfg.source === "queue") {
     await watchedReset.applySeasonalReset(setId, access.cfg)
+    await outsidePlays.countOutsidePlays(setId, access.cfg)
+  }
   const titles = await nativeQueueTitles()
   return fullQueueFor(access, titles.get(setId) ?? setId)
 }
@@ -1444,11 +1450,16 @@ async function guideRowOf(
       isSnapshot: true,
     })
     // A due seasonal reset runs before the draw, as the full queue and a start run it.
-    if (access.cfg.source === "queue")
+    if (access.cfg.source === "queue") {
       await watchedReset.applySeasonalReset(
         setId,
         access.cfg,
       )
+      await outsidePlays.countOutsidePlays(
+        setId,
+        access.cfg,
+      )
+    }
     return {
       guide: await guideRowFor(access),
       error: null,

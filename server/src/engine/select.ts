@@ -353,6 +353,54 @@ export async function historyRows(
     : historyFrom(client, accountId, sectionId, 0, page)
 }
 
+/** How many rows one page of a bounded history read asks for. */
+const HISTORY_SINCE_PAGE = 200
+
+/**
+ * Every history row for one account played at or after `sinceSec`, newest first.
+ *
+ * BOUNDED ON THE SERVER: Plex filters with `viewedAt>=`, so a seasonal queue reads its own
+ * season and nothing older — about one page for a household's seven weeks. The pages follow
+ * one after another and stop at the first short page or at the total.
+ */
+export async function historySince(
+  client: PlexClient,
+  accountId: number | string,
+  sinceSec: number,
+  page = HISTORY_SINCE_PAGE,
+): Promise<PlexMetadata[]> {
+  const out: PlexMetadata[] = []
+  for (let start = 0; ; ) {
+    const query = [
+      ["accountID", accountId],
+      // `viewedAt>` is the KEY and the number is its value: Plex reads the operator off the
+      // end of the name, so it is encoded with the name.
+      ["viewedAt>", Math.max(0, Math.floor(sinceSec))],
+      ["sort", "viewedAt:desc"],
+      ["X-Plex-Container-Start", start],
+      ["X-Plex-Container-Size", page],
+    ]
+      .map(
+        ([name, value]) => `${encQ(name)}=${encQ(value)}`,
+      )
+      .join("&")
+    const mc = await client.container(
+      `/status/sessions/history/all?${query}`,
+      null,
+    )
+    const rows = mc.Metadata || []
+    out.push(...rows)
+    start += rows.length
+    const total =
+      mc.totalSize != null ? Number(mc.totalSize) : null
+    if (
+      rows.length < page ||
+      (total != null && start >= total)
+    )
+      return out
+  }
+}
+
 // quote_plus: ':' -> '%3A', space -> '+'. Keys here have no chars that encode differently.
 function encQ(value: unknown): string {
   return encodeURIComponent(String(value))

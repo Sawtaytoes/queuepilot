@@ -225,3 +225,13 @@ sets:
   kind: picks
   source: queue
   sections: [1]
+
+# Outside plays from these Plex Home profiles count toward the queue's own history. The loader
+# trims each name and drops the blank and the repeat; a queue that names none carries no key.
+- id: outside_plays
+  label: Counts Outside Plays
+  kind: picks
+  source: queue
+  watch_history: queue
+  watch_history_profiles: [" Ada ", "Grace", "", "Ada"]
+  sections: [1]

@@ -1,6 +1,17 @@
 // Per-queue watch history for entries that opt out of their provider's shared watched marks.
 // Durable by definition, so it lives in queuepilot.sqlite rather than the deletable Plex cache.
+//
+// ⚠️ EVERY CLEAR OF ONE ENTRY OR ITEM ALSO SETTLES ITS OUTSIDE PLAYS. The provider still holds
+// the history row of a play this forgets, so a clear that did not settle it would be undone by
+// the next count (`outsidePlays.ts`). It is done here, not at the call sites, so a new one
+// cannot miss it. `savePosition` settles for the same reason when it reopens a finished item.
+// `clearSet` does not: a whole-queue reset starts a new period, and `watchedReset.ts` forgets
+// what the old one settled.
 import { bookOfRecord, prepareChecked } from "./open.js"
+import {
+  settleEntry,
+  settleItem,
+} from "./queueOutsidePlay.js"
 
 export interface QueueItemProgress {
   isCompleted: boolean
@@ -18,6 +29,25 @@ export function completedFor(
      WHERE set_id = :set_id AND entry_key = :entry_key AND is_completed = 1`,
   ).all({ set_id: setId, entry_key: entryKey })
   return new Set(rows.map((row) => String(row.item_key)))
+}
+
+/** One item's completion, by primary key: a playback heartbeat asks this on every tick. */
+function isItemCompleted(
+  setId: string,
+  entryKey: string,
+  itemKey: string,
+): boolean {
+  return Boolean(
+    prepareChecked<{ is_completed: number }>(
+      bookOfRecord(),
+      `SELECT is_completed FROM queue_entry_history
+       WHERE set_id = :set_id AND entry_key = :entry_key AND item_key = :item_key`,
+    ).get({
+      set_id: setId,
+      entry_key: entryKey,
+      item_key: itemKey,
+    })?.is_completed,
+  )
 }
 
 export function progressFor(
@@ -53,6 +83,10 @@ export function savePosition(
   positionMs: number,
   durationMs: number,
 ): void {
+  // Only when this REOPENS a finished item. A first play saves positions too, and settling
+  // those could hide the very play that finishes it.
+  if (isItemCompleted(setId, entryKey, itemKey))
+    settleItem(setId, entryKey, itemKey)
   prepareChecked(
     bookOfRecord(),
     `INSERT INTO queue_entry_history
@@ -69,10 +103,16 @@ export function savePosition(
   })
 }
 
+/**
+ * Record one item complete. `completedAtSec` defaults to now; a play counted from the
+ * provider's history passes the moment it was watched, so "undo the latest completion" still
+ * undoes the most recent play rather than the most recent import.
+ */
 export function markCompleted(
   setId: string,
   entryKey: string,
   itemKey: string,
+  completedAtSec: number = Date.now() / 1000,
 ): void {
   prepareChecked(
     bookOfRecord(),
@@ -86,7 +126,7 @@ export function markCompleted(
     set_id: setId,
     entry_key: entryKey,
     item_key: itemKey,
-    completed_at: Math.floor(Date.now() / 1000),
+    completed_at: Math.floor(completedAtSec),
   })
 }
 
@@ -94,6 +134,7 @@ export function clearCompleted(
   setId: string,
   entryKey: string,
 ): number {
+  settleEntry(setId, entryKey)
   const result = prepareChecked(
     bookOfRecord(),
     "DELETE FROM queue_entry_history WHERE set_id = :set_id AND entry_key = :entry_key",
@@ -133,6 +174,7 @@ export function undoLatestCompleted(
      ORDER BY completed_at DESC, item_key DESC LIMIT 1`,
   ).get({ set_id: setId, entry_key: entryKey })
   if (!row) return null
+  settleItem(setId, entryKey, String(row.item_key))
   prepareChecked(
     bookOfRecord(),
     `DELETE FROM queue_entry_history
@@ -151,6 +193,7 @@ export function clearItem(
   entryKey: string,
   itemKey: string,
 ): boolean {
+  settleItem(setId, entryKey, itemKey)
   const result = prepareChecked(
     bookOfRecord(),
     `DELETE FROM queue_entry_history

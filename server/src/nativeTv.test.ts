@@ -3466,6 +3466,61 @@ describe("native TV guide: each queue's sitting in one call", () => {
     expect((await rowOf("anime")).sitting.end).toBe("more")
   })
 
+  test("a queue that counts its own profile's plays owes no shared item, so it restarts", async () => {
+    const endWith = async (
+      profiles: string[],
+      collection: Record<string, unknown> = {},
+      played: Record<string, unknown> = {},
+    ) => {
+      useQueue("anime", {
+        source: "queue",
+        add_as: "random",
+        length: 12,
+        restart_when_exhausted: true,
+        watch_history_profiles: profiles,
+      })
+      fixture.entries = [
+        {
+          key: "signal-garden",
+          title: "Signal Garden",
+          ratingKey: "200",
+          watchHistory: "queue",
+        },
+        {
+          key: "garden-collection",
+          title: "Garden Collection",
+          collection: "Garden Collection",
+          watchHistory: "queue",
+          ...collection,
+        },
+      ]
+      fixture.resolveMember.mockResolvedValue({
+        type: "show",
+        title: "Signal Garden",
+        items: [episode("201", 1), episode("202", 2)],
+      })
+      fixture.provider.buckets.mockResolvedValue({
+        play: [{ ...episode("202", 2), ...played }],
+        remaining: 2,
+        unresolved: [],
+        shadowed: ["garden-collection"],
+        led: [],
+      })
+      return (await rowOf("anime")).sitting.end
+    }
+    expect(await endWith(["ada"])).toBe("more")
+    // Somebody else's plays say nothing about this sitting.
+    expect(await endWith(["Grace"])).toBe("queue")
+    // An entry the count cannot reach still owes the item.
+    expect(
+      await endWith(["ada"], { collection: undefined }),
+    ).toBe("queue")
+    // Plex records no finished play for an item that stops at a section end.
+    expect(
+      await endWith(["ada"], {}, { sectionEndMs: 60_000 }),
+    ).toBe("queue")
+  })
+
   test("an infinite queue keeps playing until the viewer stops", async () => {
     useQueue("shorts", {
       source: "rotation",

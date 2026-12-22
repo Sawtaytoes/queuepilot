@@ -41,12 +41,15 @@ import type {
   BucketsResult,
   EngineBinding,
   HandoffOptions,
+  OutsidePlaysResult,
   PlexArtifact,
   PlexClient,
+  PlexMetadata,
   PlexPlayItem,
   Provider,
   ProviderDefinition,
   ProviderLibrary,
+  ProviderPlay,
   PushResult,
   RoutingSetCfg,
   UnitList,
@@ -175,6 +178,43 @@ const defaultRng: Rng = {
  * `client` is injectable so the parity gates can substitute plex-replay.js exactly as they
  * do today — the replay client is what proves this seam is real rather than decorative.
  */
+/** The rating key at the end of a `/library/metadata/<rk>` path, or null. */
+function ratingKeyOfPath(path: unknown): string | null {
+  const match = /\/library\/metadata\/(\d+)$/.exec(
+    String(path ?? ""),
+  )
+  return match ? (match[1] ?? null) : null
+}
+
+/**
+ * One `/status/sessions/history/all` row as a provider play, or null for a row that names no
+ * item (Plex keeps history for items deleted since; those have nothing a queue could hold).
+ */
+export function playOfHistoryRow(
+  row: PlexMetadata,
+): ProviderPlay | null {
+  const itemKey =
+    row.ratingKey != null
+      ? String(row.ratingKey)
+      : ratingKeyOfPath(row.key)
+  const viewedAt = Number(row.viewedAt)
+  if (!itemKey || !Number.isFinite(viewedAt)) return null
+  const parentKeys = [
+    row.parentRatingKey != null
+      ? String(row.parentRatingKey)
+      : ratingKeyOfPath(row.parentKey),
+    row.grandparentRatingKey != null
+      ? String(row.grandparentRatingKey)
+      : ratingKeyOfPath(row.grandparentKey),
+  ].filter((key): key is string => Boolean(key))
+  // `historyKey` is the row's own id. A row without one is keyed by what it records, which is
+  // still one play: one account cannot finish one item twice in the same second.
+  const id = row.historyKey
+    ? String(row.historyKey)
+    : `${String(row.accountID ?? "")}:${itemKey}:${viewedAt}`
+  return { id, itemKey, parentKeys, viewedAt }
+}
+
 export function plexProvider({
   def = null,
   client = null,
@@ -284,6 +324,105 @@ export function plexProvider({
         watch_count_accounts:
           user.id != null ? [user.id] : null,
       }
+    },
+
+    /**
+     * Plays these Plex Home profiles made, from the server's own history, since `sinceSec`
+     * (decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles).
+     *
+     * A profile NAME becomes an accountID here, on the Plex side of the seam, through the same
+     * join `profileBinding` uses — so the owner's username and a managed profile's title both
+     * resolve, exactly as `requires_profile` does. Only the named accounts are read: an account
+     * outside the Plex Home is never asked for, so its plays can never count.
+     *
+     * One bounded read per account (`viewedAt>=`), read with the admin token because only the
+     * admin can read another account's history. A history row is Plex's own verdict that the
+     * item was watched, so nothing here second-guesses completion.
+     */
+    async outsidePlays({
+      profiles,
+      sinceSec,
+    }: {
+      profiles: readonly string[]
+      sinceSec: number
+    }): Promise<OutsidePlaysResult> {
+      const accounts = new Set<number>()
+      const unknownProfiles: string[] = []
+      for (const name of profiles) {
+        const user = await resolveProfileUser(name)
+        if (user?.id == null) unknownProfiles.push(name)
+        else accounts.add(Number(user.id))
+      }
+      const reads = await Promise.all(
+        [...accounts].map((accountId) =>
+          select.historySince(
+            plexClient,
+            accountId,
+            sinceSec,
+          ),
+        ),
+      )
+      const plays: ProviderPlay[] = []
+      const seen = new Set<string>()
+      for (const row of reads.flat()) {
+        const play = playOfHistoryRow(row)
+        // The filter is on the server too; this keeps a Plex that ignored it from counting
+        // last season.
+        if (!play || play.viewedAt < sinceSec) continue
+        if (seen.has(play.id)) continue
+        seen.add(play.id)
+        plays.push(play)
+      }
+      return { plays, unknownProfiles }
+    },
+
+    /**
+     * Resolved the way `resolve.collectionItems` resolves a `{collection: <name>}` entry — the
+     * first of the queue's libraries that holds the name — so a play counts toward exactly the
+     * members the queue would play. Read per COLLECTION and never per play: a play's own item
+     * may be gone from Plex by now, and an episode carries none of its show's collections.
+     */
+    async collectionMembers({
+      cfg,
+      names,
+    }: {
+      cfg: RoutingSetCfg | Record<string, unknown>
+      names: readonly string[]
+    }): Promise<Map<string, ReadonlySet<string>>> {
+      const sections = resolve.resolveSections(
+        cfg as resolve.ResolveCfg,
+      )
+      const membersOf = async (name: string) => {
+        for (const section of sections) {
+          if (section == null) continue
+          const key = await select.findCollection(
+            plexClient,
+            section,
+            name,
+            null,
+          )
+          if (!key) continue
+          const children = await select.collectionChildren(
+            plexClient,
+            key,
+            null,
+          )
+          return new Set(
+            children.map((child) =>
+              String(child.ratingKey),
+            ),
+          )
+        }
+        return new Set<string>()
+      }
+      return new Map(
+        await Promise.all(
+          names.map(
+            async (name) =>
+              [name, await membersOf(name)] as const,
+          ),
+        ),
+      )
     },
 
     /**

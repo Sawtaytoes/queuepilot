@@ -472,6 +472,11 @@ export interface QueueSet extends SetRegistryCommon {
   source: "queue"
   /** Effective history default. Absent on disk is reported as provider. */
   watch_history: "provider" | "queue"
+  /**
+   * The Plex Home profiles whose plays made outside QueuePilot count toward this queue's own
+   * history. Always a list; empty is off, and is what absent on disk reports.
+   */
+  watch_history_profiles: string[]
   /** Never mark entries done (a non-consuming / playlist queue). `reel` implies it, and
    * normalize() reports both so the UI prefill matches the engine. */
   // eslint-disable-next-line @typescript-eslint/naming-convention -- a field of the app's HTTP JSON
@@ -659,6 +664,12 @@ interface RoutingSetCfgCommon {
    * queue does not reset" at the consumer.
    */
   reset_watched_on?: string
+  /**
+   * The Plex Home profiles whose plays made outside QueuePilot count toward this queue's own
+   * watch history. ABSENT when the file names none, which is the setting switched off
+   * (decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles).
+   */
+  watch_history_profiles?: string[]
   /**
    * The Picks lane knobs, trimmed and lower-cased and otherwise UNINTERPRETED —
    * `kind.normalizeAddAs` and `leadWindow.parsePromoteWindow` own the reading, so an
@@ -1565,6 +1576,25 @@ export interface HandoffOptions {
  * and `pool` is reached only on the `delivery === 'pull'` branch (server.js:946). Declaring
  * one of those required would let a third backend typecheck and then 500 at runtime.
  */
+/** One play from a provider's own history. */
+export interface ProviderPlay {
+  /** The provider's id for the history row — unique on that server. */
+  id: string
+  /** The leaf that was played: a movie or an episode. */
+  itemKey: string
+  /** The leaf's containers, nearest first — an episode's season, then its show. */
+  parentKeys: string[]
+  /** Epoch SECONDS. */
+  viewedAt: number
+}
+
+/** What `Provider.outsidePlays` returns. */
+export interface OutsidePlaysResult {
+  plays: ProviderPlay[]
+  /** Profile names the provider could not join to an account. */
+  unknownProfiles: string[]
+}
+
 export interface Provider {
   id: string
   kind: string
@@ -1744,6 +1774,32 @@ export interface Provider {
     binding: EngineBinding,
     profileTitle: string | null,
   ): Promise<EngineBinding> | EngineBinding
+  /**
+   * The plays the provider's OWN history recorded for these profiles since `sinceSec` — the
+   * watching done outside QueuePilot that a queue keeping its own history may count
+   * (decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles).
+   *
+   * `profiles` are NAMES, as `requires_profile` stores one, and the provider owns turning each
+   * into an account (Plex: the plex.tv Home-users join). A name it cannot resolve is returned
+   * in `unknownProfiles` and contributes nothing — never the owner's history as a fallback.
+   * Only a COMPLETED play is a row: the provider has already judged it watched.
+   *
+   * Read-only. A provider with no per-profile history omits this, and the setting does
+   * nothing on its queues.
+   */
+  outsidePlays?(query: {
+    profiles: readonly string[]
+    sinceSec: number
+  }): Promise<OutsidePlaysResult>
+  /**
+   * The item keys each named collection holds, found in the libraries `cfg` reads, for matching
+   * a play to a collection entry. A collection of shows answers show keys. A name it cannot
+   * find, or a read that fails, answers an empty set rather than throwing.
+   */
+  collectionMembers?(query: {
+    cfg: RoutingSetCfg | Record<string, unknown>
+    names: readonly string[]
+  }): Promise<Map<string, ReadonlySet<string>>>
   /** Kavita only, and currently called by nothing — kept declared so a future members
    * endpoint reaches for the existing method instead of inventing a second one. */
   resolveMembers?(ids: Iterable<string>): Promise<unknown[]>

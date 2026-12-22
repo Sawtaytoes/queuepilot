@@ -159,6 +159,15 @@ export function SetModal() {
   const [watchHistory, setWatchHistory] = useState<
     "provider" | "queue"
   >("provider")
+  /**
+   * The Plex Home profiles whose plays made OUTSIDE QueuePilot count toward this queue's own
+   * history. An inclusive selection — each checked profile counts, an unchecked one does not,
+   * and there is no "everyone" shortcut
+   * (decision `2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles`).
+   * Held as the stored names, which is the spelling `requires_profile` uses.
+   */
+  const [watchHistoryProfiles, setWatchHistoryProfiles] =
+    useState<string[]>([])
   const [removeCompletedAfter, setRemoveCompletedAfter] =
     useState("")
   /**
@@ -216,8 +225,9 @@ export function SetModal() {
   const [playbackLength, setPlaybackLength] = useState<
     number | typeof INFINITE
   >(1)
-  // Second-writer counter for CountPicker's uncontrolled SelectListbox: increments when the
-  // modal seeds or when Type (`addAs`) changes, never on the user's own CountPicker edit.
+  // Second-writer counter for the uncontrolled controls that render before the seeding effect
+  // runs — CountPicker's SelectListbox and the history-profile boxes. It increments when the
+  // modal seeds or when Type (`addAs`) changes, never on the user's own edit of either.
   const [lengthSeed, setLengthSeed] = useState(0)
   const [isPoweringOff, setIsPoweringOff] = useState(false)
   const [isLockedOnTv, setIsLockedOnTv] = useState(false)
@@ -296,6 +306,9 @@ export function SetModal() {
       setActivity(editing?.activity ?? "watching")
       setCompletionMode(completionModeOf(editing))
       setWatchHistory(editing?.watch_history ?? "provider")
+      setWatchHistoryProfiles(
+        editing?.watch_history_profiles ?? [],
+      )
       setBatchStopsAt(
         editing ? editing.batch_stops_at || "none" : "none",
       )
@@ -459,6 +472,40 @@ export function SetModal() {
     return opts
   }, [profiles, requiresProfile])
 
+  // One checkbox per Plex Home profile, valued the way the profile gate stores a name: the
+  // owner by plex.tv username, everyone else by title. A stored name that no longer matches a
+  // live profile stays as its own box, so an edit never silently drops it.
+  const historyProfileOptions = useMemo(() => {
+    const opts = profiles.map((profile) => ({
+      label: profile.admin
+        ? `${profile.name} (owner)`
+        : profile.name,
+      value: profile.admin
+        ? profile.username || profile.name
+        : profile.name,
+    }))
+    for (const name of watchHistoryProfiles) {
+      if (!opts.some((option) => option.value === name))
+        opts.push({
+          label: `${name} (current)`,
+          value: name,
+        })
+    }
+    return opts
+  }, [profiles, watchHistoryProfiles])
+
+  const setHistoryProfile = (
+    name: string,
+    isChecked: boolean,
+  ) =>
+    setWatchHistoryProfiles((current) =>
+      isChecked
+        ? current.includes(name)
+          ? current
+          : [...current, name]
+        : current.filter((value) => value !== name),
+    )
+
   /**
    * The profile options for one block, scoped to ITS provider.
    *
@@ -570,6 +617,12 @@ export function SetModal() {
       shared_libraries: sharedLibraries,
       ...completionFlagsFor(completionMode),
       watch_history: watchHistory,
+      // Sent only while this queue keeps its own history: the list means nothing on Plex
+      // history, and an empty list drops the key server-side.
+      watch_history_profiles:
+        watchHistory === "queue"
+          ? watchHistoryProfiles
+          : [],
       // Empty string clears the TTL (keep forever). Explicit never/0 also clears server-side.
       remove_completed_after: removeCompletedAfter.trim(),
       // `MM-DD`, or an empty string for "this queue does not reset" — which drops the key
@@ -1002,6 +1055,52 @@ export function SetModal() {
               independently of the Plex profile. Each entry
               can override this default.
             </p>
+            {watchHistory === "queue" ? (
+              <>
+                <fieldset
+                  className="field"
+                  id="set-watch-history-profiles"
+                >
+                  <legend>
+                    Plays outside QueuePilot that count
+                  </legend>
+                  <div className="libs">
+                    {/* Keyed on `lengthSeed`, the form seeding being this control's second
+                        writer: Charcuterie's Checkbox reads `isChecked` on mount only. Today
+                        `AppFrame` also unmounts this modal on close; the key keeps the
+                        boxes right without relying on that. */}
+                    {historyProfileOptions.map((option) => (
+                      <Checkbox
+                        isChecked={watchHistoryProfiles.includes(
+                          option.value,
+                        )}
+                        key={`${modalKey}-history-profile-${lengthSeed}-${option.value}`}
+                        label={option.label}
+                        onChange={(isChecked) =>
+                          setHistoryProfile(
+                            option.value,
+                            isChecked,
+                          )
+                        }
+                        size="sm"
+                        value={option.value}
+                      />
+                    ))}
+                  </div>
+                </fieldset>
+                <p
+                  className="subhint"
+                  id="set-watch-history-profiles-hint"
+                >
+                  A title a checked profile finishes in Plex
+                  counts as watched here, when it was played
+                  since this season started or this queue
+                  last reset. Unchecked profiles, and
+                  accounts outside the Plex Home, never
+                  count.
+                </p>
+              </>
+            ) : null}
           </>
         ) : null}
         {/* PLAYBACK LENGTH. Counted in ENTRIES here and not items, which is the one place the

@@ -314,6 +314,44 @@ CREATE TABLE IF NOT EXISTS queue_watched_reset (
   reason     TEXT
 );
 
+-- ── Plays made outside QueuePilot that a queue counted ──────────────────────────────────
+--
+-- decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles.
+-- A queue that keeps its own watch history can name Plex Home profiles whose plays made
+-- outside QueuePilot also count (`watch_history_profiles`). This table remembers, per entry
+-- and item, the moment through which those plays are SETTLED: a play at or before it is never
+-- considered again. Without it, a person who marks an item unwatched in the queue would see
+-- the same history row complete it again on the next read.
+--
+-- Two writers move it. Counting a play settles that play's own moment. Clearing an item from
+-- the queue's ledger ("Mark unwatched", undo, start over) settles everything up to now —
+-- including a play QueuePilot made itself, whose history row this may not have read yet. So
+-- does playing a finished item again. A whole-queue reset deletes the queue's rows.
+--
+-- A play of a title the queue does not hold yet settles nothing, so adding that title later in
+-- the same period still counts the play.
+--
+-- Additive, so SCHEMA_VERSION does not move (the `person_photos` reasoning): no older image
+-- reads or writes it. No FOREIGN KEY on `set_id`, for `lead_cooldown`'s reason.
+CREATE TABLE IF NOT EXISTS queue_outside_play (
+  set_id          TEXT NOT NULL,
+  entry_key       TEXT NOT NULL,
+  -- The played leaf, or '' for every item under the entry (a start-over clears them all).
+  item_key        TEXT NOT NULL,
+  -- Unix epoch SECONDS. Rows older than the current history period are pruned.
+  settled_through INTEGER NOT NULL,
+  PRIMARY KEY (set_id, entry_key, item_key)
+) WITHOUT ROWID;
+
+-- When a queue with no season and no reset first counted outside plays. Such a queue has no
+-- period boundary of its own, so the first read ADOPTS the moment it ran, the way a new reset
+-- date adopts its last occurrence: earlier plays are never swept in by turning the setting on.
+CREATE TABLE IF NOT EXISTS queue_outside_play_since (
+  set_id     TEXT PRIMARY KEY,
+  -- Unix epoch SECONDS.
+  since      INTEGER NOT NULL
+);
+
 -- ── People — the household, and the identity the absorb needs ────────────────────────────
 --
 -- WP-3. The decision (2026-08-22-queuepilot-absorbs-board-game-picker-tonight-pick §6) says to

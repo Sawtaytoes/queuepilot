@@ -959,6 +959,14 @@ jobs:
         timeout-minutes: 15
         run: $TSX e2e/playback-length-modal-test.ts
 
+      # Outside plays that count: the queue editor's Plex Home profile boxes. Pins that they
+      # show only on a queue keeping its own history, store an inclusive list by the name the
+      # profile gate uses, leave the file sparse, and are refused on a rotation pool. Reuses
+      # the chromium installed above.
+      - name: Outside plays that count — editor profile boxes (browser, no Plex needed)
+        timeout-minutes: 15
+        run: $TSX e2e/history-profiles-ui-test.ts
+
       # Path routing: the client router and the server's SPA fallback, pinned together.
       # ALWAYS runs, like the narrow-view gate above and for the same reason — the
       # PLEX_TOKEN-gated suites below are skipped on every PR, so a routing regression

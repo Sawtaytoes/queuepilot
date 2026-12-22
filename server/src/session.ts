@@ -37,6 +37,7 @@ import {
   keptLineupSeed,
   retireLineupSeed,
 } from "./nativeLineup.js"
+import * as outsidePlays from "./outsidePlays.js"
 import * as playback from "./playback.js"
 import {
   plexServerAccessForProfile,
@@ -670,6 +671,12 @@ async function startSessionOnDevice(
       )
     }
   }
+  // Plays the queue's chosen profiles made outside QueuePilot this period, counted into its own
+  // history AFTER a due reset (which would clear them) and BEFORE the draw reads that history
+  // (decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles).
+  // Never throws; a queue without the setting returns before any read.
+  if (cfg.source === "queue")
+    await outsidePlays.countOutsidePlays(setName, cfg)
 
   if (isSuperseded()) return { cancelled: true }
   // The lineup the TV guide and full queue showed, when one did: drawn under the queue's kept
