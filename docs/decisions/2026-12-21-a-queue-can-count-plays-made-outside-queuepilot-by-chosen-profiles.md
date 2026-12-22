@@ -1,0 +1,94 @@
+# A queue can count plays made outside QueuePilot by chosen profiles
+
+**Status:** Accepted
+**Date:** 2026-12-21
+**Type:** feature / product rule / durable data
+**Supersedes:** —
+**Superseded by:** —
+
+Extends [Provider watch history is the default, and entries can opt out](2026-08-30-provider-watch-history-is-the-default-and-entries-can-opt-out.md)
+and [A queue can clear its own watched state on a date each year](2026-09-08-a-queue-can-clear-its-own-watched-state-on-a-date-each-year.md).
+Neither is changed by it.
+
+## Decision
+
+A curated queue that keeps its own watch history (`watch_history: queue`) may name **Plex Home
+profiles whose plays made outside QueuePilot also count** toward that history:
+
+```yaml
+watch_history_profiles: [ada, Grace, Linus]
+```
+
+- **The list is inclusive.** Each named profile counts and every other profile does not.
+  There is no "all profiles" value and no exclude list. An account outside the Plex Home can
+  never be named, so its plays never count. The editor shows one checkbox per Plex Home
+  profile under the watch-history picker, only while the queue keeps its own history.
+- **Names, spelled as `requires_profile` spells one.** The owner is stored by plex.tv
+  username and a managed profile by its title. The provider turns a name into an account on
+  its side of the seam (Plex: the plex.tv Home-users join that `profileBinding` uses). A name
+  that matches no profile counts nothing and is logged; it never falls back to the owner.
+- **Sparse.** An empty list removes the key, and absent means off. Switching the queue to
+  Plex history removes it too. A rotation pool refuses the key, because it has no history of
+  its own.
+- **Only plays in the current history period count.** The period began at the latest of: the
+  most recent `reset_watched_on` date, the most recent `season_start` date, and the queue's
+  last clear that threw progress away (a manual reset or a `restart_when_exhausted` round). A
+  seasonal reset's own stamp is not used: it records the first read after the date, which can
+  be weeks later, and the date itself is when the period began. An adoption stamp is not a
+  clear. A queue with none of the three adopts the moment it first counted, so turning the
+  setting on never sweeps in older plays.
+- **A provider history row is the verdict.** Plex writes a history row only for a play it
+  counted as watched, so nothing re-judges completion. The count writes
+  `queueEntryHistory.markCompleted`, stamped with the time of the play, for the item under
+  every entry that owns it: a movie entry, the show or season of an episode, or a collection
+  that holds it. Entries on Plex history and shared-server entries are skipped.
+- **Each history row counts once per queue** (`queue_outside_play`). Marking an item
+  unwatched in the queue therefore sticks until somebody plays it again. A play of a title the
+  queue does not hold is not recorded, so adding that title later in the period still counts
+  it. A completion the ledger already has is not restamped.
+- **Evaluated on a read, with no timer.** It runs where the seasonal reset runs — after the
+  reset and before a session start, the QueuePilot TV start, its full queue, and a guide row
+  draw — and inside `finished.reconcileQueue` before its resolution. A settings save that
+  changes the list reconciles at once. The `done` flags follow from the ordinary write side,
+  so there is no second path that marks an entry finished. If a reset is owed but has not run,
+  the count waits for it, because the reset would clear what it writes.
+- **It never writes to a provider.** One bounded history read per named account
+  (`/status/sessions/history/all?accountID=<id>&viewedAt>=<period start>`), reused for 60
+  seconds, read with the admin token because only the admin can read another account's
+  history.
+
+## Context
+
+The household's seasonal queues keep their own history so last year's plays do not mark them
+watched, and a reset date clears them each year. The gap: a title watched in Plex directly
+during the season never reached the queue's ledger, so the queue kept offering it. The
+owner had marked one film complete by hand and found several more in the same state.
+
+> "So make it a selection of profiles inclusive for that watch history."
+
+The owner chose which profiles count; the private project notes hold that evidence.
+
+## Why
+
+- **Per queue, because the answer depends on who the queue is for.** A holiday queue is for
+  the whole family, so a film anyone in the family watched is done. A child's queue may want
+  only that child's plays. A global setting cannot say both.
+- **Inclusive, because a new profile should not count by surprise.** A guest or demo profile
+  added to the Plex Home next year must not start marking queues watched.
+- **The season start is a boundary, because a play made out of season belongs to no season of
+  the queue.** A holiday film watched in July is not this year's holiday watching, and the
+  reset date alone would count it.
+- **Counted once per row, because the queue's own history is the owner's to correct.** Without
+  it, "Mark unwatched" would be undone by the next read.
+
+## Consequences
+
+- A household can now get both behaviours on one queue: last season's plays do not count, and
+  this season's plays count wherever they happened.
+- A play made in the last minute can take up to 60 seconds to count, because the history read
+  is reused for that long.
+- A collection entry is matched by the collection's name tag on the played item, one metadata
+  read per item, kept for the life of the process.
+- Gates: `server/src/historyPeriod.test.ts`, `server/src/outsidePlays.test.ts`,
+  `server/src/providers/plexOutsidePlays.test.ts`, `e2e/set-passthrough-parity.ts`
+  (`outside_plays`) and `e2e/history-profiles-ui-test.ts` (browser, no Plex).

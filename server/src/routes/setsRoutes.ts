@@ -143,7 +143,12 @@ export function setsRoutes(): Hono {
         }
       }
       const out = await sets.updateSet(id, body)
-      if ("watch_history" in body) {
+      // Either history setting changes what this queue counts as watched, so reconcile now
+      // rather than on the next play — a newly chosen profile's outside plays mark at once.
+      if (
+        "watch_history" in body ||
+        "watch_history_profiles" in body
+      ) {
         const updated = await sets.getSet(id)
         await finished.reconcileQueue(
           id,

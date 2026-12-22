@@ -31,6 +31,7 @@ import { WATCH_COUNT_ACCOUNTS } from "./env.js"
 import { errMessage } from "./errors.js"
 import * as exhaustion from "./exhaustion.js"
 import * as mqttc from "./mqttc.js"
+import * as outsidePlays from "./outsidePlays.js"
 import {
   plexServerAccessForProfile,
   plexServerClient,
@@ -233,6 +234,10 @@ export async function reconcileQueue(
     const token =
       scope?.token ??
       (await profileTokenOf(provider, binding.user_uuid))
+    // Plays the queue's chosen profiles made outside QueuePilot, counted into its own history
+    // before the resolution below reads it, so the write side marks what they finished
+    // (decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles).
+    await outsidePlays.countOutsidePlays(setName, cfg)
     const res = await provider.buckets({
       setName,
       cfg,

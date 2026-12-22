@@ -124,7 +124,15 @@ const POST_PYTHON: Record<
   },
   seasonal: { reset_watched_on: "11-01" },
   seasonal_junk: { reset_watched_on: "13-40" },
-  seasonal_off: { reset_watched_on: null },
+  // Read by `outsidePlays.countOutsidePlays` on the play path and nowhere else, so a loader
+  // that forgot it would read `undefined` there and count nothing, silently.
+  outside_plays: {
+    watch_history_profiles: ["Ada", "Grace"],
+  },
+  seasonal_off: {
+    reset_watched_on: null,
+    watch_history_profiles: null,
+  },
 }
 
 // env.js reads process.env at module-eval, so set SETS_PATH BEFORE importing the port.

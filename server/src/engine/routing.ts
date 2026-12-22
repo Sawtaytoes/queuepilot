@@ -29,7 +29,10 @@ import type {
   RoutingSetCfg,
   Start,
 } from "../types.js"
-import { normalizeWatchHistory } from "../watchHistory.js"
+import {
+  normalizeWatchHistory,
+  normalizeWatchHistoryProfiles,
+} from "../watchHistory.js"
 
 /**
  * An UNTRUSTED binding source: a `profiles[]` item, a legacy set entry's top level, or (via
@@ -93,6 +96,7 @@ type RawSetEntry = BindingSource & {
   max_items?: unknown
   providers?: unknown
   watch_history?: unknown
+  watch_history_profiles?: unknown
 }
 
 /**
@@ -395,6 +399,19 @@ export function loadSets(
       cfg.reset_watched_on = String(
         ent.reset_watched_on,
       ).trim()
+    }
+    // The Plex Home profiles whose plays made outside QueuePilot count toward this queue's own
+    // history, read where the reset is read and for the same reason: forget it here and the
+    // setting reads `undefined` at `outsidePlays.countOutsidePlays` and does nothing, silently
+    // (decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles).
+    // Sparse: carried only when it names at least one profile.
+    {
+      const watchHistoryProfiles =
+        normalizeWatchHistoryProfiles(
+          ent.watch_history_profiles,
+        )
+      if (watchHistoryProfiles.length)
+        cfg.watch_history_profiles = watchHistoryProfiles
     }
     // The two PICKS LANE knobs. Both are read by engine/resolve.js on the curated scan path,
     // and both were missing here until 2026-09-07 — the exact failure mode the block above

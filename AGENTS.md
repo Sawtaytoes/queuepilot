@@ -845,6 +845,36 @@ Gates: `server/src/seasonalReset.test.ts` (the date arithmetic, with every `now`
 queue, and the two greps above). `reset_watched_on` is in `e2e/set-passthrough-parity.ts`'s
 `POST_PYTHON`, per the loader contract.
 
+### Plays made outside QueuePilot can count toward a queue's own history
+
+`watch_history_profiles: [<name>, …]` on a `watch_history: queue` set: an INCLUSIVE list of
+Plex Home profiles whose plays made in Plex directly count as completions in the queue's
+ledger
+([decision](docs/decisions/2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles.md)).
+`server/src/outsidePlays.ts` is the whole feature; `historyPeriod.ts` is its pure date rule.
+Five things bite.
+
+- ⚠️ **IT RUNS AFTER THE RESET AND BEFORE THE DRAW, on the same reads.** `session.startSession`,
+  the three `nativeTv` reads that call `applySeasonalReset`, and `finished.reconcileQueue`.
+  Placed before the reset, a due reset clears what it just wrote, and the rows are already
+  recorded as counted, so they never count again; that is why it also refuses to run while a
+  reset is owed. Placed after `buckets()`, the sitting offers the film that was just watched.
+- **The period starts at the LATEST of the last `reset_watched_on`, the last `season_start`, and
+  the last manual or exhausted clear.** A seasonal reset's own `settled_at` is NOT a boundary —
+  it is the first read after the date, often weeks late — and neither is `adopted`. A queue
+  with none of the three adopts its first read (`queue_outside_play_since`).
+- **Each history row counts ONCE per queue** (`queue_outside_play`), so "Mark unwatched" sticks.
+  A row nothing owns is not recorded, so a title added later in the season still counts.
+  Do not "simplify" this to "is the item in the history": the owner's undo stops working.
+- **Names, not account ids, and the provider joins them.** `Provider.outsidePlays` gets names;
+  Plex resolves them through `profileUser` exactly as `requires_profile` does (owner by
+  username, managed profile by title). Only the named accounts are read, so an account outside
+  the Plex Home can never count. An unknown name counts nothing — never the owner.
+- **It never writes to a provider**, and the `done` flag still comes only from the ordinary
+  write side after the ledger moves. Gates: `historyPeriod.test.ts`, `outsidePlays.test.ts`,
+  `providers/plexOutsidePlays.test.ts`, `e2e/set-passthrough-parity.ts` (`outside_plays`),
+  `e2e/history-profiles-ui-test.ts`.
+
 ### The manual door is an Actions menu, and the confirm names the number
 
 The queue page's first door onto that reset is **one `Menu` on the queue toolbar**, and

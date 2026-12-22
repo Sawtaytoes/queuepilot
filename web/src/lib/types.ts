@@ -428,6 +428,13 @@ export type RegistrySet = {
   add_as?: "priority" | "random"
   /** Effective default for entries in this queue. */
   watch_history?: "provider" | "queue"
+  /**
+   * Curated queues only. The Plex Home profiles whose plays made outside QueuePilot count
+   * toward this queue's own history — an inclusive list of names, spelled as
+   * `requires_profile` spells one. Empty or absent is off
+   * (decision `2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles`).
+   */
+  watch_history_profiles?: string[]
   /** Default lead cooldown (`24h`, …). Picks only. */
   promote_window?: string | null
   source: "queue" | "rotation" | string

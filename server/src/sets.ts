@@ -80,7 +80,10 @@ import type {
   Start,
   WritableProviderBlock,
 } from "./types.js"
-import { normalizeWatchHistory } from "./watchHistory.js"
+import {
+  normalizeWatchHistory,
+  normalizeWatchHistoryProfiles,
+} from "./watchHistory.js"
 
 /**
  * One binding AS READ OFF THE YAML — what `normalizeBinding()` accepts, from either a
@@ -145,6 +148,8 @@ interface RawSet extends RawBinding {
   /** `MM-DD` — the day each year this queue clears its own watched state. */
   reset_watched_on?: string | null
   watch_history?: unknown
+  /** Plex Home profile names whose outside plays count toward this queue's own history. */
+  watch_history_profiles?: unknown
   batch_stops_at?: string | null
   /** Anything else the file carries, verbatim — and what makes a RawSet usable as
    * `providers/blocks.ts`'s `BlockSourceCfg` without a cast. */
@@ -765,6 +770,7 @@ type SetRegistryCommon = Omit<
   | "episodes"
   | "volumes"
   | "watch_history"
+  | "watch_history_profiles"
 >
 
 function normalize(ent: RawSet): SetRegistryEntry | null {
@@ -1049,6 +1055,10 @@ function normalize(ent: RawSet): SetRegistryEntry | null {
     watch_history:
       normalizeWatchHistory(ent.watch_history) ??
       "provider",
+    // Read TOLERANTLY: a hand-edited value that is not a list of names reads as off.
+    watch_history_profiles: normalizeWatchHistoryProfiles(
+      ent.watch_history_profiles,
+    ),
     reel: Boolean(ent.reel),
     // EFFECTIVE, the same rule `keep_completed` above follows. A set that never marks an
     // entry done can never run out of them, so a hand-written
@@ -1480,6 +1490,11 @@ export async function createSet(
         "queue"
       )
         curated.watch_history = "queue"
+      // Sparse: an empty list writes no line, which is the setting off.
+      const whp = normalizeWatchHistoryProfiles(
+        body.watch_history_profiles,
+      )
+      if (whp.length) curated.watch_history_profiles = whp
       const rca =
         body.remove_completed_after == null
           ? ""
@@ -1618,6 +1633,9 @@ export async function updateSet(
       "remove_completed_after",
       "batch_stops_at",
       "watch_history",
+      // The Plex Home profiles whose outside plays count toward this queue's own history.
+      // Queue-only: a rotation pool has no history of its own to count them into.
+      "watch_history_profiles",
       // The day each year this queue clears its own watched state. Queue-only for the reason
       // the reset itself is: a rotation pool owns no done flags, no queue_entry_history and no
       // lead cooldowns, which is all three of the things a reset clears.
@@ -1836,6 +1854,35 @@ export async function updateSet(
           node,
           "watch_history",
           doc.createNode(source),
+        )
+        continue
+      }
+      if (key === "watch_history_profiles") {
+        // An INCLUSIVE list of Plex Home profile names, spelled as `requires_profile` spells
+        // one. Empty drops the key, so the file stays sparse and absent means off
+        // (decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles).
+        if (isRotation)
+          throw new Error(
+            "watch_history_profiles is only valid on curated queues",
+          )
+        if (
+          value != null &&
+          !Array.isArray(value) &&
+          typeof value !== "string"
+        )
+          throw new Error(
+            "watch_history_profiles must be a list of profile names",
+          )
+        const profiles =
+          normalizeWatchHistoryProfiles(value)
+        if (!profiles.length) {
+          node.delete("watch_history_profiles")
+          continue
+        }
+        setKeepingComment(
+          node,
+          "watch_history_profiles",
+          doc.createNode(profiles),
         )
         continue
       }

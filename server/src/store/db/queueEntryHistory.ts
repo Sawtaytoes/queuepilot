@@ -69,10 +69,16 @@ export function savePosition(
   })
 }
 
+/**
+ * Record one item complete. `completedAtSec` defaults to now; a play counted from the
+ * provider's history passes the moment it was watched, so "undo the latest completion" still
+ * undoes the most recent play rather than the most recent import.
+ */
 export function markCompleted(
   setId: string,
   entryKey: string,
   itemKey: string,
+  completedAtSec: number = Date.now() / 1000,
 ): void {
   prepareChecked(
     bookOfRecord(),
@@ -86,7 +92,7 @@ export function markCompleted(
     set_id: setId,
     entry_key: entryKey,
     item_key: itemKey,
-    completed_at: Math.floor(Date.now() / 1000),
+    completed_at: Math.floor(completedAtSec),
   })
 }
 
