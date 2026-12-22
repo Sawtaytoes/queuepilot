@@ -348,10 +348,12 @@ async function countNow(
   // seen here and never overwritten.
   const settlementNow =
     queueWatchedReset.settlementFor(setId)
-  // A reset ran during those reads, so they were asked about a period that is over.
+  // A reset ran during those reads, so they were asked about a period that is over. Adopting a
+  // reset date also writes the row, but it clears nothing and starts no period.
   if (
-    settlementNow?.settledAt !== settlement?.settledAt ||
-    settlementNow?.reason !== settlement?.reason
+    settlementNow?.reason !== "adopted" &&
+    (settlementNow?.settledAt !== settlement?.settledAt ||
+      settlementNow?.reason !== settlement?.reason)
   )
     return { counted: 0, skipped: "reset-during-read" }
   const isSettled = queueOutsidePlay.settledFor(setId)

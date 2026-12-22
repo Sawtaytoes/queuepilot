@@ -535,6 +535,32 @@ describe("counting plays made outside QueuePilot", () => {
     expect(completions().size).toBe(0)
   })
 
+  test("a reset date adopted during the history read clears nothing, so the plays still count", async () => {
+    store.settlement = null
+    const { provider } = providerWith([
+      play("h1", "101", 3),
+    ])
+    const read = provider.outsidePlays?.bind(provider)
+    provider.outsidePlays = async (query) => {
+      store.settlement = {
+        settledAt: sec(NOW),
+        reason: "adopted",
+      }
+      return (
+        (await read?.(query)) ?? {
+          plays: [],
+          unknownProfiles: [],
+        }
+      )
+    }
+    expect(
+      await countOutsidePlays("winter", cfg, {
+        now: NOW,
+        provider,
+      }),
+    ).toEqual({ counted: 1 })
+  })
+
   test("reads the collections again when the queue's libraries change", async () => {
     const { provider, readsOfCollections } = providerWith([
       play("h1", "888", 5),

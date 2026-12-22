@@ -409,34 +409,49 @@ try {
       !refused.ok,
       String(refused.status),
     )
-    const create = async (body: Record<string, unknown>) =>
-      (
-        await fetch(`${BASE}/api/sets`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            label: "Refused",
-            kind: "picks",
-            sections: [1],
-            ...body,
-          }),
-        })
-      ).status
-    const statuses = [
-      await create({ watch_history_profiles: ["Grace"] }),
-      await create({
-        kind: "rules",
+    const refusalOf = async (
+      body: Record<string, unknown>,
+    ): Promise<string> => {
+      const res = await fetch(`${BASE}/api/sets`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          label: "Refused",
+          kind: "picks",
+          source: "queue",
+          sections: [1],
+          ...body,
+        }),
+      })
+      const { error } = (await res.json()) as {
+        error?: string
+      }
+      return `${res.status} ${error ?? ""}`
+    }
+    // By message, because all three answer 400 and one rule could stand in for another.
+    const refusals = [
+      await refusalOf({
         watch_history_profiles: ["Grace"],
       }),
-      await create({
+      await refusalOf({
+        kind: "rules",
+        source: "rotation",
+        watch_history_profiles: ["Grace"],
+      }),
+      await refusalOf({
         watch_history: "queue",
         watch_history_profiles: { Grace: true },
       }),
     ]
+    const expected = [
+      "400 watch_history_profiles needs watch_history: queue",
+      "400 watch_history_profiles is only valid on curated queues",
+      "400 watch_history_profiles must be a list of profile names",
+    ]
     check(
       "creating a queue holds the same three rules",
-      statuses.every((status) => status === 400),
-      statuses.join(", "),
+      JSON.stringify(refusals) === JSON.stringify(expected),
+      refusals.join(" | "),
     )
   } finally {
     await browser.close()

@@ -31,6 +31,25 @@ export function completedFor(
   return new Set(rows.map((row) => String(row.item_key)))
 }
 
+/** One item's completion, by primary key: a playback heartbeat asks this on every tick. */
+function isItemCompleted(
+  setId: string,
+  entryKey: string,
+  itemKey: string,
+): boolean {
+  return Boolean(
+    prepareChecked<{ is_completed: number }>(
+      bookOfRecord(),
+      `SELECT is_completed FROM queue_entry_history
+       WHERE set_id = :set_id AND entry_key = :entry_key AND item_key = :item_key`,
+    ).get({
+      set_id: setId,
+      entry_key: entryKey,
+      item_key: itemKey,
+    })?.is_completed,
+  )
+}
+
 export function progressFor(
   setId: string,
   entryKey: string,
@@ -66,7 +85,7 @@ export function savePosition(
 ): void {
   // Only when this REOPENS a finished item. A first play saves positions too, and settling
   // those could hide the very play that finishes it.
-  if (completedFor(setId, entryKey).has(itemKey))
+  if (isItemCompleted(setId, entryKey, itemKey))
     settleItem(setId, entryKey, itemKey)
   prepareChecked(
     bookOfRecord(),
