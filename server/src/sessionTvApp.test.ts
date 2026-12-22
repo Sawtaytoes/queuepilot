@@ -10,6 +10,12 @@ import {
   scopedDevice,
   withDevice,
 } from "./deviceScope.js"
+import { drawRandom, drawWithSeed } from "./drawRandom.js"
+import {
+  clearLineupSeeds,
+  keptLineupSeed,
+  lineupSeed,
+} from "./nativeLineup.js"
 import * as playback from "./playback.js"
 import * as resume from "./resume.js"
 import * as section from "./section.js"
@@ -59,6 +65,8 @@ const ctl = vi.hoisted(() => ({
   // The file reads, but a field cannot be normalized: the real loader throws.
   isRegistryMalformed: false,
   buckets: 0,
+  // What `drawRandom()` gave each Plex-path draw: which seed it ran under.
+  draws: [] as number[],
   states: [] as Record<string, unknown>[],
   // The order of the steps that touch the Shield and the Plex server's log.
   steps: [] as string[],
@@ -159,6 +167,8 @@ vi.mock("./providers/index.js", () => ({
     profileBinding: async (binding: object) => binding,
     buckets: async () => {
       ctl.buckets += 1
+      const { drawRandom } = await import("./drawRandom.js")
+      ctl.draws.push(drawRandom())
       if (!ctl.isAdbEnabled)
         return {
           play: [
@@ -219,6 +229,7 @@ beforeEach(() => {
     requires_profile: "Older Kids",
   }
   ctl.buckets = 0
+  ctl.draws = []
   ctl.states = []
   ctl.steps = []
   ctl.isFsm = true
@@ -774,4 +785,60 @@ test("a successful Plex handoff starts both watcher plans against its own play q
       playQueueID: 71,
     }),
   )
+})
+
+test("a Plex start plays the lineup the TV showed, and the next read draws a new one", async () => {
+  clearLineupSeeds()
+  vi.useFakeTimers()
+  sittingOnTvTwo()
+  ctl.route = { app: "plex", reason: "no remote start" }
+  ctl.holiday = {
+    ...ctl.holiday,
+    source: "rotation",
+    requires_profile: null,
+  }
+  ctl.isAdbEnabled = false
+  ctl.handoff.mockResolvedValueOnce({
+    played: true,
+    playQueueID: 72,
+  })
+  // The TV's guide or full queue drew the queue under this seed.
+  const seed = lineupSeed("holiday")
+  const shown = await drawWithSeed(seed, async () =>
+    drawRandom(),
+  )
+  expect(
+    await startSession({ set: "holiday", target: tvThree }),
+  ).toMatchObject({ ok: true })
+  expect(ctl.draws).toEqual([shown])
+  expect(keptLineupSeed("holiday")).toBeNull()
+  vi.useRealTimers()
+})
+
+test("a Plex start with no lineup shown draws as it always did", async () => {
+  clearLineupSeeds()
+  ctl.route = { app: "plex", reason: "no remote start" }
+  ctl.holiday = {
+    ...ctl.holiday,
+    source: "rotation",
+    requires_profile: null,
+  }
+  ctl.isAdbEnabled = false
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(0.75)
+  ctl.handoff.mockImplementationOnce(async () => {
+    // A TV opens Home while the handoff is still on its way.
+    lineupSeed("holiday")
+    return { played: true, playQueueID: 73 }
+  })
+  vi.useFakeTimers()
+  expect(
+    await startSession({ set: "holiday", target: tvThree }),
+  ).toMatchObject({ ok: true })
+  expect(ctl.draws).toEqual([0.75])
+  // This sitting never drew under that seed, so what the TV shows stays.
+  expect(keptLineupSeed("holiday")).not.toBeNull()
+  vi.useRealTimers()
+  random.mockRestore()
 })
