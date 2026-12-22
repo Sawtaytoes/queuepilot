@@ -192,6 +192,7 @@ async function handleStart(
     "[mqttd] session/start",
     JSON.stringify({
       set: payload.set,
+      rating_key: payload.rating_key,
       kind: payload.kind,
       profile: payload.profile,
       // `target?.id || target` in the original: a Device logs its id, and anything else (a

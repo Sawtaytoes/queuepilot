@@ -42,6 +42,8 @@
 //   7. **`set: "auto"` still routes.** The UC remote's screen buttons still send it, and the
 //      profile-driven branch is the one piece of the wire that resolves an id the card does
 //      NOT carry.
+//      The same goes for a start that names one title (`rating_key`), which must reach the
+//      signed-in profile and never the registry, and must be refused beside a `set`.
 //   8. **A manual top-up tick is answered.** QueuePilot normally wakes itself and publishes
 //      each result. The MQTT command stays as the manual seam, and its reply topic is part of
 //      the contract.
@@ -832,6 +834,47 @@ async function main(): Promise<void> {
         ),
       ),
     )
+
+    // A start that names one title has no `set`, which is also what "auto" looks like. Both wait
+    // for the profile, so the refusals below are what prove that the title was read.
+    const title = await startAndRead({
+      rating_key: "4821",
+      via: "ha",
+    })
+    ok(
+      "a title start reaches the signed-in profile",
+      title.some(
+        (message) => message.awaiting === "profile",
+      ),
+      JSON.stringify(
+        title.map(
+          (message) => message.awaiting ?? message.error,
+        ),
+      ),
+    )
+    for (const [name, payload] of [
+      ["with a queue beside it", { set: "bob" }],
+      ["that is not a key", { rating_key: "../1" }],
+    ] as const) {
+      const refused = await startAndRead({
+        rating_key: "4821",
+        via: "ha",
+        ...payload,
+      })
+      ok(
+        `a title start ${name} is refused before Plex opens`,
+        refused.some(
+          (message) =>
+            typeof message.error === "string" &&
+            /^That start /.test(message.error),
+        ) && !refused.some((message) => message.awaiting),
+        JSON.stringify(
+          refused.map(
+            (message) => message.awaiting ?? message.error,
+          ),
+        ),
+      )
+    }
 
     // ---- 8: a top-up tick is answered ----------------------------------------------- //
     const topupsBefore = topups.length

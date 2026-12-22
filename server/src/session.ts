@@ -58,6 +58,7 @@ import {
   seasonReturnLabel,
 } from "./season.js"
 import * as section from "./section.js"
+import { titleLineup, titleRequest } from "./titleStart.js"
 import * as tvAppStart from "./tvAppStart.js"
 import type {
   CancelFlag,
@@ -173,7 +174,8 @@ export type SessionResult =
       // eslint-disable-next-line @typescript-eslint/naming-convention -- one arm of a result whose other arm is the MQTT `playback` payload
       ok: true
       playback: HandoffResult
-      set: string
+      /** Null for one title, which belongs to no queue. */
+      set: string | null
       count: number
     }
   | HandoffResult
@@ -353,6 +355,140 @@ async function startInQueuePilotTv(
   return { ok: true, playback, set: setName, count: 0 }
 }
 
+/** The profile Plex is signed in as on the player, read from it or from the server's log. */
+async function signedInProfile(
+  payload: SessionStartPayload,
+  cancel: CancelFlag,
+): Promise<string | null> {
+  _publishState({
+    awaiting: "profile",
+    ...SESSION.asDict(),
+  })
+  const active = await playback.currentAccount({
+    device:
+      typeof payload.target === "object"
+        ? payload.target
+        : null,
+    timeoutMs: 1_000,
+  })
+  return (
+    active?.title ??
+    (await profiles.waitForProfile({
+      cancel,
+      match: null,
+    }))
+  )
+}
+
+function refuseWithoutProfile(): SessionResult {
+  _publishState({
+    error:
+      "no profile is signed in on the Shield. Open Plex and pick one.",
+    ...SESSION.asDict(),
+  })
+  return { error: "no profile" }
+}
+
+/**
+ * Start one title in Plex, as the profile signed in there (`titleStart.ts`).
+ *
+ * Like a QueuePilot TV start, this keeps no sitting: no set, lineup, or playQueue. Advance and
+ * top-up have nothing to extend, and the completion watcher has no queue to reconcile. It keeps
+ * the player and the account, so the controls reach what is playing.
+ */
+async function startOneTitle(
+  ratingKey: string,
+  payload: SessionStartPayload,
+  cancel: CancelFlag,
+  isSuperseded: () => boolean,
+  beginPlaybackChange: BeginPlaybackChange,
+): Promise<SessionResult> {
+  await openPlex(cancel, beginPlaybackChange)
+  if (isSuperseded()) return { cancelled: true }
+  const profileTitle = await signedInProfile(
+    payload,
+    cancel,
+  )
+  if (isSuperseded()) return { cancelled: true }
+  if (!profileTitle) return refuseWithoutProfile()
+
+  const lineup = await titleLineup(ratingKey, profileTitle)
+  if (isSuperseded()) return { cancelled: true }
+  if ("error" in lineup) {
+    _publishState({
+      error: lineup.error,
+      ...SESSION.asDict(),
+    })
+    return { error: "title" }
+  }
+  const { label, items, offsetMs, userUuid, accountId } =
+    lineup
+  console.log(
+    `[session] title ${ratingKey}: playing ${items.length} item(s) as '${profileTitle}'`,
+  )
+
+  const provider = providerFor("plex")
+  const artifact = provider.materialize(items, {
+    offset: offsetMs,
+    setName: null,
+    setLabel: label,
+    binding: {
+      plex_user: profileTitle,
+      account_id: accountId,
+      user_uuid: userUuid,
+      allowed_ratings: null,
+      movie_ratings: null,
+      watch_count_accounts: null,
+      movie_excludes: [],
+    },
+  }) as ProviderArtifact
+  const device =
+    typeof payload.target === "object"
+      ? (payload.target ?? null)
+      : null
+  // As for a queue: the push can go out with ADB off, so the old sitting ends before it.
+  beginPlaybackChange()
+  const result = await withCancellation(
+    () => isCancelled(cancel),
+    () =>
+      provider.handoff(artifact, {
+        isFsmUsed: PLAYBACK_FSM,
+        device,
+        ...(PLAYBACK_FSM
+          ? {
+              requiredProfile: null,
+              cancel,
+              setLabel: label,
+            }
+          : {}),
+      }),
+  )
+  if (isSuperseded()) return { cancelled: true }
+  if (result && "cancelled" in result && result.cancelled)
+    return result
+  if (result?.error) {
+    _publishState({
+      error: result.error,
+      playback: result,
+      ...SESSION.asDict(),
+    })
+    return result
+  }
+  Object.assign(SESSION, {
+    device,
+    profile: profileTitle,
+    userUuid,
+  })
+  _publishLastPlayed(lastPlayedFromItem(items[0]))
+  _publishState({ playback: result, ...SESSION.asDict() })
+  return {
+    ok: true,
+    playback: result,
+    set: null,
+    count: items.length,
+  }
+}
+
 /**
  * Start a session from an MQTT/API payload.
  */
@@ -363,6 +499,23 @@ async function startSessionOnDevice(
   beginPlaybackChange: BeginPlaybackChange,
 ): Promise<SessionResult> {
   if (isSuperseded()) return { cancelled: true }
+  // Before "auto", which is what a payload without a `set` means.
+  const title = titleRequest(payload)
+  if (title && "error" in title) {
+    _publishState({
+      error: title.error,
+      ...SESSION.asDict(),
+    })
+    return { error: "title" }
+  }
+  if (title)
+    return startOneTitle(
+      title.ratingKey,
+      payload,
+      cancel,
+      isSuperseded,
+      beginPlaybackChange,
+    )
   let setName: string | null = payload.set || "auto"
   const cardProfile = payload.profile || null
   // "Play THIS entry" — an entry key from the web grid's per-tile ▶, narrowing the lineup to
@@ -395,32 +548,9 @@ async function startSessionOnDevice(
   const reg = isAuto ? routing.loadSets() : null
 
   if (isAuto) {
-    _publishState({
-      awaiting: "profile",
-      ...SESSION.asDict(),
-    })
-    const active = await playback.currentAccount({
-      device:
-        typeof payload.target === "object"
-          ? payload.target
-          : null,
-      timeoutMs: 1_000,
-    })
-    const title =
-      active?.title ??
-      (await profiles.waitForProfile({
-        cancel,
-        match: null,
-      }))
+    const title = await signedInProfile(payload, cancel)
     if (isSuperseded()) return { cancelled: true }
-    if (!title) {
-      _publishState({
-        error:
-          "no profile is signed in on the Shield. Open Plex and pick one.",
-        ...SESSION.asDict(),
-      })
-      return { error: "no profile" }
-    }
+    if (!title) return refuseWithoutProfile()
     profileTitle = detectedProfile = title
     setName =
       routing.channelFor(
