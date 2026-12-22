@@ -1677,6 +1677,7 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
   server/node_modules/.bin/tsx e2e/tile-lane-test.ts     # the tile's three controls
 server/node_modules/.bin/tsx e2e/collection-reorder-test.ts  # a re-ordered collection reaches the panel
 server/node_modules/.bin/tsx e2e/rewatch-members-test.ts  # Movies Rules manual members reach playback
+server/node_modules/.bin/tsx e2e/member-start-test.ts  # a rules queue member keeps its start point
 server/node_modules/.bin/tsx e2e/provider-cache-test.ts  # a warm page makes no provider call
 server/node_modules/.bin/tsx e2e/store-backend-parity-test.ts  # both store backends agree
 server/node_modules/.bin/tsx e2e/people-test.ts          # the people confirmation gate

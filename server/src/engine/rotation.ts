@@ -25,8 +25,10 @@ import type {
 import type { EntryDescriptor } from "./resolve.js"
 import {
   describe,
+  orderCollectionChildren,
   resolveMember,
   resolveQueueEntry,
+  startMemberIndex,
 } from "./resolve.js"
 import { setSections } from "./routing.js"
 import {
@@ -253,17 +255,30 @@ export async function memberBuckets(
     // one bucket each, resolved exactly as a hand-added show member would be, so each one
     // rotates on its own. `weight` rides down to every child: it was the collection's share
     // of a round, and after the split each child asks for that share.
+    //
+    // The collection's START means what it means on a whole collection (resolve.ts
+    // collectionItems): the children before the named one stay out, and the named one begins
+    // at the season and episode.
     if (desc.collection && isSplitting) {
-      for (const child of await collectionChildrenOf(
-        client,
-        cfg,
-        desc.collection,
-        tok,
-      )) {
+      const children = orderCollectionChildren(
+        await collectionChildrenOf(
+          client,
+          cfg,
+          desc.collection,
+          tok,
+        ),
+        desc.collectionOrder,
+      )
+      const floorAt = startMemberIndex(children, desc.start)
+      for (const [index, child] of children.entries()) {
+        if (index < floorAt) continue
         const childDesc = describe({
           ratingKey: String(child.ratingKey),
           title: child.title,
           weight: desc.weight,
+          ...(index === floorAt
+            ? { start: desc.start }
+            : {}),
         })
         const res = await resolveMember(
           client,
@@ -306,6 +321,26 @@ export async function memberBuckets(
   return buckets
 }
 
+/**
+ * The channel's `starts` map with each show member's own start on top.
+ *
+ * A member that has played to its end contributes no bucket, so the dedupe below cannot see it
+ * and the rule pool offers the same show again. Without the member's floor that is every
+ * unwatched episode BEFORE the start, which is what the start was set to skip.
+ */
+function startsWithMembers(
+  cfg: RotationCfg,
+): RotationCfg["starts"] {
+  const own = memberDescs(cfg).flatMap((desc) =>
+    desc.ratingKey && desc.start
+      ? [[desc.ratingKey, desc.start] as const]
+      : [],
+  )
+  return own.length
+    ? { ...cfg.starts, ...Object.fromEntries(own) }
+    : cfg.starts
+}
+
 // A rotation channel's pool: the dynamic rule PLUS its explicit `members:` (additive includes —
 // members play ON TOP of the rule pool). Deduped by ratingKey (members win) so a member that also
 // matches the rule isn't queued twice. Port of channel_buckets.
@@ -317,7 +352,7 @@ export async function channelBuckets(
 ): Promise<Bucket[]> {
   const rule = await unwatchedBuckets(
     client,
-    cfg,
+    { ...cfg, starts: startsWithMembers(cfg) },
     binding,
     rng,
   )

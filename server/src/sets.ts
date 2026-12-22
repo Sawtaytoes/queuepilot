@@ -24,6 +24,10 @@ import {
   INFINITE,
 } from "./engine/playbackLength.js"
 import { toWeight } from "./engine/weight.js"
+import {
+  normalizeCollectionOrder,
+  normalizeStart,
+} from "./entryFormat.js"
 // The same hard cap a per-entry override is clamped to (queues.setEpisodes), applied to the
 // set-wide default so a hand-posted value cannot queue a whole library.
 // ROTATION_LENGTH is read here as well as by the engine, because "equal to the default" is
@@ -617,6 +621,8 @@ function memberWriteValue(
       title?: unknown
       episodes?: unknown
       weight?: unknown
+      start?: unknown
+      collection_order?: unknown
     }
     const memberObject: MemberObject = {}
     if (
@@ -640,6 +646,19 @@ function memberWriteValue(
     // never written, so an unweighted members list keeps its current shape on disk.
     const weight = toWeight(src.weight)
     if (weight > 1) memberObject.weight = weight
+    // Where this member begins, and a collection's own order. The engine reads both off the
+    // member (engine/rotation.ts memberBuckets), so a field missing here is a setting that
+    // the page offers and the next read has lost. Cleaned by the queue entry's own rules.
+    // `history` is an entry's old place for its history source, and a member has none.
+    const start = normalizeStart(src.start)
+    if (start) {
+      delete start.history
+      memberObject.start = start
+    }
+    const order = normalizeCollectionOrder(
+      src.collection_order,
+    )
+    if (order.length) memberObject.collection_order = order
     return memberObject.ratingKey ||
       memberObject.collection ||
       memberObject.title

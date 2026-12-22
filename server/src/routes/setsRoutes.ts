@@ -381,14 +381,6 @@ export function setsRoutes(): Hono {
         set.members || [],
         6,
         async (value, index) => {
-          // A hand-written {collection: <name>} mapping resolves like its string spelling.
-          const memberValue =
-            value &&
-            typeof value === "object" &&
-            value.collection &&
-            value.ratingKey == null
-              ? `Collection: ${value.collection}`
-              : value
           const start =
             value &&
             typeof value === "object" &&
@@ -399,13 +391,13 @@ export function setsRoutes(): Hono {
           // collection read identically (member poster + title, collection as the badge).
           const core = await tiles.resolveTile(
             sections,
-            memberValue,
+            value,
             start,
             scope,
           )
           return {
             index,
-            raw: value, // the ORIGINAL value (not the collection-mapped `v`) round-trips for PATCH
+            raw: value, // the stored value round-trips for PATCH
             ...core,
             start,
             // Per-member episodes/weight, read off the stored mapping (a bare ratingKey or a

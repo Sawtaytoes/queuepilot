@@ -560,6 +560,38 @@ try {
     await status(),
   )
 
+  // --- A START POINT ----------------------------------------------------------------- //
+  isSaveRefused = false
+  await storeMembers(["701", "702"])
+  await open(2)
+  const kettle = page.locator(
+    '#chmembers li.tile[data-key="701"]',
+  )
+  await kettle.locator(".next").click()
+  await page.waitForSelector("#startmodal[data-open]", {
+    timeout: 15000,
+  })
+  await page.waitForSelector(
+    '[data-testid="start-episode"]:visible',
+    { timeout: 15000 },
+  )
+  await pickValue(
+    page,
+    '[data-testid="start-episode"]',
+    "3",
+  )
+  await page.click("#start-save")
+  await releaseSave()
+  await open(2)
+  ok(
+    "a start picked on a member is still there after a reload",
+    (await kettle.locator(".startbadge").count()) === 1 &&
+      (await kettle.locator(".next").innerText()).includes(
+        "E3",
+      ),
+    await kettle.innerText(),
+  )
+
   // --- AN EDIT AFTER A REFUSED SAVE, BEFORE THE GRID IS READ AGAIN ---------------------- //
   // The server has the old list, and the grid still shows the refused edit. What the
   // next edit sends must be what the screen shows, not a mix of the two.
@@ -839,7 +871,7 @@ try {
 
   ok(
     "every write was held by this suite",
-    saveCount === 22,
+    saveCount === 23,
     saveCount,
   )
   ok("no page errors", pageErrors.length === 0, pageErrors)
