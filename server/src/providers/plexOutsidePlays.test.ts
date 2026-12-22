@@ -166,3 +166,34 @@ describe("the Plex history a queue may count", () => {
     expect(playOfHistoryRow({ viewedAt: 5 })).toBeNull()
   })
 })
+
+describe("a play's collections", () => {
+  test("are read once per item through the provider's own client", async () => {
+    let reads = 0
+    const client: PlexClient = {
+      container(): PlexMediaContainer {
+        reads += 1
+        return {
+          Metadata: [
+            {
+              ratingKey: "555",
+              Collection: [{ tag: "Shorts" }, {}],
+            },
+          ],
+        } as PlexMediaContainer
+      },
+      accountToken: () => null,
+    }
+    const provider = plexProvider({
+      client,
+      resolveProfileUser,
+    })
+    expect(await provider.collectionsOf?.("555")).toEqual([
+      "Shorts",
+    ])
+    expect(await provider.collectionsOf?.("555")).toEqual([
+      "Shorts",
+    ])
+    expect(reads).toBe(1)
+  })
+})

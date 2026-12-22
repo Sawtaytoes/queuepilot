@@ -27,7 +27,6 @@ import * as select from "../engine/select.js"
 import { toWeight } from "../engine/weight.js"
 import * as playback from "../playback.js"
 import {
-  playingContext,
   sections as plexSections,
   profileUser,
   showEpisodes,
@@ -179,6 +178,9 @@ const defaultRng: Rng = {
  * `client` is injectable so the parity gates can substitute plex-replay.js exactly as they
  * do today — the replay client is what proves this seam is real rather than decorative.
  */
+/** Collection names per played item, for `collectionsOf`. */
+const _collectionsOf = new Map<string, string[]>()
+
 /** The rating key at the end of a `/library/metadata/<rk>` path, or null. */
 function ratingKeyOfPath(path: unknown): string | null {
   const match = /\/library\/metadata\/(\d+)$/.exec(
@@ -377,13 +379,26 @@ export function plexProvider({
       return { plays, unknownProfiles }
     },
 
-    /** Collection names as Plex tags them — the only join to a `{collection: <name>}` entry. */
+    /**
+     * Collection names as Plex tags them — the only join to a `{collection: <name>}` entry.
+     * Read through this provider's own client and kept for the life of the process, because
+     * membership rarely changes and a guide read must not ask again for every play. A failed
+     * read is not kept.
+     */
     async collectionsOf(
       itemKey: string,
     ): Promise<string[]> {
-      return (
-        (await playingContext(itemKey))?.collections ?? []
+      const known = _collectionsOf.get(itemKey)
+      if (known) return known
+      const mc = await plexClient.container(
+        `/library/metadata/${encodeURIComponent(itemKey)}`,
+        null,
       )
+      const names = (mc.Metadata?.[0]?.Collection || [])
+        .map((collection) => collection.tag)
+        .filter((tag): tag is string => Boolean(tag))
+      _collectionsOf.set(itemKey, names)
+      return names
     },
 
     /**
