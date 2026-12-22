@@ -22,6 +22,37 @@ export const isNowLive = (now: NowState) =>
         now.now.state === "paused"),
   )
 
+/** QueuePilot TV plays this, so the TV's own controls move between items and seek. */
+export const isOnQueuePilotTv = (now: NowState) =>
+  now.now?.app === "queuepilot-tv"
+
+/** A QueuePilot TV start with nothing on screen yet. It can be stopped, and nothing else. */
+export const isNowWaiting = (now: NowState) =>
+  isOnQueuePilotTv(now) &&
+  (now.now?.state === "starting" ||
+    now.now?.state === "awaiting-pin")
+
+/** What the bar says is on screen, or is on its way there. `queueName` names a waiting queue. */
+export function nowPlayingText(
+  now: NowState,
+  queueName: string | null,
+): string {
+  const payload = now.now
+  const show = payload?.showTitle
+  const item =
+    show && payload?.title
+      ? `${show} — ${payload.title}`
+      : payload?.title || show || ""
+
+  if (!isNowWaiting(now)) return item || "Playing"
+
+  const what = item || queueName || "the queue"
+
+  return payload?.state === "awaiting-pin"
+    ? `Enter the TV PIN on the TV to start ${what}`
+    : `Starting ${what}`
+}
+
 /**
  * WHERE playback has actually reached, in MILLISECONDS — the one client-side converter.
  *

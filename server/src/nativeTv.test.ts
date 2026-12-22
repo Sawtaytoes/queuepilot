@@ -331,13 +331,19 @@ vi.mock("./queueItemAdd.js", () => ({
   },
 }))
 
+import { withDevice } from "./deviceScope.js"
 import { drawRandom } from "./drawRandom.js"
 import { profileKey } from "./nativeAccess.js"
 import { clearLineupSeeds } from "./nativeLineup.js"
 import { LOCKOUT_MS, resetLockState } from "./nativeLock.js"
+import {
+  _resetNativeNow,
+  nativeNow,
+} from "./nativeNowPlaying.js"
 import { layoutFor } from "./nativeQueueDetail.js"
 import {
   _resetLastRewatchPicks,
+  _resetPlayerOfInstall,
   continueNativePlan,
   createNativePlan,
   type NativeEvent,
@@ -360,6 +366,7 @@ import {
   hasStartTicket,
   issueStartTicket,
 } from "./tvAppStart.js"
+import type { Device } from "./types.js"
 
 const event = (sequence = 1): NativeEvent => ({
   id: `event-${sequence}-fixture`,
@@ -2037,6 +2044,132 @@ describe("native TV PIN lock", () => {
       },
     )
     expect(opened.status).toBe(200)
+  })
+
+  test("the web app shows a card's start on its player while the TV PIN is asked, then as it plays", async () => {
+    _resetNativeNow()
+    _resetPlayerOfInstall()
+    const ticket = withDevice(
+      { id: "tv-two" } as Device,
+      () => issueStartTicket("watch"),
+    )
+    const start = (
+      path: string,
+      body: object,
+      extra: Record<string, string> = {},
+    ) =>
+      app().request(path, {
+        method: "POST",
+        headers: headers(extra),
+        body: JSON.stringify(body),
+      })
+    const shown = () => nativeNow("tv-two")
+    expect(
+      (
+        await start("/native/remote-starts", {
+          setId: "watch",
+          ticket,
+        })
+      ).status,
+    ).toBe(423)
+    expect(shown()).toMatchObject({
+      set: "watch",
+      now: { state: "awaiting-pin", deviceId: "tv-two" },
+    })
+    const { unlockToken } = (await (
+      await unlockWith("2468")
+    ).json()) as { unlockToken: string }
+    const unlocked = { "X-QueuePilot-Unlock": unlockToken }
+    const plan = (await (
+      await start(
+        "/native/remote-starts",
+        { setId: "watch", ticket },
+        unlocked,
+      )
+    ).json()) as { id: string; sessionKey: string }
+    expect(shown()?.now.state).toBe("starting")
+    // Plex cannot take the report. The TV plays all the same.
+    fixture.timeline.mockRejectedValueOnce(
+      new Error("Plex could not save playback progress"),
+    )
+    await expect(
+      nativeEvent(plan.id, plan.sessionKey, event()),
+    ).rejects.toThrow()
+    expect(shown()?.now).toMatchObject({
+      state: "playing",
+      position: 1,
+      duration: 30,
+    })
+    // A refused report says nothing about the TV.
+    await expect(
+      nativeEvent(plan.id, plan.sessionKey, {
+        ...event(),
+        index: 5,
+        state: "stopped",
+      }),
+    ).rejects.toThrow("Stale")
+    expect(shown()?.now.state).toBe("playing")
+    await nativeEvent(plan.id, plan.sessionKey, {
+      ...event(2),
+      state: "stopped",
+    })
+    expect(shown()).toBeNull()
+    // The person starts a queue on that TV itself, after this server restarted: no ticket names
+    // the player, and the TV's install does.
+    _resetPlayerOfInstall()
+    expect(
+      (
+        await start(
+          "/native/sessions",
+          { setId: "watch" },
+          unlocked,
+        )
+      ).status,
+    ).toBe(200)
+    expect(shown()?.now.state).toBe("starting")
+    _resetNativeNow()
+  })
+
+  test("a start stopped while the TV waits for its answer does not come back as a PIN wait", async () => {
+    _resetNativeNow()
+    let isStopped = false
+    const ticket = withDevice(
+      { id: "tv-two" } as Device,
+      () =>
+        issueStartTicket(
+          "watch",
+          () => false,
+          () => {
+            // The claim reads "not stopped". Stop is pressed right after it.
+            const isStoppedBefore = isStopped
+            isStopped = true
+            return isStoppedBefore
+          },
+        ),
+    )
+    const answer = await app().request(
+      "/native/remote-starts",
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ setId: "watch", ticket }),
+      },
+    )
+    expect(answer.status).toBe(423)
+    expect(nativeNow("tv-two")).toBeNull()
+  })
+
+  test("a sitting on a TV that no start names is shown for no player", async () => {
+    _resetNativeNow()
+    _resetPlayerOfInstall()
+    fixture.queues = originalQueues
+    const plan = await createNativePlan("watch", {
+      proof: "fixture-profile",
+      deviceId: "another-install-0001",
+    })
+    expect(plan).not.toHaveProperty("playerId")
+    await nativeEvent(plan.id, plan.sessionKey, event())
+    expect(nativeNow(null)).toBeNull()
   })
 
   test("a queue locked, or a PIN changed, while a card's start is made asks for the PIN", async () => {

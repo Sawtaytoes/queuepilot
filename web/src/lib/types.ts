@@ -768,6 +768,12 @@ export type Device = {
 export type NowState = {
   now: {
     deviceId?: string
+    /** Set when QueuePilot TV plays this, and absent when Plex does. */
+    app?: string
+    /**
+     * `playing` and `paused` are on screen. QueuePilot TV also has `starting` (nothing plays
+     * yet) and `awaiting-pin` (the TV asks for the TV PIN).
+     */
     state?: string
     ratingKey?: string
     plexServer?: string | null

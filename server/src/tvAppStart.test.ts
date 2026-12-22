@@ -120,6 +120,10 @@ import { join } from "node:path"
 import { withDevice } from "./deviceScope.js"
 import { loadSets } from "./engine/routing.js"
 import {
+  _resetNativeNow,
+  nativeNow,
+} from "./nativeNowPlaying.js"
+import {
   claimStartTicket,
   hasStartTicket,
   issueStartTicket,
@@ -986,6 +990,59 @@ describe("startInTvApp", () => {
       expect(claimStartTicket(ticket, "holiday")).toBe(true)
     } finally {
       vi.useRealTimers()
+    }
+  })
+  test("the web app shows a start on its own player from the dispatch, and drops one that failed", async () => {
+    _resetNativeNow()
+    const tvTwo = {
+      id: "tv-two",
+      mode: "client",
+      adbTarget: "192.0.2.31:5555",
+    } as Device
+    expect(
+      await withDevice(tvTwo, () =>
+        startInTvApp("holiday"),
+      ),
+    ).toEqual({ ok: true })
+    expect(nativeNow("tv-two")).toMatchObject({
+      set: "holiday",
+      now: { state: "starting", deviceId: "tv-two" },
+    })
+    expect(nativeNow(null)).toBeNull()
+    ctl.startOutput = null
+    await startInTvApp("holiday")
+    expect(nativeNow(null)).toBeNull()
+    expect(nativeNow("tv-two")).not.toBeNull()
+    _resetNativeNow()
+  })
+  test("a start the TV holds stays in the bar when a newer start replaces it, and leaves it on Stop", async () => {
+    vi.useFakeTimers()
+    try {
+      for (const isStopPressed of [false, true]) {
+        _resetNativeNow()
+        ctl.foreground = ""
+        ctl.staysBehind = true
+        let isReplaced = false
+        const pending = startInTvApp(
+          "holiday",
+          () => isReplaced,
+        )
+        await vi.advanceTimersByTimeAsync(500)
+        // The TV posts the ticket, and is asked for the TV PIN.
+        const ticket = String(ctl.calls.at(-1)?.[16])
+        expect(claimStartTicket(ticket, "holiday")).toBe(
+          true,
+        )
+        releaseStartTicket(ticket)
+        if (isStopPressed) stopPendingStarts(null)
+        else isReplaced = true
+        await vi.advanceTimersByTimeAsync(1000)
+        expect((await pending).ok).toBe(false)
+        expect(nativeNow(null) == null).toBe(isStopPressed)
+      }
+    } finally {
+      vi.useRealTimers()
+      _resetNativeNow()
     }
   })
   test("reports an intent Android refused", async () => {

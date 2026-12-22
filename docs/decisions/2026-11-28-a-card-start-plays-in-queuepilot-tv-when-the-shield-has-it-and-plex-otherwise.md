@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Type:** Playback routing / native TV / device control
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** In part (item 4, the Now playing bar): [The Now playing bar shows a QueuePilot TV sitting](2026-12-22-the-now-playing-bar-shows-a-queuepilot-tv-sitting.md)
 
 ## Decision
 

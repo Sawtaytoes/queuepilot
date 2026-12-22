@@ -252,19 +252,76 @@ ok(
     .count()) === 0,
 )
 
-// The people filter used to reach only Picks. A value that matches no audience is a compact
-// regression case: every Picks shelf was hidden while every Rules shelf incorrectly remained.
-await page.goto(
-  `${BASE}/queues?people=nobody-in-this-fixture`,
-  { waitUntil: "domcontentloaded" },
+// The people filter used to reach only Picks. The fixture files nobody on a queue, and such a
+// queue passes every people filter (decision
+// `2026-08-25-a-queue-nobody-is-filed-on-is-never-filtered-out`), so each one gets an audience
+// here. The count beside "Anyone" says that the queues are loaded: with none drawn yet, "no
+// shelf is visible" is true of any page. A shelf that names its person says that the audiences
+// are loaded too: they come after the queues, and until then every shelf shows.
+const { sets: everyQueue } = (await (
+  await fetch(`${BASE}/api/sets`)
+).json()) as { sets: { id: string }[] }
+const showsShelves = (person: string, count: number) =>
+  page
+    .goto(`${BASE}/queues?people=${person}`, {
+      waitUntil: "domcontentloaded",
+    })
+    .then(() =>
+      page.waitForFunction(
+        ([loaded, shown]) => {
+          const visible = [
+            ...document.querySelectorAll(".shelf"),
+          ].filter(
+            (shelf) => shelf.getClientRects().length > 0,
+          )
+          return (
+            Number(
+              document.querySelector(
+                "#peoplechips a .filtercount",
+              )?.textContent,
+            ) === loaded &&
+            visible.length === shown &&
+            visible.every((shelf) =>
+              shelf.querySelector(".qperson"),
+            )
+          )
+        },
+        [anyoneCount, count] as const,
+        { timeout: 10000 },
+      ),
+    )
+    .then(
+      () => true,
+      () => false,
+    )
+await page.route("**/api/queue-people", (route) =>
+  route.fulfill({
+    json: {
+      queues: Object.fromEntries(
+        everyQueue.map(({ id }) => [
+          id,
+          [
+            {
+              id: "in-every-queue",
+              kind: "person",
+              position: 0,
+              role: "required",
+            },
+          ],
+        ]),
+      ),
+    },
+  }),
 )
-await page.waitForSelector("#peoplechips", {
-  timeout: 30000,
-})
+ok(
+  "the people filter keeps every queue that names the person",
+  await showsShelves("in-every-queue", anyoneCount),
+)
 ok(
   "the people filter applies to Rules as well as Picks",
-  (await page.locator(".shelf:visible").count()) === 0,
+  await showsShelves("nobody-in-this-fixture", 0),
 )
+await page.unroute("**/api/queue-people")
 
 await page.goto(`${BASE}/channels/younger`, {
   waitUntil: "domcontentloaded",

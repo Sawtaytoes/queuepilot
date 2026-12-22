@@ -37,6 +37,7 @@ import {
   keptLineupSeed,
   retireLineupSeed,
 } from "./nativeLineup.js"
+import { hideNativeSitting } from "./nativeNowPlaying.js"
 import * as outsidePlays from "./outsidePlays.js"
 import * as playback from "./playback.js"
 import {
@@ -1179,6 +1180,8 @@ export function startSession(
   const beginPlaybackChange = (): void => {
     if (hasRetiredSitting) return
     hasRetiredSitting = true
+    // The TV app keeps a sitting this start replaces, and goes on reporting it as paused.
+    hideNativeSitting(device?.id)
     invalidateDeviceOperations({
       isCurrentOperationKept: true,
     })

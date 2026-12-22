@@ -13,6 +13,7 @@ import * as engineRouting from "../engine/routing.js"
 import { errMessage } from "../errors.js"
 import { isAutoRewatch, wireKindForSet } from "../kind.js"
 import * as mqttc from "../mqttc.js"
+import { hideNativeSitting } from "../nativeNowPlaying.js"
 import * as playback from "../playback.js"
 import * as providerBlocks from "../providers/blocks.js"
 import {
@@ -21,7 +22,7 @@ import {
 } from "../providers/index.js"
 import { isSetAvailable } from "../season.js"
 import * as sets from "../sets.js"
-import { lastNow } from "../sse.js"
+import { nowSnapshot } from "../sse.js"
 import * as tvAppStart from "../tvAppStart.js"
 import type { Device } from "../types.js"
 import { binaryResponse } from "./binaryResponse.js"
@@ -166,6 +167,7 @@ export function playbackRoutes(): Hono {
       tvAppStart.stopPendingStarts(null, {
         isEveryStart: true,
       })
+    const askedAt = Date.now()
     // Same resolution mqttd.handleStart() does for a start command's `target`: the UI
     // sends the registry ID, playback wants the announced ENTRY (it reads .uri/.mode/.name).
     const targetId =
@@ -222,6 +224,7 @@ export function playbackRoutes(): Hono {
               { error: "playback operation was replaced" },
               409,
             )
+          hideNativeSitting(dev?.id)
           const sent = mqttc.endActivity({
             set: originalSet,
             target: targetId ? String(targetId) : null,
@@ -250,6 +253,11 @@ export function playbackRoutes(): Hono {
         dev,
         { isViewerCommand: true },
       )
+      // Also when the stop failed: a QueuePilot TV sitting left behind Home has no player in
+      // front to stop, and one that still plays is back in the bar with its next report.
+      // A start made while a slow stop was answered is not the one that was stopped.
+      if (act === "stop")
+        hideNativeSitting(dev?.id, askedAt)
       return transportResult.ok
         ? context.json({ ok: true })
         : context.json(
@@ -275,11 +283,9 @@ export function playbackRoutes(): Hono {
   app.get("/now", async (context) => {
     // Use the lifecycle's ordered, sitting-owned snapshot. A raw retained payload can still
     // describe the previous sitting while the replacement's first observation is pending.
-    const now = lastNow()
     const st = mqttc.lastState()
     return context.json({
-      now,
-      set: st?.set || null,
+      ...nowSnapshot(),
       kind: st?.kind || null,
       mqtt: mqttc.connected(),
     })

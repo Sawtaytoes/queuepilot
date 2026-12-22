@@ -76,6 +76,8 @@ export interface NativeDevice {
   deviceId: string
   /** `X-QueuePilot-Unlock`, the token `POST /api/native/unlock` returned, or empty. */
   unlockToken: string
+  /** The registry id of the player, when a start's ticket names it (null: the default one). */
+  playerId?: string | null
 }
 
 export const isValidPin = (pin: unknown): pin is string =>

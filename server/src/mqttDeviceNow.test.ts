@@ -30,6 +30,36 @@ const message = (topic: string, value: unknown): void => {
 beforeEach(() => {
   message(T_STATE, { deviceId: null })
 })
+// First: this is the only test that sees the module before any player has an observation.
+test("tells when Plex starts on a player, also one not selected or first seen before anyone listened", () => {
+  const began = vi.fn()
+  const plex = (state: string) =>
+    message(T_NOW_PLAYING, { state })
+  // The retained message lands while the server still boots.
+  plex("idle")
+  mqttc.onPlexStart(began)
+  plex("playing")
+  expect(began.mock.calls).toEqual([["shield"]])
+  plex("buffering")
+  plex("playing")
+  expect(began).toHaveBeenCalledTimes(1)
+  // Plex stops on the default player while another one is selected.
+  message(T_STATE, { deviceId: "tv-two" })
+  plex("idle")
+  message(T_STATE, { deviceId: null })
+  plex("playing")
+  expect(began).toHaveBeenCalledTimes(2)
+  // Nothing says what this player did before, so a first "playing" is no change.
+  mqttc.recordDeviceNowPlaying("tv-two", {
+    state: "playing",
+  })
+  expect(began).toHaveBeenCalledTimes(2)
+  mqttc.recordDeviceNowPlaying("tv-two", null)
+  mqttc.recordDeviceNowPlaying("tv-two", {
+    state: "playing",
+  })
+  expect(began).toHaveBeenLastCalledWith("tv-two")
+})
 test("keeps the legacy default feed out of a secondary sitting and restores it on selection", () => {
   message(T_NOW_PLAYING, {
     state: "playing",

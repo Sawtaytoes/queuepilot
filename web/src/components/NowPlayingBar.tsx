@@ -9,8 +9,13 @@ import { useEffect, useRef, useState } from "react"
 import { api } from "../lib/api"
 import {
   isNowLive,
+  isNowWaiting,
+  isOnQueuePilotTv,
   nowPlayingPositionMs,
+  nowPlayingText,
 } from "../lib/nowPlaying"
+import { queueListNumbers, queueTitle } from "../lib/people"
+import { usePeople } from "../state/people"
 import { setStatus, useStore } from "../state/store"
 import { Modal } from "./Modal"
 import { Tip } from "./Tip"
@@ -43,6 +48,14 @@ import { Tip } from "./Tip"
  * The clock stops while paused, because `positionAt` does not advance
  * when nothing is playing and adding wall-clock to it would run the
  * scrubber off the end of a paused episode.
+ *
+ * ## A sitting in QueuePilot TV
+ *
+ * Its own reports fill the same payload, with `app: "queuepilot-tv"` (decision
+ * `2026-12-22-the-now-playing-bar-shows-a-queuepilot-tv-sitting`). Pause, Stop, and Power Off
+ * reach it. Next and the scrubber do not: the TV app moves between items and seeks from its own
+ * controls. A start with nothing on screen yet, such as one that waits for the TV PIN, can only
+ * be stopped.
  */
 
 /**
@@ -69,7 +82,9 @@ type ControlAction =
   | "stop"
 
 export function NowPlayingBar() {
-  const { now } = useStore()
+  const { now, reg } = useStore()
+
+  const people = usePeople()
 
   // Re-renders the interpolated position. Nothing else needs a clock, so
   // it is local rather than a store field.
@@ -104,6 +119,10 @@ export function NowPlayingBar() {
 
   const isLive = isNowLive(now)
 
+  const isWaiting = isNowWaiting(now)
+
+  const isOnTvApp = isOnQueuePilotTv(now)
+
   const payload = now.now
 
   const isPaused = payload?.state === "paused"
@@ -129,7 +148,7 @@ export function NowPlayingBar() {
     [],
   )
 
-  if (!isLive || !payload) return null
+  if (!(isLive || isWaiting) || !payload) return null
 
   // Seconds. `duration` is milliseconds on some payload shapes and
   // seconds on this one — HA's `media_duration` is seconds, which is
@@ -191,10 +210,19 @@ export function NowPlayingBar() {
     void control("seek", Math.round(next * 1_000))
   }
 
-  const what =
-    payload.showTitle && payload.title
-      ? `${payload.showTitle} — ${payload.title}`
-      : payload.title || payload.showTitle || "Playing"
+  const queue = reg?.sets.find((set) => set.id === now.set)
+  const what = nowPlayingText(
+    now,
+    queue
+      ? queueTitle(
+          queue,
+          queueListNumbers(
+            reg?.sets ?? [],
+            people.byQueue,
+          ).get(queue.id) ?? null,
+        )
+      : null,
+  )
 
   return (
     // A named `<section>`, not a `role="group"` div: the name makes it a
@@ -204,7 +232,10 @@ export function NowPlayingBar() {
     // Deliberately NOT a live region. It would announce every one of the
     // 1 Hz ticks; the controls name themselves and the slider announces
     // its own value on focus, which is the whole of what there is to say.
-    <section aria-label="Now playing" className="npbar">
+    <section
+      aria-label="Now playing"
+      className={isWaiting ? "npbar is-waiting" : "npbar"}
+    >
       <div className="npbar-what" title={what}>
         {what}
       </div>
@@ -214,7 +245,7 @@ export function NowPlayingBar() {
           <IconButton
             appearance="solid"
             intent="accent"
-            isDisabled={isBusy}
+            isDisabled={isBusy || isWaiting}
             label={isPaused ? "Resume" : "Pause"}
             onClick={() => {
               void control(isPaused ? "resume" : "pause")
@@ -228,7 +259,7 @@ export function NowPlayingBar() {
           <IconButton
             appearance="outline"
             intent="neutral"
-            isDisabled={isBusy}
+            isDisabled={isBusy || isOnTvApp}
             label="Play the next entry"
             onClick={() => {
               void control("next")
@@ -278,7 +309,7 @@ export function NowPlayingBar() {
             under the pointer the moment the first real payload lands. */}
         <Slider
           intent="accent"
-          isReadOnly={duration <= 0}
+          isReadOnly={duration <= 0 || isOnTvApp}
           label="Position"
           max={duration || 1}
           onChangeEnd={onSeekEnd}
@@ -331,8 +362,8 @@ export function NowPlayingBar() {
         titleId="poweroffmodal-title"
       >
         <p className="subhint">
-          {what} stops, and the room powers off — the TV and
-          the receiver both.
+          {isWaiting ? "The start" : what} stops, and the
+          room powers off — the TV and the receiver both.
         </p>
       </Modal>
     </section>
