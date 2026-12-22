@@ -41,13 +41,19 @@ const leaves = (rk) =>
     duration: 1_420_011,
   }))
 
-/** One rule-based queue with no profile binding, so nothing asks plex.tv for a token. */
+/** Rule-based queues with no profile binding, so nothing asks plex.tv for a token. */
 export const SETS_YAML = `sets:
   - id: pool
     label: Placeholder Pool
     kind: rules
     source: rotation
     sections: [5]
+  - id: other
+    label: Second Pool
+    kind: rules
+    source: rotation
+    sections: [5]
+    members: ["704"]
 `
 
 export function startStubPlex(port) {

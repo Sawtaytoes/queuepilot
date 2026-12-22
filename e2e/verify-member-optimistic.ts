@@ -8,14 +8,15 @@
 // saw it, "second remove kept the other member", failed 2 of 2 from 2026-08-02 on and nobody
 // was told, because this suite needed a live Plex and ran in no workflow.
 //
-// So it now runs against a stub Plex, and it HOLDS every save for `SAVE_HOLD_MS`. The race is
-// then lost on every run instead of on most of them.
+// So it now runs against a stub Plex, and it HOLDS every save until the suite lets it go. The
+// race is then lost on every run instead of on most of them.
 //
 // Every title on screen is fixture data (`stubs/plex-pool-members.mjs`).
 //
 // Run (after `pnpm --filter queuepilot-web run build`):
 //   server/node_modules/.bin/tsx e2e/verify-member-optimistic.ts
 import { promises as fs } from "node:fs"
+import { pickValue } from "./pick.js"
 import { chromium } from "./playwright.js"
 import {
   ADDED_RK,
@@ -37,10 +38,11 @@ const PLEX_PORT = parseInt(
 )
 const BASE = `http://localhost:${PORT}`
 const TMP = `/tmp/qp-member-optimistic-${process.pid}`
-/** How long each save is held before it reaches the server. */
-const SAVE_HOLD_MS = 1200
-/** Long enough for the held save, the registry read and the members read behind it. */
-const SETTLE_MS = SAVE_HOLD_MS * 2 + 1500
+/**
+ * Long enough for everything a save sets off to reach the screen: the live-update event (sent
+ * 300 ms after a write), the registry read, and the members read behind it.
+ */
+const SETTLE_MS = 1500
 
 const FAILS: string[] = []
 function ok(
@@ -127,11 +129,15 @@ const srv = spawnServer({
   stdio: ["ignore", "inherit", "inherit"],
 })
 
+let browser: Awaited<
+  ReturnType<typeof chromium.launch>
+> | null = null
+
 try {
   await waitReady(`${BASE}/api/sets`)
   await storeMembers(["701", "702"])
 
-  const browser = await chromium.launch()
+  browser = await chromium.launch()
   const page = await browser.newPage({
     viewport: { width: 1400, height: 1200 },
   })
@@ -145,13 +151,15 @@ try {
 
   let isSaveRefused = false
   let saveCount = 0
+  /** One entry for each save that waits here, oldest first. */
+  const held: (() => void)[] = []
   await page.route("**/api/sets/pool", async (route) => {
     if (route.request().method() !== "PATCH")
       return route.continue()
     saveCount += 1
-    await new Promise((resolve) =>
-      setTimeout(resolve, SAVE_HOLD_MS),
-    )
+    await new Promise<void>((resolve) => {
+      held.push(resolve)
+    })
     if (isSaveRefused)
       return route.fulfill({
         contentType: "application/json",
@@ -161,6 +169,23 @@ try {
 
     return route.continue()
   })
+
+  /** Wait for a save to arrive here, and for a wrong re-read behind it to reach the screen. */
+  const waitForHeldSave = async () => {
+    const deadline = Date.now() + 15000
+    while (!held.length) {
+      if (Date.now() > deadline)
+        throw new Error("no save arrived")
+      await page.waitForTimeout(20)
+    }
+    await page.waitForTimeout(500)
+  }
+  /** Let the oldest held save reach the server, and wait until the screen has followed. */
+  const releaseSave = async () => {
+    await waitForHeldSave()
+    held.shift()?.()
+    await page.waitForTimeout(SETTLE_MS)
+  }
 
   /** The painted tiles' ratingKeys, in screen order. */
   const tiles = () =>
@@ -178,8 +203,8 @@ try {
       { timeout: 15000 },
     )
   /**
-   * Press the first tile's ✕ and answer the tiles painted right after. Programmatic on purpose: a real click waits for the hover lift to settle, which
-   * would let the save this suite is racing finish first.
+   * Press the first tile's ✕ and answer the tiles painted right after. Programmatic on
+   * purpose: a real click waits for the hover lift to settle, and two quick removes must not.
    */
   const removeFirst = async () => {
     await page.evaluate(() => {
@@ -211,7 +236,7 @@ try {
     timeout: 15000,
   })
   await page.click("#chmresults li")
-  await page.waitForTimeout(SAVE_HOLD_MS / 3)
+  await waitForHeldSave()
   ok(
     "the added tile lands before its save, in title order",
     (await tiles()).join() === `${ADDED_RK},701,702`,
@@ -222,7 +247,7 @@ try {
     (await storedKeys()).join() === "701,702",
     await storedKeys(),
   )
-  await page.waitForTimeout(SETTLE_MS)
+  await releaseSave()
   ok(
     "add reached the server",
     (await storedKeys()).join() === `701,702,${ADDED_RK}`,
@@ -250,13 +275,13 @@ try {
     (await removeFirst()).join() === "701,702",
     await tiles(),
   )
-  await page.waitForTimeout(SAVE_HOLD_MS / 2)
+  await waitForHeldSave()
   ok(
     "the removed tile stays gone while its save is on its way",
     (await tiles()).join() === "701,702",
     await tiles(),
   )
-  await page.waitForTimeout(SETTLE_MS)
+  await releaseSave()
   ok(
     "the RIGHT member was removed on the server",
     (await storedKeys()).join() === "701,702",
@@ -269,7 +294,7 @@ try {
   )
 
   await removeFirst()
-  await page.waitForTimeout(SETTLE_MS)
+  await releaseSave()
   ok(
     "second remove kept the other member",
     (await storedKeys()).join() === "702",
@@ -285,16 +310,15 @@ try {
   await storeMembers(["704", "702", "701"])
   await open(3)
   await removeFirst()
-  await page.waitForTimeout(SAVE_HOLD_MS / 2)
+  await waitForHeldSave()
   await removeFirst()
-  // Past the first save and its read-back, while the second is still held.
-  await page.waitForTimeout(SAVE_HOLD_MS)
+  await releaseSave()
   ok(
     "the first save's answer does not bring back the second removed tile",
     (await tiles()).join() === "704",
     await tiles(),
   )
-  await page.waitForTimeout(SETTLE_MS)
+  await releaseSave()
   ok(
     "two quick removes delete those two members",
     (await storedKeys()).join() === "704",
@@ -306,12 +330,121 @@ try {
     await tiles(),
   )
 
+  // --- THE ONLY MEMBER, REPLACED ---------------------------------------------------- //
+  // The first save leaves the queue empty, and the live update says so while the second one
+  // is still held.
+  await storeMembers(["701"])
+  await open(1)
+  await removeFirst()
+  await waitForHeldSave()
+  await page.fill("#chmsearch", "amber")
+  await page.waitForSelector("#chmresults.open li", {
+    timeout: 15000,
+  })
+  await page.click("#chmresults li")
+  await waitForTiles(1)
+  await releaseSave()
+  ok(
+    "an empty answer to the first save does not wipe the tile added after it",
+    (await tiles()).join() === ADDED_RK,
+    await tiles(),
+  )
+  await releaseSave()
+  ok(
+    "the replacement reached the server",
+    (await storedKeys()).join() === ADDED_RK &&
+      (await tiles()).join() === ADDED_RK,
+    [await storedKeys(), await tiles()],
+  )
+
+  // --- LEAVE THE PAGE AND COME BACK DURING A SAVE ------------------------------------- //
+  const leaveAndReturn = async () => {
+    await page.evaluate(() =>
+      document
+        .querySelector<HTMLElement>('a[href="/queues"]')
+        ?.click(),
+    )
+    await page.waitForSelector("#chmembers", {
+      state: "detached",
+    })
+    await page.goBack()
+    await page.waitForSelector("#chmembers", {
+      state: "attached",
+    })
+    await page.waitForTimeout(700)
+  }
+
+  await storeMembers(["701", "702"])
+  await open(2)
+  await removeFirst()
+  await waitForHeldSave()
+  await leaveAndReturn()
+  ok(
+    "a view opened during a save shows the edit, not the old list",
+    (await tiles()).join() === "702",
+    await tiles(),
+  )
+  await releaseSave()
+  ok(
+    "and still does after the save",
+    (await tiles()).join() === "702",
+    await tiles(),
+  )
+
+  await storeMembers(["701", "702", "704"])
+  await open(3)
+  await removeFirst()
+  await waitForHeldSave()
+  await leaveAndReturn()
+  await removeFirst()
+  await page.waitForTimeout(500)
+  ok(
+    "a save from the new view waits behind the old view's save",
+    held.length === 1,
+    held.length,
+  )
+  await releaseSave()
+  await releaseSave()
+  ok(
+    "and both edits reached the server",
+    (await storedKeys()).join() === "704" &&
+      (await tiles()).join() === "704",
+    [await storedKeys(), await tiles()],
+  )
+
+  // --- STRAIGHT TO ANOTHER QUEUE AND BACK DURING A SAVE --------------------------------- //
+  await storeMembers(["701", "702"])
+  await open(2)
+  await removeFirst()
+  await waitForHeldSave()
+  await page.evaluate(() => {
+    history.pushState(null, "", "/channels/other")
+    dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await page.waitForSelector(
+    '#chmembers li.tile[data-key="704"]',
+    { timeout: 15000 },
+  )
+  await page.goBack()
+  await page.waitForTimeout(700)
+  ok(
+    "the queue with the save shows its own tiles, not the other queue's",
+    (await tiles()).join() === "702",
+    await tiles(),
+  )
+  await releaseSave()
+  ok(
+    "and its own edit reached the server",
+    (await storedKeys()).join() === "702",
+    await storedKeys(),
+  )
+
   // --- A REFUSED SAVE ------------------------------------------------------------- //
   await storeMembers(["701", "702"])
   await open(2)
   isSaveRefused = true
   await removeFirst()
-  await page.waitForTimeout(SETTLE_MS)
+  await releaseSave()
   ok(
     "a refused remove puts the tile back",
     (await tiles()).join() === "701,702",
@@ -324,14 +457,32 @@ try {
     ),
   )
 
+  await pickValue(
+    page,
+    page
+      .getByRole("button", {
+        name: /^Weight for Copper Kettle Club/,
+      })
+      .first(),
+    "2",
+  )
+  await releaseSave()
+  ok(
+    "a refused weight does not end on “Saved”",
+    (await page.locator("#status").innerText()).includes(
+      "Save failed: refused by the gate",
+    ),
+    await page.locator("#status").innerText(),
+  )
+
   ok(
     "every write was held by this suite",
-    saveCount === 6,
+    saveCount === 13,
     saveCount,
   )
   ok("no page errors", pageErrors.length === 0, pageErrors)
-  await browser.close()
 } finally {
+  await browser?.close()
   killServer(srv)
   await plex.close()
   await fs.rm(TMP, { recursive: true, force: true })

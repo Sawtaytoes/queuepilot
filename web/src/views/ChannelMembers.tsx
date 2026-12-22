@@ -38,18 +38,18 @@ import type {
   ChannelMember,
   RegistrySet,
   SearchHit,
-  SetsResponse,
 } from "../lib/types"
+import {
+  saveMembers,
+  unsavedMembers,
+  useSettledMemberSaves,
+} from "../state/memberSaves"
 import {
   type EntryActions,
   openStartModal,
   openTileMenu,
 } from "../state/overlays"
-import {
-  getState,
-  setState,
-  setStatus,
-} from "../state/store"
+import { getState, setStatus } from "../state/store"
 
 /**
  * Explicit CURATED MEMBERS of a rotation channel.
@@ -96,20 +96,9 @@ export function ChannelMembers({
   )
   const gridRef = useRef<HTMLUListElement>(null)
   const reqRef = useRef(0)
-  /**
-   * The newest members list of each queue whose save has not settled yet.
-   *
-   * While a queue is in here, the server's answer is OLDER than the screen, so nothing may
-   * paint from it: a remove changes the member count at once, and the re-read that count
-   * starts used to win against the save, bring the removed tile back, and put every index one
-   * slot off for the next remove.
-   */
-  const unsavedRef = useRef(new Map<string, unknown[]>())
-  /** Saves go out one at a time: each replaces the whole list, so the last must land last. */
-  const saveChainRef = useRef<Promise<void>>(
-    Promise.resolve(),
-  )
-  const [settledSaves, setSettledSaves] = useState(0)
+  /** What `members` holds right now, for an edit that starts before the next render. */
+  const tilesRef = useRef<ChannelMember[]>([])
+  const settledSaves = useSettledMemberSaves()
   const paintedRef = useRef<string | null>(null)
 
   const isSamePaint = paintedRef.current === channel.id
@@ -127,8 +116,13 @@ export function ChannelMembers({
     signature: `${channel.id}:${members.map((member) => member.ratingKey ?? member.title).join("|")}`,
   })
 
+  const paint = (tiles: ChannelMember[]) => {
+    tilesRef.current = tiles
+    setMembers(tiles)
+  }
+
   const rawMembers = () =>
-    unsavedRef.current.get(channel.id) ??
+    unsavedMembers(channel.id)?.raw ??
     ((getState().reg?.sets.find(
       (set) => set.id === channel.id,
     )?.members ?? []) as unknown[])
@@ -137,9 +131,6 @@ export function ChannelMembers({
     chId: string,
     uuid: string | null = accountUuid,
   ) => {
-    // The save's own read-back paints this queue once the save settles.
-    if (unsavedRef.current.has(chId)) return
-
     const req = ++reqRef.current
 
     try {
@@ -155,11 +146,11 @@ export function ChannelMembers({
       if (req !== reqRef.current) return // switched away
 
       found.sort(byTitle)
-      setMembers(found)
+      paint(found)
       paintedRef.current = chId
     } catch (error) {
       if (req === reqRef.current) {
-        setMembers([])
+        paint([])
         setStatus(
           `Members failed: ${(error as Error).message}`,
           "err",
@@ -175,9 +166,21 @@ export function ChannelMembers({
   // `settledSaves` is a signal, not a value the body reads: a save settled, so read the tiles.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
+    // A save is on its way, so the server's answer is older than these tiles. This comes before
+    // the empty check: a live refresh can report the count as it was before the save.
+    const pending = unsavedMembers(channel.id)
+
+    if (pending) {
+      reqRef.current += 1
+      paint(pending.tiles)
+      paintedRef.current = channel.id
+
+      return
+    }
+
     if (!memberCount) {
       reqRef.current += 1
-      setMembers([])
+      paint([])
       paintedRef.current = channel.id
 
       return
@@ -186,89 +189,34 @@ export function ChannelMembers({
     void loadMembers(channel.id, accountUuid)
   }, [channel.id, memberCount, accountUuid, settledSaves])
 
-  /**
-   * After a save answered: re-read the registry, then let the effect above re-read the tiles.
-   * A save that a newer one has overtaken does nothing here, because the newer one settles for
-   * both of them.
-   */
-  const settleSave = async (
-    chId: string,
-    saved: unknown[],
-  ) => {
-    const isNewest = () =>
-      unsavedRef.current.get(chId) === saved
-
-    if (!isNewest()) return
-
-    try {
-      const reg = await api<SetsResponse>(
-        "GET",
-        "/api/sets",
-      )
-
-      if (!isNewest()) return
-
-      setState({ reg })
-    } catch {
-      /* offline: leave the local view */
-    }
-
-    if (!isNewest()) return
-
-    unsavedRef.current.delete(chId)
-    setSettledSaves((count) => count + 1)
-  }
-
-  /**
-   * OPTIMISTIC write: put the new array into the local registry FIRST (so the grid
-   * and the very next edit both see it) and PATCH in the background. Whatever the answer,
-   * the grid then re-syncs from the server, so a refused edit can't linger. Rejects when the
-   * save was refused.
-   */
+  /** Show the edit at once and save it. Rejects when the save was refused. */
   const writeMembers = async (
-    chId: string,
     next: unknown[],
+    tiles: ChannelMember[],
   ) => {
-    unsavedRef.current.set(chId, next)
     // A read that is already on its way answers from before this edit.
     reqRef.current += 1
+    paint(tiles)
 
-    const local = getState().reg?.sets.find(
-      (set) => set.id === chId,
-    )
-
-    if (local) local.members = next
-
-    const save = saveChainRef.current.then(() =>
-      api<unknown>("PATCH", `/api/sets/${chId}`, {
-        members: next,
-      }),
-    )
-
-    saveChainRef.current = save.then(
-      () => undefined,
-      () => undefined,
-    )
-
-    try {
-      await save
-    } finally {
-      await settleSave(chId, next)
-    }
+    await saveMembers(channel.id, next, tiles)
   }
 
-  /** `writeMembers`, with a refusal reported in the status line instead of thrown. */
+  /** `writeMembers`, with a refusal reported in the status line. Answers whether it saved. */
   const saveMembersLive = async (
-    chId: string,
     next: unknown[],
+    tiles: ChannelMember[],
   ) => {
     try {
-      await writeMembers(chId, next)
+      await writeMembers(next, tiles)
+
+      return true
     } catch (error) {
       setStatus(
         `Save failed: ${(error as Error).message}`,
         "err",
       )
+
+      return false
     }
   }
 
@@ -277,18 +225,17 @@ export function ChannelMembers({
 
     // Tile closures hold these objects, so removals fix up the surviving `index`
     // values IN PLACE — a stale index would edit the wrong array slot.
-    setMembers((prev) => {
-      const next = prev.filter((other) => other !== member)
+    const tiles = tilesRef.current.filter(
+      (other) => other !== member,
+    )
 
-      for (const survivor of next)
-        if (survivor.index > gone) survivor.index -= 1
+    for (const survivor of tiles)
+      if (survivor.index > gone) survivor.index -= 1
 
-      return next
-    })
     setStatus(`Removed “${member.title}”`, "ok")
     void saveMembersLive(
-      channel.id,
       rawMembers().filter((_, index) => index !== gone),
+      tiles,
     )
   }
 
@@ -315,16 +262,18 @@ export function ChannelMembers({
     else delete base.weight
 
     current[member.index] = base
-    setMembers((prev) =>
-      prev.map((existing) =>
+    setStatus("Saving…")
+
+    const isSaved = await saveMembersLive(
+      current,
+      tilesRef.current.map((existing) =>
         existing === member
           ? { ...existing, weight }
           : existing,
       ),
     )
-    setStatus("Saving…")
-    await saveMembersLive(channel.id, current)
-    setStatus("Saved", "ok")
+
+    if (isSaved) setStatus("Saved", "ok")
   }
 
   const entryFor = (
@@ -335,7 +284,8 @@ export function ChannelMembers({
     accountUuid,
     item: member,
     setId: channel.id,
-    refresh: () => void reload(channel.id),
+    // Every write here re-reads the tiles by itself once it settles.
+    refresh: () => {},
     remove: () => removeMember(member),
     removeLabel: "Remove this member",
     // A member's start is written by replacing the whole members array (the raw
@@ -354,7 +304,7 @@ export function ChannelMembers({
       else delete base.start
 
       current[member.index] = base
-      await writeMembers(channel.id, current)
+      await writeMembers(current, tilesRef.current)
     },
   })
 
@@ -519,29 +469,25 @@ export function ChannelMembers({
                     : hit.year || null,
                 }
 
-                setMembers((prev) => {
-                  const at = prev.findIndex(
-                    (existing) =>
-                      byTitle(existing, optimistic) > 0,
-                  )
-                  const next = [...prev]
+                const tiles = [...tilesRef.current]
+                const at = tiles.findIndex(
+                  (existing) =>
+                    byTitle(existing, optimistic) > 0,
+                )
 
-                  next.splice(
-                    at < 0 ? next.length : at,
-                    0,
-                    optimistic,
-                  )
-
-                  return next
-                })
+                tiles.splice(
+                  at < 0 ? tiles.length : at,
+                  0,
+                  optimistic,
+                )
                 setStatus(`Added “${hit.title}”`, "ok")
 
                 // Its read-back fills in what only the server knows (a collection's
                 // next-up member, a show's next episode).
-                void saveMembersLive(channel.id, [
-                  ...current,
-                  value,
-                ])
+                void saveMembersLive(
+                  [...current, value],
+                  tiles,
+                )
               },
             }
           }}
