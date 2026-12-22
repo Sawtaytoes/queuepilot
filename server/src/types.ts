@@ -1232,6 +1232,8 @@ export interface BucketsResult {
   ledItems?: Record<string, string[]>
   /** Priority-lane entry keys held back this scan by an unexpired lead window. */
   suppressed?: string[]
+  /** Unfinished entries left out because the lineup already holds every item they resolved to. */
+  shadowed?: string[]
   /** Set by the rewatch branch, which returns a single pick rather than a lineup. */
   isRewatch?: boolean
   /** Kavita returns its buckets alongside `play` so the caller can render the pool. */
