@@ -228,7 +228,6 @@ export function startLiveUpdates() {
 
     const playStatus = st as {
       error?: string
-      awaiting?: string
       playback?: {
         client?: string
         // eslint-disable-next-line @typescript-eslint/naming-convention -- a field of an MQTT payload
@@ -241,12 +240,6 @@ export function startLiveUpdates() {
 
     if (playStatus.error) {
       setStatus(`Play: ${playStatus.error}`, "err")
-
-      return
-    }
-
-    if (playStatus.awaiting === "profile") {
-      setStatus("Waiting for a profile on the Shield…")
 
       return
     }

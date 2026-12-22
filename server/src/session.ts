@@ -210,7 +210,9 @@ export const SESSION: SessionSingleton = {
 
 let _statePublisher: PublishState = () => {}
 let _preparationError: string | undefined
+let _lastPublished: SessionStateExtra = {}
 function _publishState(extra: SessionStateExtra): void {
+  _lastPublished = extra
   if (
     SESSION.isPreparing &&
     !deviceOperationCancelled() &&
@@ -373,7 +375,6 @@ async function startSessionOnDevice(
   // card never sends it; it only ever arrives from the UI.
   const only = payload.only ? String(payload.only) : null
   let profileTitle: string | null = cardProfile
-  let detectedProfile: string | null = null
 
   // NOTE (found, not fixed): `loadSets()` returns null for "keep the current sets" — the file
   // was absent, unreadable or empty — and this function has never handled that; it reads
@@ -488,7 +489,7 @@ async function startSessionOnDevice(
 
   if (PLAYBACK_FSM) {
     if (required && !profileTitle) profileTitle = required
-  } else if (required && detectedProfile !== required) {
+  } else if (required) {
     _publishState({
       awaiting: `profile:${required}`,
       ...SESSION.asDict(),
@@ -523,7 +524,7 @@ async function startSessionOnDevice(
       })
       return { error: "profile gate" }
     }
-    profileTitle = detectedProfile = title
+    profileTitle = title
   }
 
   // The engine no longer holds a Plex client — it holds a PROVIDER (decision
@@ -1096,10 +1097,19 @@ export function startSession(
   // playing or on its way stays.
   const setId = namedSet(payload.set)
   if (!setId) {
-    _publishState({
-      error: NO_QUEUE_NAMED,
-      ...SESSION.asDict(),
-    })
+    console.log(
+      `[session] start refused: ${NO_QUEUE_NAMED}`,
+    )
+    // The state topic is retained and holds one message, so the error must not take what is
+    // there away. A start on its way owns the topic: it may be the only thing that says which
+    // player a Stop should reach, so then the refusal is in the log only. A settled sitting
+    // keeps its own fields beside the error.
+    if (!SESSION.isPreparing)
+      _publishState({
+        ..._lastPublished,
+        ...SESSION.asDict(),
+        error: NO_QUEUE_NAMED,
+      })
     return Promise.resolve({ error: "no queue named" })
   }
   const cancel = opts.cancel || cancelFlag()

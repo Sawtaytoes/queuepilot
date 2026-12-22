@@ -155,8 +155,17 @@ test("rejects unknown explicit start and control targets without changing a play
   expect(mqttc.play).not.toHaveBeenCalled()
 })
 
-test.each([["auto"], [""], [undefined]])(
-  "refuses a play that names no queue (%s) and publishes nothing",
+test.each([
+  ["auto"],
+  [""],
+  [undefined],
+  // The body is untyped JSON.
+  [false],
+  [0],
+  [{}],
+  [["holiday"]],
+])(
+  "refuses a play that names no queue (%j) and publishes nothing",
   async (set) => {
     const response = await request("/play", { set })
     expect(response.status).toBe(400)

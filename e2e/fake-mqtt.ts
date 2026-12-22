@@ -14,6 +14,10 @@
 // the Node /api/thumb proxy. Run standalone or import startFakeMqtt() from a harness script.
 import { createRequire } from "node:module"
 import net from "node:net"
+import {
+  NO_QUEUE_NAMED,
+  namedSet,
+} from "../server/src/namedSet.js"
 
 // aedes and mqtt are require()'d out of node_modules this repo owns but `e2e/` does not: the
 // broker fixture installs its own (`e2e/broker/`) and the mqtt client comes from `server/`,
@@ -384,10 +388,20 @@ export async function startFakeMqtt({
         }
         if (topic === T_CMD_START) {
           received.starts.push(payload)
+          const setId = namedSet(payload.set)
+          // The real engine refuses this too, so a caller that names no queue fails here.
+          if (!setId) {
+            client.publish(
+              T_STATE,
+              JSON.stringify({ error: NO_QUEUE_NAMED }),
+              { qos: 1, retain: true },
+            )
+            return
+          }
           // Ack a play by publishing a retained state with a playback result (drives the toast).
           const state = {
             kind: payload.kind || "movie",
-            set: payload.set || "auto",
+            set: setId,
             queue_len: 1,
             now: MOVIE_SAMPLE.title,
             playback: {

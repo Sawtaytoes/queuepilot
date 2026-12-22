@@ -18,11 +18,15 @@
    `queuepilot/cmd/session/start` and on `POST /api/play`: an error that says the start names no
    queue and that the card or button needs a queue's set id.
 2. The refusal comes before the previous start is cancelled, before Plex is opened, and before
-   any player is asked anything. A sitting that is playing goes on playing.
+   any player is asked anything. A sitting that is playing goes on playing. The error is added to
+   what the state topic already says about that sitting. While another start is on its way the
+   error is in the log only, because the retained state then belongs to that start: it can be the
+   only record of the player a Stop must reach.
 3. The code that chose a queue from a profile is removed: the auto branch of `startSession`,
    `routing.channelFor()`, `routing.route()`, `profiles.setForProfile()`, the `PROFILE_SET_MAP`
    setting, and the `behavior: "rewatch"` hint that only that branch read.
-4. The profile gate on a NAMED queue does not change. `requires_profile`, a card's own `profile`,
+4. No new queue gets the id `auto`. One that had it could not be started from a card.
+5. The profile gate on a NAMED queue does not change. `requires_profile`, a card's own `profile`,
    and the account check after play all work as before.
 
 ## Context
@@ -56,7 +60,8 @@ So a press opened Plex over whatever was on the screen, waited two minutes, and 
   buttons are still mapped to it, and both have never been pressed: their helper entities keep
   the time of the last press across a restart, and they have none.
 - `server/src/sessionTvApp.test.ts` — `auto`, an empty set and no set touch no player, and the
-  sitting that was playing is still there.
+  sitting that was playing is still there. A start on its way keeps its player on the topic and
+  finishes.
 - `server/src/routes/playbackRoutes.test.ts` — the same three are a 400, and nothing is published.
 - `e2e/session-profile-gate-test.ts` — a start that names no queue does not play even when a
   profile is known, and it reads no profile. The named gates pass unchanged.

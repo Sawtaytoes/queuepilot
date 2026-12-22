@@ -82,9 +82,10 @@ export function playbackRoutes(): Hono {
     // silently-ignored field — a rotation's pool is a rule, and nothing in it has a key.
     const entryKey = only ? String(only) : undefined
     try {
-      if (!namedSet(setId))
+      const named = namedSet(setId)
+      if (!named)
         return context.json({ error: NO_QUEUE_NAMED }, 400)
-      const set = await sets.getSet(String(setId || ""))
+      const set = await sets.getSet(named)
       if (!set)
         return context.json({ error: "unknown set" }, 400)
       if (entryKey && set.source !== "queue") {

@@ -1,3 +1,6 @@
+/** No queue may have this id, because a start that says it is refused. */
+export const RESERVED_SET_ID = "auto"
+
 /**
  * The queue a start names, or null when it names none.
  *
@@ -7,9 +10,14 @@
  * (decision `2026-12-22-a-start-names-its-queue-and-set-auto-is-refused`).
  */
 export function namedSet(set: unknown): string | null {
-  const id = String(set ?? "").trim()
+  // A template can turn an id made of digits into a number. No other type names a queue.
+  const id =
+    typeof set === "string" ||
+    (typeof set === "number" && set)
+      ? String(set).trim()
+      : ""
 
-  return id === "" || id === "auto" ? null : id
+  return id === "" || id === RESERVED_SET_ID ? null : id
 }
 
 /** What a start that names no queue is answered, on the state topic and by `/api/play`. */

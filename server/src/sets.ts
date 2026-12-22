@@ -43,6 +43,7 @@ import {
   normalizeAddAs,
   normalizeProductKind,
 } from "./kind.js"
+import { RESERVED_SET_ID } from "./namedSet.js"
 import {
   blocksForSet,
   validateBlocks,
@@ -1158,7 +1159,8 @@ export async function setIds(): Promise<string[]> {
 
 // --- mutations (all under the lock; the Python service only ever reads) ------- //
 
-// A new queue's immutable id: slug of the label, de-duplicated with a numeric suffix.
+// A new queue's immutable id: slug of the label, de-duplicated with a numeric suffix. The
+// reserved id counts as taken: a queue that had it could not be started.
 function slugify(label: unknown, taken: string[]): string {
   let base = String(label)
     .toLowerCase()
@@ -1168,7 +1170,11 @@ function slugify(label: unknown, taken: string[]): string {
     .slice(0, 40)
   if (!base) base = "queue"
   let id = base
-  for (let iteration = 2; taken.includes(id); iteration++)
+  for (
+    let iteration = 2;
+    id === RESERVED_SET_ID || taken.includes(id);
+    iteration++
+  )
     id = `${base}_${iteration}`
   return id
 }

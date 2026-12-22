@@ -136,6 +136,31 @@ if (JSON.stringify(pyIds) !== JSON.stringify(reg.order)) {
   )
 }
 
+// --- the flags the fixture's decoys carry ---------------------------------------------------- //
+// The oracle's choice of a set used to prove these were read. It is retired, so they are named.
+const flags = (sid: string) => {
+  const cfg = defined(reg.sets[sid])
+
+  if (cfg.source !== "rotation") return "not a rotation"
+
+  return JSON.stringify([
+    cfg.enabled !== false,
+    cfg.has_explicit_profiles,
+    cfg.superseded_by ?? null,
+  ])
+}
+for (const [sid, want] of Object.entries({
+  disabled_ch: [false, true, null],
+  old_shows: [true, true, "shows"],
+  shows: [true, true, null],
+  unmigrated: [true, false, null],
+  younger: [true, false, "shows"],
+}))
+  if (flags(sid) !== JSON.stringify(want))
+    fail(
+      `${sid} flags — want ${JSON.stringify(want)}, node ${flags(sid)}`,
+    )
+
 console.log(
   failures
     ? `\nFAILED: ${failures} mismatch(es)`

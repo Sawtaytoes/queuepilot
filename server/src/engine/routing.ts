@@ -221,7 +221,7 @@ export function loadSets(
     if (ent.source === "rotation") {
       // A channel carries a `profiles` list of per-profile bindings. Absent (every legacy
       // set) → synthesize ONE binding from the top-level fields. A "real" profiles[] array
-      // (≥1 dict) is what has_explicit_profiles gates channel_for on.
+      // (≥1 dict) is what has_explicit_profiles records.
       const raw = ent.profiles
       const isBinding = (profile: unknown): boolean =>
         Boolean(profile) &&

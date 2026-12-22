@@ -433,9 +433,19 @@ test("a start routed to Plex reads the queue again after Plex comes forward", as
   expect(ctl.buckets).toBe(0)
 })
 
-test.each([["auto"], [""], [undefined]])(
-  "a start that names no queue (%s) touches no player and leaves the sitting alone",
-  async (set) => {
+test.each([
+  ["auto"],
+  [""],
+  [undefined],
+  // MQTT and HTTP bodies are untyped JSON.
+  [false],
+  [0],
+  [{}],
+  [["holiday"]],
+])(
+  "a start that names no queue (%j) touches no player and leaves the sitting alone",
+  async (untypedSet) => {
+    const set = untypedSet as string | undefined
     const sittingId = SESSION.sittingId
     SESSION.set = "already-playing"
     expect(await startSession({ set })).toEqual({
@@ -449,6 +459,38 @@ test.each([["auto"], [""], [undefined]])(
     expect(SESSION.isPreparing).toBe(false)
   },
 )
+
+test("a start that names no queue adds its error to what a settled start published", async () => {
+  await startSession({ set: "holiday" })
+  expect(ctl.states.at(-1)).toHaveProperty("playback")
+  const settled = ctl.states.at(-1)
+  await startSession({ set: "auto" })
+  expect(ctl.states.at(-1)).toEqual({
+    ...settled,
+    error: expect.stringContaining("names no queue"),
+  })
+})
+
+test("a start that names no queue leaves a start on its way alone, and its player on the topic", async () => {
+  const wake = Promise.withResolvers<void>()
+  ctl.holdWake = wake.promise
+  const pending = startSession({
+    set: "holiday",
+    target: tvTwo,
+  })
+  await vi.waitFor(() =>
+    expect(ctl.starts).toEqual(["holiday"]),
+  )
+  const published = [...ctl.states]
+  expect(published.at(-1)?.deviceId).toBe("tv-two")
+  expect(await startSession({ set: "auto" })).toEqual({
+    error: "no queue named",
+  })
+  expect(ctl.states).toEqual(published)
+  expect(ctl.supersededChecks[0]?.()).toBe(false)
+  wake.resolve()
+  expect(await pending).toMatchObject({ ok: true })
+})
 
 // The path that reads the Plex server's log is as it was: Plex opens, then the watch starts.
 test("the log-based profile gate (PLAYBACK_FSM off) opens Plex before it watches", async () => {
