@@ -1397,6 +1397,10 @@ function providerKindForSet(ent: RawSet): string {
   return defs.get(blocks[0]?.provider ?? "") ?? ""
 }
 
+/** Why a list of counting profiles is refused on a queue that reads the provider's history. */
+const PROFILES_NEED_QUEUE_HISTORY =
+  "watch_history_profiles needs watch_history: queue"
+
 export async function createSet(
   body: Record<string, unknown> = {},
 ): Promise<{ id: string }> {
@@ -1494,6 +1498,8 @@ export async function createSet(
       const whp = normalizeWatchHistoryProfiles(
         body.watch_history_profiles,
       )
+      if (whp.length && curated.watch_history !== "queue")
+        throw new Error(PROFILES_NEED_QUEUE_HISTORY)
       if (whp.length) curated.watch_history_profiles = whp
       const rca =
         body.remove_completed_after == null
@@ -1535,6 +1541,15 @@ export async function createSet(
       // entry), which is why the default is derived from the object rather than passed in.
       writeLineupKnobs(curated, body, defaultFor(curated))
     }
+    if (
+      isRotation &&
+      normalizeWatchHistoryProfiles(
+        body.watch_history_profiles,
+      ).length
+    )
+      throw new Error(
+        "watch_history_profiles is only valid on curated queues",
+      )
     const obj = isRotation
       ? rotationCreateObj(id, body)
       : curated
@@ -1848,6 +1863,8 @@ export async function updateSet(
         const source = normalizeWatchHistory(value)
         if (!source || source === "provider") {
           node.delete("watch_history")
+          // The list counts plays into the queue's OWN history, so it goes with it.
+          node.delete("watch_history_profiles")
           continue
         }
         setKeepingComment(
@@ -1879,6 +1896,14 @@ export async function updateSet(
           node.delete("watch_history_profiles")
           continue
         }
+        // Read after the `watch_history` branch above, which `allow` lists first, so a patch
+        // that sets both is judged on what it leaves.
+        if (
+          normalizeWatchHistory(
+            node.get("watch_history"),
+          ) !== "queue"
+        )
+          throw new Error(PROFILES_NEED_QUEUE_HISTORY)
         setKeepingComment(
           node,
           "watch_history_profiles",

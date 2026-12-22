@@ -27,9 +27,9 @@
 // ── IT IS EVALUATED ON A READ ───────────────────────────────────────────────────────────
 //
 // No timer, the way the seasonal reset has none: it runs where that reset runs — before a
-// lineup is drawn — and where the write side reconciles. Each provider history row is counted
-// once per queue (`queue_outside_play`), so marking an item unwatched in the queue sticks
-// until somebody watches it again.
+// lineup is drawn — and where the write side reconciles. A counted play is settled for the entry
+// it completed, and so is every play up to the moment somebody marks an item unwatched
+// (`queue_outside_play`), so "unwatched" sticks until somebody watches the item again.
 import * as cache from "./cache.js"
 import { errMessage } from "./errors.js"
 import { historyPeriodStart } from "./historyPeriod.js"
@@ -91,9 +91,55 @@ interface PlaysMemo {
 
 const _plays = new Map<string, PlaysMemo>()
 
-/** Drop every memoized history read. For tests, and for a caller that just changed the list. */
+type Members = ReadonlyMap<string, ReadonlySet<string>>
+
+/** The queue's collection members, reused for as long as a history read is. */
+const _members = new Map<
+  string,
+  { at: number; value: Promise<Members> }
+>()
+
+/** Drop every memoized provider read. For tests. */
 export function forgetOutsidePlays(): void {
   _plays.clear()
+  _members.clear()
+}
+
+/**
+ * What the queue's collection entries hold. A failure answers nothing, so a collection that
+ * cannot be read costs its own entries a count and never the movies and shows beside them.
+ */
+function membersFor(
+  provider: Provider,
+  setId: string,
+  cfg: OutsidePlaysCfg,
+  entries: readonly CountableEntry[],
+): Promise<Members> {
+  const names = [
+    ...new Set(
+      entries.flatMap((entry) => entry.collection ?? []),
+    ),
+  ].sort()
+  if (!names.length || !provider.collectionMembers)
+    return Promise.resolve(new Map())
+  const key = JSON.stringify([provider.id, setId, names])
+  const memo = _members.get(key)
+  if (memo && Date.now() - memo.at < PLAYS_TTL_MS)
+    return memo.value
+  const value = provider
+    .collectionMembers({
+      cfg: cfg as Record<string, unknown>,
+      names,
+    })
+    .catch((error: unknown) => {
+      _members.delete(key)
+      console.log(
+        `[outside-plays] ${setId}: collections not read (${errMessage(error)})`,
+      )
+      return new Map()
+    })
+  _members.set(key, { at: Date.now(), value })
+  return value
 }
 
 function playsFor(
@@ -170,28 +216,24 @@ function countableEntries(
   return out
 }
 
-/** The entries a play belongs to: its own item, its season or show, else a collection. */
-async function ownersOf(
+/**
+ * EVERY entry a play belongs to: its own item, its season or show, and each collection that
+ * holds any of those. A film queued by itself and inside a collection counts toward both.
+ */
+function ownersOf(
   play: ProviderPlay,
   entries: readonly CountableEntry[],
-  provider: Provider,
-): Promise<CountableEntry[]> {
-  const direct = entries.filter(
-    (entry) =>
-      entry.ratingKey != null &&
-      (entry.ratingKey === play.itemKey ||
-        play.parentKeys.includes(entry.ratingKey)),
-  )
-  if (direct.length) return direct
-  const collectionEntries = entries.filter(
-    (entry) => entry.collection,
-  )
-  if (!collectionEntries.length || !provider.collectionsOf)
-    return []
-  const names = await provider.collectionsOf(play.itemKey)
-  return collectionEntries.filter((entry) =>
-    names.includes(entry.collection ?? ""),
-  )
+  members: Members,
+): CountableEntry[] {
+  const keys = [play.itemKey, ...play.parentKeys]
+  return entries.filter((entry) => {
+    const held = entry.collection
+      ? members.get(entry.collection)
+      : null
+    return keys.some(
+      (key) => entry.ratingKey === key || held?.has(key),
+    )
+  })
 }
 
 /** The count each queue is running now, so two callers never both write it. */
@@ -284,7 +326,13 @@ async function countNow(
     profiles,
     sinceSec,
   )
-  const counted = queueOutsidePlay.countedPlayIds(setId)
+  const members = plays.length
+    ? await membersFor(provider, setId, cfg, entries)
+    : new Map<string, ReadonlySet<string>>()
+  // ⚠️ NO `await` FROM HERE TO THE END OF THE LOOP. What is settled and what is complete are
+  // read and written in one step, so a "Mark unwatched" that arrives during the reads above is
+  // seen here and never overwritten.
+  const isSettled = queueOutsidePlay.settledFor(setId)
   const progress = new Map<
     string,
     ReturnType<typeof queueEntryHistory.progressFor>
@@ -304,38 +352,38 @@ async function countNow(
     (left, right) => left.viewedAt - right.viewedAt,
   )
   for (const play of ordered) {
-    if (counted.has(play.id)) continue
-    const owners = await ownersOf(play, entries, provider)
-    // Unrecorded when nothing owns it, so a title added later this period still counts it.
-    if (!owners.length) continue
-    for (const owner of owners) {
-      if (
-        progressOf(owner.key).get(play.itemKey)?.isCompleted
-      )
+    // Nothing is settled when nothing owns it, so a title added later this period still
+    // counts it.
+    for (const owner of ownersOf(play, entries, members)) {
+      if (isSettled(owner.key, play.itemKey, play.viewedAt))
         continue
-      queueEntryHistory.markCompleted(
+      if (
+        !progressOf(owner.key).get(play.itemKey)
+          ?.isCompleted
+      ) {
+        queueEntryHistory.markCompleted(
+          setId,
+          owner.key,
+          play.itemKey,
+          play.viewedAt,
+        )
+        progressOf(owner.key).set(play.itemKey, {
+          isCompleted: true,
+          positionMs: 0,
+          durationMs: 0,
+        })
+        marked += 1
+        console.log(
+          `[outside-plays] ${setId}: ${play.itemKey} played outside QueuePilot — complete for ${owner.key}`,
+        )
+      }
+      queueOutsidePlay.settleItem(
         setId,
         owner.key,
         play.itemKey,
         play.viewedAt,
       )
-      progressOf(owner.key).set(play.itemKey, {
-        isCompleted: true,
-        positionMs: 0,
-        durationMs: 0,
-      })
-      marked += 1
-      console.log(
-        `[outside-plays] ${setId}: ${play.itemKey} played outside QueuePilot — complete for ${owner.key}`,
-      )
     }
-    queueOutsidePlay.recordCounted(
-      setId,
-      play.id,
-      play.itemKey,
-      play.viewedAt,
-    )
-    counted.add(play.id)
   }
   queueOutsidePlay.pruneBefore(setId, sinceSec)
   if (marked) {

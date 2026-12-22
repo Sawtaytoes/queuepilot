@@ -1,6 +1,15 @@
 // Per-queue watch history for entries that opt out of their provider's shared watched marks.
 // Durable by definition, so it lives in queuepilot.sqlite rather than the deletable Plex cache.
+//
+// ⚠️ EVERY CLEAR OF ONE ENTRY OR ITEM ALSO SETTLES ITS OUTSIDE PLAYS. The provider still holds
+// the history row of a play this forgets, so a clear that did not settle it would be undone by
+// the next count (`outsidePlays.ts`). It is done here, not at the call sites, so a new one
+// cannot miss it. `clearSet` needs none: a whole-queue reset starts a new period.
 import { bookOfRecord, prepareChecked } from "./open.js"
+import {
+  settleEntry,
+  settleItem,
+} from "./queueOutsidePlay.js"
 
 export interface QueueItemProgress {
   isCompleted: boolean
@@ -100,6 +109,7 @@ export function clearCompleted(
   setId: string,
   entryKey: string,
 ): number {
+  settleEntry(setId, entryKey)
   const result = prepareChecked(
     bookOfRecord(),
     "DELETE FROM queue_entry_history WHERE set_id = :set_id AND entry_key = :entry_key",
@@ -139,6 +149,7 @@ export function undoLatestCompleted(
      ORDER BY completed_at DESC, item_key DESC LIMIT 1`,
   ).get({ set_id: setId, entry_key: entryKey })
   if (!row) return null
+  settleItem(setId, entryKey, String(row.item_key))
   prepareChecked(
     bookOfRecord(),
     `DELETE FROM queue_entry_history
@@ -157,6 +168,7 @@ export function clearItem(
   entryKey: string,
   itemKey: string,
 ): boolean {
+  settleItem(setId, entryKey, itemKey)
   const result = prepareChecked(
     bookOfRecord(),
     `DELETE FROM queue_entry_history

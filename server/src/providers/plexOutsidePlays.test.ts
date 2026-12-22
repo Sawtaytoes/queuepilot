@@ -167,33 +167,60 @@ describe("the Plex history a queue may count", () => {
   })
 })
 
-describe("a play's collections", () => {
-  test("are read once per item through the provider's own client", async () => {
-    let reads = 0
+describe("a collection's members", () => {
+  /** Two libraries: "Shorts" is in the second, and a third read would be a wrong one. */
+  const clientWith = (memberKey: string) => {
+    const paths: string[] = []
     const client: PlexClient = {
-      container(): PlexMediaContainer {
-        reads += 1
-        return {
-          Metadata: [
-            {
-              ratingKey: "555",
-              Collection: [{ tag: "Shorts" }, {}],
-            },
-          ],
-        } as PlexMediaContainer
+      container(path: string): PlexMediaContainer {
+        paths.push(path)
+        if (path.startsWith("/library/sections/2/"))
+          return {
+            Metadata: [
+              { ratingKey: "70", title: "Shorts" },
+            ],
+          } as PlexMediaContainer
+        if (path === "/library/collections/70/children")
+          return {
+            Metadata: [
+              { ratingKey: memberKey, type: "show" },
+            ],
+          } as PlexMediaContainer
+        return { Metadata: [] } as PlexMediaContainer
       },
       accountToken: () => null,
     }
+    return { client, paths }
+  }
+  const cfg = { queue_sections: [1, 2] }
+
+  test("come from the queue's own libraries, through the provider's own client", async () => {
+    const first = clientWith("500")
+    const second = clientWith("600")
+    const membersIn = async (client: PlexClient) =>
+      plexProvider({
+        client,
+        resolveProfileUser,
+      }).collectionMembers?.({ cfg, names: ["Shorts"] })
+    expect(
+      (await membersIn(first.client))?.get("Shorts"),
+    ).toEqual(new Set(["500"]))
+    expect(first.paths).toHaveLength(3)
+    // Another client's answer is never served from the first one's.
+    expect(
+      (await membersIn(second.client))?.get("Shorts"),
+    ).toEqual(new Set(["600"]))
+  })
+
+  test("are empty for a name no library holds", async () => {
     const provider = plexProvider({
-      client,
+      client: clientWith("500").client,
       resolveProfileUser,
     })
-    expect(await provider.collectionsOf?.("555")).toEqual([
-      "Shorts",
-    ])
-    expect(await provider.collectionsOf?.("555")).toEqual([
-      "Shorts",
-    ])
-    expect(reads).toBe(1)
+    const members = await provider.collectionMembers?.({
+      cfg,
+      names: ["Nothing"],
+    })
+    expect(members?.get("Nothing")).toEqual(new Set())
   })
 })

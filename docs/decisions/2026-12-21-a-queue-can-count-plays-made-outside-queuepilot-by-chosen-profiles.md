@@ -28,8 +28,8 @@ watch_history_profiles: [ada, Grace, Linus]
   its side of the seam (Plex: the plex.tv Home-users join that `profileBinding` uses). A name
   that matches no profile counts nothing and is logged; it never falls back to the owner.
 - **Sparse.** An empty list removes the key, and absent means off. Switching the queue to
-  Plex history removes it too. A rotation pool refuses the key, because it has no history of
-  its own.
+  Plex history removes it too, and a queue on Plex history or a rotation pool refuses the
+  key, because it has no history of its own.
 - **Only plays in the current history period count.** The period began at the latest of: the
   most recent `reset_watched_on` date, the most recent `season_start` date, and the queue's
   last clear that threw progress away (a manual reset or a `restart_when_exhausted` round). A
@@ -42,10 +42,16 @@ watch_history_profiles: [ada, Grace, Linus]
   `queueEntryHistory.markCompleted`, stamped with the time of the play, for the item under
   every entry that owns it: a movie entry, the show or season of an episode, or a collection
   that holds it. Entries on Plex history and shared-server entries are skipped.
-- **Each history row counts once per queue** (`queue_outside_play`). Marking an item
-  unwatched in the queue therefore sticks until somebody plays it again. A play of a title the
-  queue does not hold is not recorded, so adding that title later in the period still counts
-  it. A completion the ledger already has is not restamped.
+- **Plays are settled per entry and item, up to a moment** (`queue_outside_play`). Counting a
+  play settles that play's moment. Marking an item unwatched, undoing a completion, or
+  starting an entry over settles everything up to now, so it sticks until somebody plays the
+  item again. That covers a play QueuePilot made itself: Plex keeps a history row for it too,
+  and the count may not have read that row yet. The ledger's own clear functions settle, so no
+  caller can forget to. A play of a title the queue does not hold settles nothing, so adding
+  that title later in the period still counts it. A completion the ledger already has is not
+  restamped.
+- **A play counts toward every entry that owns it.** A film queued by itself and inside a
+  collection marks both.
 - **Evaluated on a read, with no timer.** It runs where the seasonal reset runs — after the
   reset and before a session start, the QueuePilot TV start, its full queue, and a guide row
   draw — and inside `finished.reconcileQueue` before its resolution. A settings save that
@@ -78,8 +84,9 @@ The owner chose which profiles count; the private project notes hold that eviden
 - **The season start is a boundary, because a play made out of season belongs to no season of
   the queue.** A holiday film watched in July is not this year's holiday watching, and the
   reset date alone would count it.
-- **Counted once per row, because the queue's own history is the owner's to correct.** Without
-  it, "Mark unwatched" would be undone by the next read.
+- **Settled up to a moment, because the queue's own history is the owner's to correct.**
+  Without it, "Mark unwatched" would be undone by the next read. Remembering the ids of
+  counted history rows is not enough: a row nobody had read yet would still undo it.
 
 ## Consequences
 
@@ -87,24 +94,25 @@ The owner chose which profiles count; the private project notes hold that eviden
   this season's plays count wherever they happened.
 - A play made in the last minute can take up to 60 seconds to count, because the history read
   is reused for that long.
-- A collection entry is matched by the collection's name tag on the played item, one metadata
-  read per item, kept for the life of the process.
+- A collection entry is matched on the collection's own members, read once per collection and
+  reused for 60 seconds. A lookup per played item was rejected: the item may be gone from
+  Plex, and an episode does not carry its show's collections.
 
 ## Evidence
 
 - The owner's request and the profile choice, quoted with dates, are in the private project
   notes; this public record carries only the inclusive-selection quote above.
-- `server/src/outsidePlays.ts` — the count: period, ownership, once-per-row ledger, reset
+- `server/src/outsidePlays.ts` — the count: period, ownership, settled plays, reset
   ordering. `server/src/historyPeriod.ts` — the pure period rule.
-- `server/src/providers/plex.ts` `outsidePlays` / `collectionsOf` and
+- `server/src/providers/plex.ts` `outsidePlays` / `collectionMembers` and
   `server/src/engine/select.ts` `historySince` — the bounded per-account history read.
 - `server/src/historyPeriod.test.ts`, `server/src/outsidePlays.test.ts` and
   `server/src/providers/plexOutsidePlays.test.ts` — unit gates, including the new-year
-  boundary, the owed-reset wait, "Mark unwatched" sticking, and an account outside the named
+  boundary, the owed-reset wait, every way of clearing an item sticking, collections, and an account outside the named
   profiles never being read.
 - `e2e/set-passthrough-parity.ts` (`outside_plays`) — the loader carries the key.
 - `e2e/history-profiles-ui-test.ts` — the editor boxes, sparse storage, Plex-history hiding,
-  the Narrow View, and the rotation-pool refusal (browser, no Plex). Before/after images:
+  the Narrow View, a cancelled edit, and both refusals (browser, no Plex). Before/after images:
   `docs/images/history-profiles-editor-before.png`,
   `docs/images/history-profiles-editor-after.png`,
   `docs/images/history-profiles-narrow-after.png`.

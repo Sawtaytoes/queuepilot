@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite"
 import {
   beforeEach,
   describe,
@@ -6,6 +7,7 @@ import {
   vi,
 } from "vitest"
 
+import { SCHEMA_SQL } from "./store/schema.generated.js"
 import type {
   OutsidePlaysResult,
   Provider,
@@ -13,19 +15,15 @@ import type {
   QueueEntry,
 } from "./types.js"
 
-// An invented winter queue and an in-memory stand-in for the three tables this touches.
+// An invented winter queue. The ledger and the settled plays are the REAL store modules over an
+// in-memory database, because what they agree on between them is most of what is tested here.
 const store = vi.hoisted(() => ({
   entries: [] as QueueEntry[],
-  ledger: new Map<
-    string,
-    { isCompleted: boolean; completedAt: number }
-  >(),
-  counted: new Map<string, number>(),
+  db: null as unknown as DatabaseSync,
   settlement: null as {
     settledAt: number
     reason: string | null
   } | null,
-  adopted: null as number | null,
   bumps: 0,
 }))
 
@@ -45,64 +43,37 @@ vi.mock("./providers/index.js", () => ({
 vi.mock("./store/db/queueWatchedReset.js", () => ({
   settlementFor: () => store.settlement,
 }))
-vi.mock("./store/db/queueEntryHistory.js", () => ({
-  progressFor: (_setId: string, entryKey: string) => {
-    const rows = new Map<
-      string,
-      {
-        isCompleted: boolean
-        positionMs: number
-        durationMs: number
-      }
-    >()
-    for (const [key, row] of store.ledger) {
-      const [entry, item] = key.split("|")
-      if (entry === entryKey && item)
-        rows.set(item, {
-          isCompleted: row.isCompleted,
-          positionMs: 0,
-          durationMs: 0,
-        })
-    }
-    return rows
-  },
-  markCompleted: (
-    _setId: string,
-    entryKey: string,
-    itemKey: string,
-    completedAt: number,
-  ) => {
-    store.ledger.set(`${entryKey}|${itemKey}`, {
-      isCompleted: true,
-      completedAt,
-    })
-  },
-}))
-vi.mock("./store/db/queueOutsidePlay.js", () => ({
-  countedPlayIds: () => new Set(store.counted.keys()),
-  recordCounted: (
-    _setId: string,
-    playId: string,
-    _itemKey: string,
-    viewedAt: number,
-  ) => {
-    store.counted.set(playId, viewedAt)
-  },
-  pruneBefore: (_setId: string, since: number) => {
-    for (const [id, viewedAt] of store.counted)
-      if (viewedAt < since) store.counted.delete(id)
-    return 0
-  },
-  adoptedSince: (_setId: string, nowSec: number) => {
-    store.adopted ??= nowSec
-    return store.adopted
-  },
-}))
+vi.mock("./store/db/open.js", async () => {
+  const original = await vi.importActual<
+    typeof import("./store/db/open.js")
+  >("./store/db/open.js")
+  return { ...original, bookOfRecord: () => store.db }
+})
 
 import {
   countOutsidePlays,
   forgetOutsidePlays,
 } from "./outsidePlays.js"
+import * as ledger from "./store/db/queueEntryHistory.js"
+
+/** Every completion this queue holds, as `entry|item`, with the moment it was stamped. */
+const completions = () =>
+  new Map(
+    (
+      store.db
+        .prepare(
+          "SELECT entry_key, item_key, completed_at FROM queue_entry_history WHERE is_completed = 1",
+        )
+        .all() as {
+        entry_key: string
+        item_key: string
+        completed_at: number
+      }[]
+    ).map((row) => [
+      `${row.entry_key}|${row.item_key}`,
+      row.completed_at,
+    ]),
+  )
 
 const NOW = new Date(2026, 11, 21, 20)
 const sec = (date: Date) =>
@@ -123,6 +94,7 @@ function providerWith(
   plays: ProviderPlay[],
   collections: Record<string, string[]> = {},
 ) {
+  let collectionReads = 0
   const asked: { profiles: string[]; sinceSec: number }[] =
     []
   const provider = {
@@ -145,11 +117,23 @@ function providerWith(
         unknownProfiles: [],
       }
     },
-    async collectionsOf(itemKey: string) {
-      return collections[itemKey] ?? []
+    async collectionMembers(query: {
+      names: readonly string[]
+    }) {
+      collectionReads += 1
+      return new Map(
+        query.names.map((name) => [
+          name,
+          new Set(collections[name] ?? []),
+        ]),
+      )
     },
   } as unknown as Provider
-  return { provider, asked }
+  return {
+    provider,
+    asked,
+    readsOfCollections: () => collectionReads,
+  }
 }
 
 const play = (
@@ -190,13 +174,12 @@ beforeEach(() => {
       plex_server: "remote",
     }),
   ]
-  store.ledger = new Map()
-  store.counted = new Map()
+  store.db = new DatabaseSync(":memory:")
+  store.db.exec(SCHEMA_SQL)
   store.settlement = {
     settledAt: SEASON_START - 3600,
     reason: "adopted",
   }
-  store.adopted = null
   store.bumps = 0
 })
 
@@ -208,7 +191,7 @@ describe("counting plays made outside QueuePilot", () => {
         play("h2", "301", 4, ["310", "300"]),
         play("h3", "900", 5),
       ],
-      { 900: ["Shorts"] },
+      { Shorts: ["900"] },
     )
     const outcome = await countOutsidePlays("winter", cfg, {
       now: NOW,
@@ -221,14 +204,14 @@ describe("counting plays made outside QueuePilot", () => {
         sinceSec: SEASON_START,
       },
     ])
-    expect([...store.ledger.keys()].sort()).toEqual([
+    expect([...completions().keys()].sort()).toEqual([
       "rk:101|101",
       "rk:300|301",
       "title:Collection: Shorts|900",
     ])
-    expect(
-      store.ledger.get("rk:101|101")?.completedAt,
-    ).toBe(sec(new Date(2026, 11, 3, 19)))
+    expect(completions().get("rk:101|101")).toBe(
+      sec(new Date(2026, 11, 3, 19)),
+    )
     expect(store.bumps).toBe(1)
   })
 
@@ -242,7 +225,7 @@ describe("counting plays made outside QueuePilot", () => {
       provider,
     })
     expect(outcome.counted).toBe(0)
-    expect(store.ledger.size).toBe(0)
+    expect(completions().size).toBe(0)
   })
 
   test("never reads a play from before the period", async () => {
@@ -271,21 +254,18 @@ describe("counting plays made outside QueuePilot", () => {
       provider,
     })
     // The owner marks it unwatched in the queue.
-    store.ledger.delete("rk:101|101")
+    ledger.clearItem("winter", "rk:101", "101")
     forgetOutsidePlays()
     const again = await countOutsidePlays("winter", cfg, {
       now: NOW,
       provider,
     })
     expect(again.counted).toBe(0)
-    expect(store.ledger.has("rk:101|101")).toBe(false)
+    expect(completions().has("rk:101|101")).toBe(false)
   })
 
   test("leaves an existing completion alone rather than restamping it", async () => {
-    store.ledger.set("rk:101|101", {
-      isCompleted: true,
-      completedAt: 7,
-    })
+    ledger.markCompleted("winter", "rk:101", "101", 7)
     const { provider } = providerWith([
       play("h1", "101", 3),
     ])
@@ -294,9 +274,7 @@ describe("counting plays made outside QueuePilot", () => {
       provider,
     })
     expect(outcome.counted).toBe(0)
-    expect(
-      store.ledger.get("rk:101|101")?.completedAt,
-    ).toBe(7)
+    expect(completions().get("rk:101|101")).toBe(7)
     expect(store.bumps).toBe(0)
   })
 
@@ -308,7 +286,6 @@ describe("counting plays made outside QueuePilot", () => {
       now: NOW,
       provider,
     })
-    expect(store.counted.size).toBe(0)
     store.entries.push(
       entry("rk:777", {
         ratingKey: "777",
@@ -321,6 +298,179 @@ describe("counting plays made outside QueuePilot", () => {
       provider,
     })
     expect(later.counted).toBe(1)
+  })
+
+  // Three ways the queue's own history is cleared. The play here was made THROUGH QueuePilot,
+  // so the ledger already held it and no count had read its history row yet.
+  test.each([
+    [
+      "Mark unwatched on the TV",
+      () => ledger.clearItem("winter", "rk:101", "101"),
+    ],
+    [
+      "undo the latest completion",
+      () => ledger.undoLatestCompleted("winter", "rk:101"),
+    ],
+    [
+      "start the entry over",
+      () => ledger.clearCompleted("winter", "rk:101"),
+    ],
+  ])(
+    "%s is not undone by a history row nothing had read yet",
+    async (_name, clear) => {
+      const now = Date.now()
+      const watchedAt = Math.floor(now / 1000) - 3600
+      const own = {
+        id: "h1",
+        itemKey: "101",
+        parentKeys: [],
+        viewedAt: watchedAt,
+      }
+      const plain = {
+        source: "queue",
+        watch_history: "queue",
+        watch_history_profiles: ["Ada"],
+      }
+      store.settlement = {
+        settledAt: watchedAt - 3600,
+        reason: "manual",
+      }
+      ledger.markCompleted(
+        "winter",
+        "rk:101",
+        "101",
+        watchedAt,
+      )
+      clear()
+      const plays = [own]
+      const { provider } = providerWith(plays)
+      const count = () => {
+        forgetOutsidePlays()
+        return countOutsidePlays("winter", plain, {
+          now: new Date(now),
+          provider,
+        })
+      }
+      expect((await count()).counted).toBe(0)
+      expect(completions().size).toBe(0)
+      // Watched again afterward, it counts again.
+      plays.push({
+        ...own,
+        id: "h2",
+        viewedAt: Math.floor(now / 1000) + 60,
+      })
+      expect((await count()).counted).toBe(1)
+    },
+  )
+
+  test("an item marked unwatched while the history is being read stays unwatched", async () => {
+    const now = Date.now()
+    const watchedAt = Math.floor(now / 1000) - 60
+    store.settlement = {
+      settledAt: watchedAt - 60,
+      reason: "manual",
+    }
+    ledger.markCompleted(
+      "winter",
+      "rk:101",
+      "101",
+      watchedAt,
+    )
+    const provider = {
+      id: "plex",
+      async outsidePlays() {
+        ledger.clearItem("winter", "rk:101", "101")
+        return {
+          plays: [
+            {
+              id: "h1",
+              itemKey: "101",
+              parentKeys: [],
+              viewedAt: watchedAt,
+            },
+          ],
+          unknownProfiles: [],
+        }
+      },
+    } as unknown as Provider
+    const outcome = await countOutsidePlays(
+      "winter",
+      {
+        source: "queue",
+        watch_history: "queue",
+        watch_history_profiles: ["Ada"],
+      },
+      { now: new Date(now), provider },
+    )
+    expect(outcome.counted).toBe(0)
+    expect(completions().size).toBe(0)
+  })
+
+  test("counts an episode of a show inside a collection, and a film queued both ways toward both entries", async () => {
+    const { provider, readsOfCollections } = providerWith(
+      [
+        play("h1", "501", 3, ["510", "500"]),
+        play("h2", "101", 4),
+        play("h3", "888", 5),
+        play("h4", "889", 6),
+      ],
+      { Shorts: ["500", "101"] },
+    )
+    await countOutsidePlays("winter", cfg, {
+      now: NOW,
+      provider,
+    })
+    expect([...completions().keys()].sort()).toEqual([
+      "rk:101|101",
+      "title:Collection: Shorts|101",
+      "title:Collection: Shorts|501",
+    ])
+    // One read for the queue's collections, however many plays nothing owns.
+    expect(readsOfCollections()).toBe(1)
+  })
+
+  test("still counts movies and shows when the collections cannot be read", async () => {
+    const { provider } = providerWith([
+      play("h1", "999", 2),
+      play("h2", "101", 3),
+    ])
+    provider.collectionMembers = async () => {
+      throw new Error("404")
+    }
+    expect(
+      (
+        await countOutsidePlays("winter", cfg, {
+          now: NOW,
+          provider,
+        })
+      ).counted,
+    ).toBe(1)
+  })
+
+  test("counts a play toward an entry added after another entry counted it", async () => {
+    const { provider } = providerWith(
+      [play("h1", "900", 3)],
+      { Shorts: ["900"] },
+    )
+    await countOutsidePlays("winter", cfg, {
+      now: NOW,
+      provider,
+    })
+    store.entries.push(
+      entry("rk:900", {
+        ratingKey: "900",
+        title: "Film G",
+      }),
+    )
+    forgetOutsidePlays()
+    await countOutsidePlays("winter", cfg, {
+      now: NOW,
+      provider,
+    })
+    expect([...completions().keys()].sort()).toEqual([
+      "rk:900|900",
+      "title:Collection: Shorts|900",
+    ])
   })
 
   test("reads nothing at all when the queue names no profile", async () => {

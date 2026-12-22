@@ -3,14 +3,15 @@
 // decision 2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles.
 // A queue that keeps its own watch history can name the Plex Home profiles whose plays made
 // outside QueuePilot count toward it. The editor offers one checkbox per profile beside the
-// watch-history picker. This pins the four rules a re-implementation drops:
+// watch-history picker. This pins the five rules a re-implementation drops:
 //
 //   1. the boxes appear only while the queue keeps its own history;
 //   2. the selection is INCLUSIVE and stored by the name the profile gate uses — the owner by
 //      username, everyone else by title — with no implicit "everyone";
 //   3. the file stays sparse: unchecking every box, or switching to Plex history, removes the
 //      key;
-//   4. a rotation pool refuses the key, because it has no history of its own to count into.
+//   4. an edit that is cancelled is forgotten, with no page load in between;
+//   5. a rotation pool refuses the key, because it has no history of its own to count into.
 //
 // `/api/profiles` is answered by the page route with an invented Plex Home, because the
 // server has no Plex here and answers an empty list.
@@ -307,6 +308,28 @@ try {
         (await box("Grace").isChecked()) &&
         !(await box("Linus").isChecked()),
     )
+    // Cancelled and reopened in the SAME page: the boxes are uncontrolled, so without a
+    // remount they keep the abandoned choice while the form holds the stored one.
+    await page
+      .locator(`${group} label`, { hasText: "Grace" })
+      .click()
+    await page
+      .locator(`${group} label`, { hasText: "Linus" })
+      .click()
+    await page.click("#set-cancel")
+    await page.waitForSelector("#setmodal[data-open]", {
+      state: "detached",
+    })
+    await page.click("#qconfigure")
+    await page.waitForSelector(
+      `${group} input[type="checkbox"]`,
+    )
+    check(
+      "a cancelled choice is gone when the editor reopens without a page load",
+      (await box("ada").isChecked()) &&
+        (await box("Grace").isChecked()) &&
+        !(await box("Linus").isChecked()),
+    )
     await page
       .locator(`${group} label`, { hasText: "Grace" })
       .click()
@@ -340,7 +363,37 @@ try {
       await winterYaml(),
     )
 
-    // 4. A rotation pool has no history of its own and refuses the key.
+    // The API keeps the same rule without the editor's help.
+    const patchWinter = (body: Record<string, unknown>) =>
+      fetch(`${BASE}/api/sets/winter`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    const onPlexHistory = await patchWinter({
+      watch_history_profiles: ["Grace"],
+    })
+    check(
+      "a queue on Plex history refuses the key",
+      !onPlexHistory.ok,
+      String(onPlexHistory.status),
+    )
+    await patchWinter({
+      watch_history: "queue",
+      watch_history_profiles: ["Grace"],
+    })
+    const isStoredFirst = /watch_history_profiles/.test(
+      await winterYaml(),
+    )
+    await patchWinter({ watch_history: "provider" })
+    check(
+      "a patch that names only Plex history removes the key too",
+      isStoredFirst &&
+        !/watch_history_profiles/.test(await winterYaml()),
+      await winterYaml(),
+    )
+
+    // 5. A rotation pool has no history of its own and refuses the key.
     const refused = await fetch(
       `${BASE}/api/sets/rewatch_pool`,
       {

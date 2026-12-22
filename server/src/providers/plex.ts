@@ -178,9 +178,6 @@ const defaultRng: Rng = {
  * `client` is injectable so the parity gates can substitute plex-replay.js exactly as they
  * do today — the replay client is what proves this seam is real rather than decorative.
  */
-/** Collection names per played item, for `collectionsOf`. */
-const _collectionsOf = new Map<string, string[]>()
-
 /** The rating key at the end of a `/library/metadata/<rk>` path, or null. */
 function ratingKeyOfPath(path: unknown): string | null {
   const match = /\/library\/metadata\/(\d+)$/.exec(
@@ -380,25 +377,52 @@ export function plexProvider({
     },
 
     /**
-     * Collection names as Plex tags them — the only join to a `{collection: <name>}` entry.
-     * Read through this provider's own client and kept for the life of the process, because
-     * membership rarely changes and a guide read must not ask again for every play. A failed
-     * read is not kept.
+     * Resolved the way `resolve.collectionItems` resolves a `{collection: <name>}` entry — the
+     * first of the queue's libraries that holds the name — so a play counts toward exactly the
+     * members the queue would play. Read per COLLECTION and never per play: a play's own item
+     * may be gone from Plex by now, and an episode carries none of its show's collections.
      */
-    async collectionsOf(
-      itemKey: string,
-    ): Promise<string[]> {
-      const known = _collectionsOf.get(itemKey)
-      if (known) return known
-      const mc = await plexClient.container(
-        `/library/metadata/${encodeURIComponent(itemKey)}`,
-        null,
+    async collectionMembers({
+      cfg,
+      names,
+    }: {
+      cfg: RoutingSetCfg | Record<string, unknown>
+      names: readonly string[]
+    }): Promise<Map<string, ReadonlySet<string>>> {
+      const sections = resolve.resolveSections(
+        cfg as resolve.ResolveCfg,
       )
-      const names = (mc.Metadata?.[0]?.Collection || [])
-        .map((collection) => collection.tag)
-        .filter((tag): tag is string => Boolean(tag))
-      _collectionsOf.set(itemKey, names)
-      return names
+      const membersOf = async (name: string) => {
+        for (const section of sections) {
+          if (section == null) continue
+          const key = await select.findCollection(
+            plexClient,
+            section,
+            name,
+            null,
+          )
+          if (!key) continue
+          const children = await select.collectionChildren(
+            plexClient,
+            key,
+            null,
+          )
+          return new Set(
+            children.map((child) =>
+              String(child.ratingKey),
+            ),
+          )
+        }
+        return new Set<string>()
+      }
+      return new Map(
+        await Promise.all(
+          names.map(
+            async (name) =>
+              [name, await membersOf(name)] as const,
+          ),
+        ),
+      )
     },
 
     /**

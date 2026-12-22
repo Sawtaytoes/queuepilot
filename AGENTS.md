@@ -852,20 +852,26 @@ Plex Home profiles whose plays made in Plex directly count as completions in the
 ledger
 ([decision](docs/decisions/2026-12-21-a-queue-can-count-plays-made-outside-queuepilot-by-chosen-profiles.md)).
 `server/src/outsidePlays.ts` is the whole feature; `historyPeriod.ts` is its pure date rule.
-Five things bite.
+Six things bite.
 
 - ⚠️ **IT RUNS AFTER THE RESET AND BEFORE THE DRAW, on the same reads.** `session.startSession`,
   the three `nativeTv` reads that call `applySeasonalReset`, and `finished.reconcileQueue`.
-  Placed before the reset, a due reset clears what it just wrote, and the rows are already
-  recorded as counted, so they never count again; that is why it also refuses to run while a
+  Placed before the reset, a due reset clears what it just wrote, and the plays are already
+  settled, so they never count again; that is why it also refuses to run while a
   reset is owed. Placed after `buckets()`, the sitting offers the film that was just watched.
 - **The period starts at the LATEST of the last `reset_watched_on`, the last `season_start`, and
   the last manual or exhausted clear.** A seasonal reset's own `settled_at` is NOT a boundary —
   it is the first read after the date, often weeks late — and neither is `adopted`. A queue
   with none of the three adopts its first read (`queue_outside_play_since`).
-- **Each history row counts ONCE per queue** (`queue_outside_play`), so "Mark unwatched" sticks.
-  A row nothing owns is not recorded, so a title added later in the season still counts.
-  Do not "simplify" this to "is the item in the history": the owner's undo stops working.
+- **Plays are SETTLED per entry and item, up to a moment** (`queue_outside_play`), so "Mark
+  unwatched" sticks. `queueEntryHistory`'s `clearItem`, `undoLatestCompleted` and
+  `clearCompleted` settle inside themselves; a new way to clear an item must too. Do not
+  "simplify" this to the ids of counted rows: Plex also keeps a row for a play QueuePilot
+  made, and one nobody had read yet undid the owner's unwatch in the same request. A play
+  nothing owns settles nothing, so a title added later in the season still counts.
+- ⚠️ **Collections are read per COLLECTION, never per play** (`Provider.collectionMembers`). A
+  played item may be gone from Plex, and that 404 once stopped the whole queue's count; an
+  episode does not carry its show's collections, so none of them matched.
 - **Names, not account ids, and the provider joins them.** `Provider.outsidePlays` gets names;
   Plex resolves them through `profileUser` exactly as `requires_profile` does (owner by
   username, managed profile by title). Only the named accounts are read, so an account outside

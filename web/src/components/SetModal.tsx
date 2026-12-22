@@ -225,8 +225,9 @@ export function SetModal() {
   const [playbackLength, setPlaybackLength] = useState<
     number | typeof INFINITE
   >(1)
-  // Second-writer counter for CountPicker's uncontrolled SelectListbox: increments when the
-  // modal seeds or when Type (`addAs`) changes, never on the user's own CountPicker edit.
+  // Second-writer counter for the uncontrolled controls that render before the seeding effect
+  // runs — CountPicker's SelectListbox and the history-profile boxes. It increments when the
+  // modal seeds or when Type (`addAs`) changes, never on the user's own edit of either.
   const [lengthSeed, setLengthSeed] = useState(0)
   const [isPoweringOff, setIsPoweringOff] = useState(false)
   const [isLockedOnTv, setIsLockedOnTv] = useState(false)
@@ -1064,15 +1065,15 @@ export function SetModal() {
                     Plays outside QueuePilot that count
                   </legend>
                   <div className="libs">
-                    {/* Keyed on the open modal and the profile: Charcuterie's Checkbox
-                        seeds `isChecked` on mount only, and a profile list that arrives
-                        after the modal opens mounts each box with its stored state. */}
+                    {/* Keyed on `lengthSeed` too: Charcuterie's Checkbox seeds `isChecked`
+                        on mount only, and the first render of a reopened modal still holds
+                        the LAST modal's choice, so the seed has to mount the boxes again. */}
                     {historyProfileOptions.map((option) => (
                       <Checkbox
                         isChecked={watchHistoryProfiles.includes(
                           option.value,
                         )}
-                        key={`${modalKey}-history-profile-${option.value}`}
+                        key={`${modalKey}-history-profile-${lengthSeed}-${option.value}`}
                         label={option.label}
                         onChange={(isChecked) =>
                           setHistoryProfile(

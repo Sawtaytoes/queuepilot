@@ -1789,8 +1789,15 @@ export interface Provider {
     profiles: readonly string[]
     sinceSec: number
   }): Promise<OutsidePlaysResult>
-  /** The collection names one item belongs to, for matching a play to a collection entry. */
-  collectionsOf?(itemKey: string): Promise<string[]>
+  /**
+   * The item keys each named collection holds, found in the libraries `cfg` reads, for matching
+   * a play to a collection entry. A collection of shows answers show keys. A name it cannot
+   * find, or a read that fails, answers an empty set rather than throwing.
+   */
+  collectionMembers?(query: {
+    cfg: RoutingSetCfg | Record<string, unknown>
+    names: readonly string[]
+  }): Promise<Map<string, ReadonlySet<string>>>
   /** Kavita only, and currently called by nothing — kept declared so a future members
    * endpoint reaches for the existing method instead of inventing a second one. */
   resolveMembers?(ids: Iterable<string>): Promise<unknown[]>
