@@ -108,6 +108,8 @@ export function plexMetadataRoutes(): Hono {
   // will play the hit as it (a title start) never offers one it may not see. A profile Plex does
   // not know, or gives no token for, is an error: the admin's answer would show what the
   // profile's library limits hide. Collections are left out: their cached listing is the admin's.
+  // `set` and `plex_server` beside it are refused, because each of them already searches as
+  // somebody: the queue's own profile, or its provider's account.
   //
   // A trailing `(YYYY)` is split off before matching and used to RANK the hits, never to
   // filter them — see searchQuery.ts. `Title (Year)` is this app's own entry format, so the
@@ -130,6 +132,14 @@ export function plexMetadataRoutes(): Hono {
     const asProfile = (
       context.req.query("profile") || ""
     ).trim()
+    if (asProfile && (setId || plexServer))
+      return context.json(
+        {
+          error:
+            "Search as a profile, or within a queue or a server, but not both",
+        },
+        400,
+      )
     let scopedSet: Awaited<ReturnType<typeof sets.getSet>> =
       null
     if (!query) return context.json({ results: [] })
@@ -281,15 +291,15 @@ export function plexMetadataRoutes(): Hono {
       const scope: plex.AccountScope = {}
       if (asProfile) {
         const user = await plex.profileUser(asProfile)
-        const token = user?.uuid
-          ? await plex.accountToken(user.uuid)
-          : null
-        if (!user || (user.uuid && !token))
+        const token = await plex.accountToken(user?.uuid)
+        // Only the owner reads with the server's own token. Asked by the admin flag and not by
+        // a missing uuid, which is also what an incomplete plex.tv row has.
+        if (!user || !(user.admin || token))
           return context.json(
             { error: "That Plex profile is unavailable" },
             503,
           )
-        if (user.uuid && token)
+        if (!user.admin)
           Object.assign(scope, {
             token,
             account: user.uuid,

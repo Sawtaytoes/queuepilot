@@ -399,8 +399,9 @@ describe("GET /search on a shared Plex server", () => {
 
 describe("GET /search as a profile", () => {
   const roster = {
-    Admin: { id: 1, uuid: null },
-    Kids: { id: 2, uuid: "kids-uuid" },
+    Admin: { id: 1, uuid: null, admin: true },
+    Kids: { id: 2, uuid: "kids-uuid", admin: false },
+    Incomplete: { id: 3, uuid: null, admin: false },
   }
   const prepare = (token: string | null) => {
     vi.spyOn(plex, "sections").mockResolvedValue([
@@ -421,8 +422,7 @@ describe("GET /search as a profile", () => {
               ...row,
               name: String(name),
               username: null,
-              admin: row.uuid === null,
-              restricted: row.uuid !== null,
+              restricted: !row.admin,
             }
           : null
       },
@@ -450,12 +450,16 @@ describe("GET /search as a profile", () => {
 
   test("the owner, and a search that names no profile, read as before", async () => {
     const search = prepare(null)
+    const collections = vi
+      .spyOn(plex, "collections")
+      .mockResolvedValue([])
     for (const profile of ["", "&profile=Admin"]) {
       const response = await plexMetadataRoutes().request(
-        `/search?scope=all&q=Film${profile}`,
+        `/search?scope=all&q=Film&collections=1${profile}`,
       )
       expect(response.status).toBe(200)
     }
+    expect(collections).toHaveBeenCalledTimes(1)
     expect(search.mock.calls).toEqual([
       [[1], "Film", {}],
       [[1], "Film", {}],
@@ -465,6 +469,7 @@ describe("GET /search as a profile", () => {
   test.each([
     ["Kids", "with no token"],
     ["Nobody", "Plex does not know"],
+    ["Incomplete", "plex.tv sent without an id"],
   ])(
     "%s, a profile %s, never gets the owner's answer",
     async (profile) => {
@@ -473,6 +478,21 @@ describe("GET /search as a profile", () => {
         `/search?scope=all&q=Film&profile=${profile}`,
       )
       expect(response.status).toBe(503)
+      expect(search).not.toHaveBeenCalled()
+    },
+  )
+
+  // A queue, shared, or provider search would answer as somebody else.
+  test.each(["set=fixture", "plex_server=friend-id"])(
+    "is refused beside %s",
+    async (beside) => {
+      const search = prepare("kids-token")
+      const getSet = vi.spyOn(sets, "getSet")
+      const response = await plexMetadataRoutes().request(
+        `/search?q=Film&profile=Kids&${beside}`,
+      )
+      expect(response.status).toBe(400)
+      expect(getSet).not.toHaveBeenCalled()
       expect(search).not.toHaveBeenCalled()
     },
   )
