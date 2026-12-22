@@ -5,7 +5,13 @@ import { PlexError } from "./errors.js"
 const ctl = vi.hoisted(() => ({
   users: {} as Record<
     string,
-    { name: string; id: number; uuid: string | null }
+    {
+      name: string
+      id: number
+      uuid: string | null
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- a field of the app's HTTP JSON
+      admin: boolean
+    }
   >,
   token: "kid-token" as string | null,
   rows: {} as Record<string, unknown[]>,
@@ -15,7 +21,8 @@ const ctl = vi.hoisted(() => ({
 vi.mock("./plex.js", () => ({
   profileUser: async (title: string) =>
     ctl.users[title] ?? null,
-  accountToken: async () => ctl.token,
+  accountToken: async (uuid: string | null) =>
+    uuid ? ctl.token : null,
 }))
 vi.mock("./engine/plex-live.js", () => ({
   liveClient: () => ({
@@ -58,11 +65,18 @@ const show = (episodes: unknown[]) => {
 
 beforeEach(() => {
   ctl.users = {
-    Ada: { name: "Ada", id: 1, uuid: null },
+    Ada: { name: "Ada", id: 1, uuid: null, admin: true },
+    Linus: {
+      name: "Linus",
+      id: 23,
+      uuid: null,
+      admin: false,
+    },
     "Older Kids": {
       name: "Older Kids",
       id: 22,
       uuid: "kid-uuid",
+      admin: false,
     },
   }
   ctl.token = "kid-token"
@@ -182,6 +196,11 @@ test("a show starts at the first unwatched episode and continues in order", asyn
       { ratingKey: "104" },
     ],
   })
+  // Both reads, or the owner's watched marks would choose the episode.
+  expect(ctl.reads).toEqual([
+    ["/library/metadata/7", "kid-token"],
+    ["/library/metadata/7/allLeaves", "kid-token"],
+  ])
 })
 
 test("a show watched to the end starts again from its beginning", async () => {
@@ -195,6 +214,38 @@ test("a show watched to the end starts again from its beginning", async () => {
     offsetMs: 0,
     items: [{ ratingKey: "101" }, { ratingKey: "102" }],
   })
+})
+
+test("one episode plays alone, from where it was left", async () => {
+  ctl.rows["/library/metadata/102"] = [
+    episode(2, {
+      viewOffset: 60_000,
+      grandparentTitle: "Sample Show",
+    }),
+  ]
+  expect(
+    await titleLineup("102", "Older Kids"),
+  ).toMatchObject({
+    offsetMs: 60_000,
+    items: [
+      {
+        ratingKey: "102",
+        show: "Sample Show",
+        season: 1,
+        episode: 2,
+      },
+    ],
+  })
+})
+
+test("a show that has only specials plays them", async () => {
+  show([
+    episode(1, { parentIndex: 0, viewCount: 1 }),
+    episode(2, { parentIndex: 0 }),
+  ])
+  expect(
+    await titleLineup("7", "Older Kids"),
+  ).toMatchObject({ items: [{ ratingKey: "102" }] })
 })
 
 test("a show leaves out its specials and queues a bounded number of episodes", async () => {
@@ -232,9 +283,11 @@ test("a profile with no token, or an unknown one, is refused before Plex is read
   expect(
     await titleLineup("5", "Older Kids"),
   ).toHaveProperty("error")
-  expect(await titleLineup("5", "Grace")).toHaveProperty(
-    "error",
-  )
+  // Linus is a row that plex.tv sent without an id.
+  for (const profile of ["Grace", "Linus"])
+    expect(await titleLineup("5", profile)).toHaveProperty(
+      "error",
+    )
   expect(ctl.reads).toEqual([])
 })
 

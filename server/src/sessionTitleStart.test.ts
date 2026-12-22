@@ -7,6 +7,7 @@ const ctl = vi.hoisted(() => ({
   lineup: null as unknown,
   lineups: [] as unknown[],
   plexOpened: 0,
+  playbackMode: "client",
   registryReads: 0,
   artifacts: [] as unknown[],
   handoffs: [] as unknown[],
@@ -19,6 +20,9 @@ vi.mock("./env.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env.js")>()),
   ADB_ENABLED: true,
   PLAYBACK_FSM: false,
+  get PLAYBACK_MODE() {
+    return ctl.playbackMode
+  },
 }))
 vi.mock("./mqttc.js", () => ({
   lastState: () => null,
@@ -100,6 +104,7 @@ beforeEach(() => {
   } satisfies TitleLineup
   ctl.lineups = []
   ctl.plexOpened = 0
+  ctl.playbackMode = "client"
   ctl.registryReads = 0
   ctl.artifacts = []
   ctl.handoffs = []
@@ -236,6 +241,24 @@ test("a title the profile cannot play is reported in words, and Plex stays where
   expect(ctl.states.at(-1)?.error).toBe(
     "The 'Older Kids' profile cannot find that title in Plex.",
   )
+})
+
+// The Cast sidecar would play it with the server owner's token.
+test("a title never starts on a Cast player, named or by default", async () => {
+  expect(
+    await startSession({
+      ...title,
+      target: { ...tvTwo, mode: "cast" },
+    }),
+  ).toEqual({ error: "title" })
+  ctl.playbackMode = "cast"
+  expect(await startSession(title)).toEqual({
+    error: "title",
+  })
+  expect(ctl.plexOpened).toBe(0)
+  expect(ctl.handoffs).toEqual([])
+  expect(SESSION.set).toBe("earlier")
+  expect(ctl.states.at(-1)?.error).toMatch(/Cast player/)
 })
 
 test("a failed push reports its error and claims no player", async () => {

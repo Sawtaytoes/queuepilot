@@ -835,13 +835,13 @@ async function main(): Promise<void> {
       ),
     )
 
-    // A start that names one title has no `set`, so it must not get the answer above. Plex is not
-    // there in this test, so a good request stops at its profile, before Plex comes forward.
+    // A start that names one title has no `set`, so it must not get the answer above. The player
+    // in this test is a Cast one, the default, so a good request stops at that refusal.
     for (const [name, payload, expected] of [
       [
         "is read as a title start",
         { rating_key: "4821", profile: "Older Kids" },
-        /'Older Kids' profile/,
+        /One title can only start in the Plex app/,
       ],
       [
         "with a queue beside it is refused",

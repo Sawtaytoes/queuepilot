@@ -26,6 +26,7 @@ import * as routing from "./engine/routing.js"
 import {
   ADB_ENABLED,
   PLAYBACK_FSM,
+  PLAYBACK_MODE,
   RESUME_ON_ADVANCE,
   RESUME_PUSH_TRIGGER,
 } from "./env.js"
@@ -374,6 +375,16 @@ async function startOneTitle(
   isSuperseded: () => boolean,
   beginPlaybackChange: BeginPlaybackChange,
 ): Promise<SessionResult> {
+  // The Cast sidecar plays a start without a queue with the server owner's token, and nothing
+  // checks the account after a cast.
+  if ((device?.mode || PLAYBACK_MODE) !== "client") {
+    _publishState({
+      error:
+        "One title can only start in the Plex app, not on a Cast player, so nothing was started.",
+      ...SESSION.asDict(),
+    })
+    return { error: "title" }
+  }
   // Read before Plex comes forward: a title that cannot play leaves the screen alone.
   const lineup = await titleLineup(ratingKey, profile)
   if (isSuperseded()) return { cancelled: true }

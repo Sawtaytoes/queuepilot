@@ -32,7 +32,9 @@
 6. **It keeps no sitting.** After the push, the session holds the player, the profile, and the
    account, and no set, lineup, or playQueue. Advance and top-up have nothing to extend, and the
    completion watcher has no queue to reconcile. Plex records what was watched, as for any play.
-7. **It always plays in Plex.** QueuePilot TV starts a queue, and a title belongs to none.
+7. **It always plays in the Plex app.** QueuePilot TV starts a queue, and a title belongs to none. A
+   Cast player is refused: the Cast sidecar plays a start without a queue with the server owner's
+   token, and nothing checks the account after a cast.
 
 ## Context
 

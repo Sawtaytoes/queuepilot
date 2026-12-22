@@ -303,7 +303,7 @@ A start can name one Plex title in place of a queue:
 `profile` is the Plex Home profile it plays as, and it is required. Leave out `set` and `only`. The
 title plays in Plex, which switches to that profile first. A movie or an episode resumes where the
 profile stopped. A show starts at the profile's first unwatched episode and plays up to 20 in order.
-When the title cannot play, `error` on `queuepilot/state` says why.
+The player must be one in `client` mode. When the title cannot play, `error` on `queuepilot/state` says why.
 
 The board-game refresh deliberately keeps its historical `board-game-picker/cmd/sync` topic.
 Do not change `BOARD_GAME_MQTT_BASE` unless you also change every publisher and response

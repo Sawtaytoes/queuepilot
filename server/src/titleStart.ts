@@ -125,12 +125,11 @@ export async function titleLineup(
     return {
       error: `Plex did not recognize the '${profileTitle}' profile, so nothing was started.`,
     }
-  // The owner's row has no uuid and plays with the server's own token. A managed profile that
-  // got no token is refused: `null` here would read, and play, as the owner.
-  const token = user.uuid
-    ? await accountToken(user.uuid)
-    : null
-  if (user.uuid && !token)
+  // Only the owner plays with the server's own token. Anybody else who got none is refused:
+  // `null` here would read, and play, as the owner. Asked by the admin flag and not by a missing
+  // uuid, which is also what an incomplete plex.tv row has.
+  const token = await accountToken(user.uuid)
+  if (!user.admin && !token)
     return {
       error: `Plex did not give access to the '${profileTitle}' profile, so nothing was started.`,
     }
