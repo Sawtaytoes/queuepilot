@@ -14,6 +14,7 @@ import {
   type NativeCaller,
   type NativeEvent,
   type NativeOnScreen,
+  NativeSessionRefusal,
   nativeAddToQueue,
   nativeAvatar,
   nativeEvent,
@@ -25,6 +26,7 @@ import {
   nativeUnlock,
   nativeWatchHistory,
   readNativePlan,
+  SESSION_REFUSAL_SUPPORT,
   StartWithheldError,
 } from "../nativeTv.js"
 import { readPersonPhoto } from "../store/db/personPhotos.js"
@@ -444,12 +446,13 @@ export function nativeTvRoutes(): Hono {
   app.get("/native/sessions/:id", (context) => {
     try {
       context.header("Cache-Control", "no-store")
-      return context.json(
-        readNativePlan(
+      return context.json({
+        ...readNativePlan(
           context.req.param("id"),
           context.req.header("X-Native-Session-Key") || "",
         ),
-      )
+        ...SESSION_REFUSAL_SUPPORT,
+      })
     } catch {
       return context.json(
         { error: "Native session authorization failed" },
@@ -457,6 +460,10 @@ export function nativeTvRoutes(): Hono {
       )
     }
   })
+  // `isSessionRefusal: true` marks this server's own refusal of the event, which a retry cannot
+  // change. The TV then sets the session's events aside. No other failure has the field, not even a
+  // 4xx (a Plex authorization that failed for a moment), and neither does an answer that a reverse
+  // proxy sends in this server's place: the TV sends those events again.
   app.post(
     "/native/sessions/:id/events",
     async (context) => {
@@ -472,6 +479,15 @@ export function nativeTvRoutes(): Hono {
           ),
         )
       } catch (error) {
+        if (error instanceof NativeSessionRefusal)
+          return context.json(
+            {
+              error: error.message,
+              isSessionRefusal: true,
+            },
+            error.status,
+          )
+        // The statuses a TV app that does not read `isSessionRefusal` already knows.
         return context.json(
           {
             error:

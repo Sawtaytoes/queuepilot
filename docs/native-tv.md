@@ -110,6 +110,16 @@ Decision: `docs/decisions/2026-10-23-the-native-tv-plays-each-queue-as-its-own-p
   a committed event are idempotent. The server sends a scoped Plex timeline and uses the
   existing completion reconciliation for QueuePilot-owned progress. Plex judges completion;
   the client does not invent a watched percentage. Authored section boundaries remain distinct.
+  **A refusal is marked.** When QueuePilot itself refuses the event for good, the answer is
+  `{error, isSessionRefusal: true}`: 403 (a wrong session key, or an expired or unknown session), 409 (a
+  stale or out-of-order event), or 400 (an unknown state, an invalid position, an item outside
+  the session, or a section end without a boundary). Sending that event again changes nothing.
+  Any other failure has no `isSessionRefusal`, whatever its status: a Plex or plex.tv failure can
+  end, and a reverse proxy's `403 {"error": "Forbidden"}` is not QueuePilot's answer. Send those
+  events again. Every session plan (`/native/sessions`, `/native/remote-starts`, `continue`, and
+  `GET /native/sessions/:id`) carries `hasSessionRefusalField: true`, which says that this
+  server marks its refusals. A plan without it came from an older server, where only
+  the status and `error` tell.
 - `POST /api/native/sessions/:id/continue` requires the same key. After the current plan is
   finished, the engine can produce the next window within the sitting's playback length.
   Previously handed-over identities are excluded. Exhaustion returns `{complete:true}`.
