@@ -1644,7 +1644,7 @@ ul.grid.cards .tile .tileplay {
   transform: translateY(-3px);
   box-shadow: var(--shadow-medium);
 }
-.editable .tile.dragging .thumb {
+.editable .tile[data-dragging] .thumb {
   cursor: grabbing;
 }
 /* One trailing stack: ✕ on top, ✓ under it. Overlay on posters; in-flow on cards/list. */
@@ -1746,7 +1746,7 @@ ul.grid.cards .tile .tileplay {
   transform: translateY(-3px);
   box-shadow: var(--shadow-medium);
 }
-#shelves .tile.dragging .thumb {
+#shelves .tile[data-dragging] .thumb {
   cursor: grabbing;
 }
 .tile.selected .thumb {
@@ -1757,13 +1757,13 @@ ul.grid.cards .tile .tileplay {
    just fade — so it's obvious what's moving. Siblings glide out of the way via FLIP
    (transform transition applied inline in lib/flip.ts). Kept transform-only so scroll
    anchoring (overflow-anchor:none on the grid/strips) never reflows the page mid-drag. */
-.tile.dragging {
+.tile[data-dragging] {
   opacity: 0.92;
   position: relative;
   z-index: 5;
 }
-.editable .tile.dragging .thumb,
-#shelves .tile.dragging .thumb {
+.editable .tile[data-dragging] .thumb,
+#shelves .tile[data-dragging] .thumb {
   transform: scale(1.06) rotate(-1.5deg);
   box-shadow: var(--shadow-high);
   outline: 2px solid var(--color-intent-accent-solid);
@@ -1772,8 +1772,8 @@ ul.grid.cards .tile .tileplay {
 }
 /* Siblings slide smoothly when the drag reorders them (FLIP sets the transform; this is the
    settle transition). Only while a drag is live, so normal renders stay instant. */
-body.gdrag #grid li.tile:not(.dragging),
-body.hdrag #shelves .strip li.tile:not(.dragging) {
+body.gdrag #grid li.tile:not([data-dragging]),
+body.hdrag #shelves .strip li.tile:not([data-dragging]) {
   transition: transform 0.18s ease;
 }
 /* Shelf (whole-row) reorder: lift the dragged shelf instead of dimming it flat. */

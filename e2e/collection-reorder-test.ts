@@ -36,6 +36,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { testWindow } from "./testWindow.js"
 
 const PORT = parseInt(
   process.env.WEB_PORT_REORDER || "18898",
@@ -167,9 +168,7 @@ try {
 
   // --- claims 1-4: the panel ---------------------------------------------------------- //
   const browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1180, height: 900 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )

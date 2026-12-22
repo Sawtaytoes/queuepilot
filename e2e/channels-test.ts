@@ -1,5 +1,6 @@
 import { chromium } from "./playwright.js"
 import { pickValue, readOptions } from "./pick.js"
+import { testWindow } from "./testWindow.js"
 
 /** The slice of `GET /api/sets` this suite asserts on. `Response.json()` hands back `any`,
  * so without a shape the `.sets.find(...)` walks below all collapse to implicit-any. */
@@ -16,9 +17,7 @@ const ok = (name: string, isPass: boolean) => {
   if (!isPass) process.exitCode = 1
 }
 const browser = await chromium.launch()
-const page = await browser.newPage({
-  viewport: { width: 1400, height: 950 },
-})
+const page = await browser.newPage(testWindow.page)
 page.on("pageerror", (error) =>
   console.log("PAGEERROR", error.message),
 )

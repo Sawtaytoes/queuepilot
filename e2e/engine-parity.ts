@@ -8,6 +8,8 @@
 // out of scope by design (see the doc's RNG caveat).
 //
 // Run locally: server/node_modules/.bin/tsx e2e/engine-parity.ts
+import "./scratchConfig.js"
+
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"

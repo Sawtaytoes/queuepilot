@@ -6,6 +6,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { chromium } from "./playwright.js"
+import { testWindow } from "./testWindow.js"
 
 const thisRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -46,8 +47,13 @@ const server = spawn(
     env: {
       ...process.env,
       CACHE_PATH: `${scratch}/cache.sqlite`,
+      CONFIG_PATH: `${scratch}/config.yaml`,
+      GROUPS_PATH: `${scratch}/groups.yaml`,
       HISTORY_PATH: `${scratch}/history.json`,
       MQTT_HOST: "",
+      PENDING_PATH: `${scratch}/pending.yaml`,
+      PROVIDERS_PATH: `${scratch}/providers.yaml`,
+      PROVIDERS_SECRETS_PATH: `${scratch}/providers-secrets.yaml`,
       QUEUES_PATH: `${scratch}/queues.yaml`,
       SETS_PATH: `${scratch}/sets.yaml`,
       STORE_PATH: `${scratch}/queuepilot.sqlite`,
@@ -74,7 +80,7 @@ try {
   try {
     const page = await browser.newPage({
       colorScheme: "dark",
-      viewport: { width: 1280, height: 900 },
+      ...testWindow.page,
     })
     page.on("pageerror", (error) => {
       throw error
@@ -153,6 +159,17 @@ try {
     await page.goto(`${base}/q/bob`, {
       waitUntil: "domcontentloaded",
     })
+    // On the phone the filters sit under the search box, so the open results list covers them.
+    // It closes when the box loses the focus, which is what a person's tap elsewhere does.
+    const closeResults = async () => {
+      if (!testWindow.isNarrow) return
+      await page
+        .locator("#search")
+        .evaluate((input) => (input as HTMLElement).blur())
+      await page
+        .locator("#results")
+        .waitFor({ state: "hidden" })
+    }
     await page.locator("#search").fill("Example")
     await page
       .locator("#results", { hasText: "Example Film" })
@@ -161,6 +178,7 @@ try {
       .locator('[data-testid="searchtype"]')
       .waitFor({ state: "visible" })
     if (mode === "after") {
+      await closeResults()
       await page
         .locator('[data-testid="searchsource"]')
         .click()

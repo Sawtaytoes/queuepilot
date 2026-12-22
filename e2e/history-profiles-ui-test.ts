@@ -26,6 +26,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { testWindow } from "./testWindow.js"
 
 const PORT = parseInt(process.env.WEB_PORT || "19347", 10)
 const BASE = `http://localhost:${PORT}`
@@ -173,9 +174,7 @@ try {
   await waitReady(`${BASE}/api/sets`)
 
   const browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1280, height: 1100 },
-  })
+  const page = await browser.newPage(testWindow.page)
   await page.route("**/api/profiles", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -264,9 +263,7 @@ try {
       .locator(`${group} label`, { hasText: "Grace" })
       .click()
     await shotHistory(`history-profiles-editor-${TAG}.png`)
-    // The Narrow View: the boxes wrap inside the modal rather than widening it.
-    await page.setViewportSize({ width: 390, height: 900 })
-    await shotHistory(`history-profiles-narrow-${TAG}.png`)
+    // The boxes wrap inside the modal rather than widening it.
     const isScrolling = await page
       .locator(group)
       .evaluate((fieldset) => {
@@ -279,13 +276,9 @@ try {
         )
       })
     check(
-      "the boxes wrap in the Narrow View instead of scrolling sideways",
+      "the boxes wrap instead of scrolling sideways",
       !isScrolling,
     )
-    await page.setViewportSize({
-      width: 1280,
-      height: 1100,
-    })
     await save()
     check(
       "the checked profiles are stored as an inclusive list",

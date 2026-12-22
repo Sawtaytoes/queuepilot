@@ -29,6 +29,7 @@
 import assert from "node:assert/strict"
 import { chromium } from "./playwright.js"
 import { defined } from "../server/src/defined.js"
+import { testWindow } from "./testWindow.js"
 
 const PORT = process.env.WEB_PORT || 18777
 const BASE = `http://localhost:${PORT}`
@@ -36,9 +37,7 @@ const BASE = `http://localhost:${PORT}`
 const QUEUE = process.env.DRAG_QUEUE || "bob"
 
 const browser = await chromium.launch()
-const page = await browser.newPage({
-  viewport: { width: 1400, height: 1000 },
-})
+const page = await browser.newPage(testWindow.page)
 
 let failed = 0
 const check = (
@@ -112,7 +111,7 @@ for (let attempt = 1; attempt <= 50; attempt += 1) {
   seen.push(
     Number(
       await page.evaluate(
-        `[...document.querySelectorAll('#grid li.tile')].findIndex((x) => x.classList.contains('dragging'))`,
+        `[...document.querySelectorAll('#grid li.tile')].findIndex((x) => x.hasAttribute('data-dragging'))`,
       ),
     ),
   )
@@ -154,18 +153,27 @@ check(
   `${reversals} direction reversals across ${Math.max(0, path.length - 2)} steps — path ${path.join(" ")}`,
 )
 
-// A 50-step drag across two rows passes a handful of slots. Twenty means it is thrashing even
-// if it happens to end up monotonic.
+// How many slots the same 50 steps pass depends on the window: a handful across two rows of a
+// wide grid, and one per card down the phone's single column. So the limit is per slot passed.
+// Many more re-inserts than slots means it is thrashing even if it ends up monotonic.
+const slotsPassed = path
+  .slice(1)
+  .reduce(
+    (sum, slot, index) =>
+      sum + Math.abs(slot - defined(path[index])),
+    0,
+  )
+const slotLimit = Math.max(8, slotsPassed + 1)
 check(
   "re-inserts stay proportional to the distance travelled",
-  counts.insert <= 8,
-  `${counts.insert} re-inserts for one drag`,
+  counts.insert <= slotLimit,
+  `${counts.insert} re-inserts for one drag across ${slotsPassed} slots`,
 )
 
 check(
   "sibling restyling stays bounded",
-  counts.style <= 60,
-  `${counts.style} style writes for one drag`,
+  counts.style <= Math.max(60, slotLimit * 5),
+  `${counts.style} style writes for one drag across ${slotsPassed} slots`,
 )
 
 // The gesture still has to WORK — a drag that never moves anything would pass everything above.

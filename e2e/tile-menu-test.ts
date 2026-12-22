@@ -34,6 +34,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { testWindow } from "./testWindow.js"
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -107,12 +108,11 @@ try {
   await waitReady(`${BASE}/api/queues`)
 
   const browser = await chromium.launch()
-  // `hasTouch`, because the gesture under test is a touch long-press. The viewport is the
-  // Narrow View: it is where the owner met the bug, and where the menu has least room.
+  // `hasTouch`, because the gesture under test is a touch long-press. The narrow
+  // window is where the bug was met, and where the menu has least room.
   const page = await browser.newPage({
+    ...testWindow.page,
     hasTouch: true,
-    isMobile: true,
-    viewport: { width: 500, height: 900 },
   })
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
@@ -176,7 +176,7 @@ try {
       String(
         await page.evaluate(
           `JSON.stringify({` +
-            ` dragging: document.querySelectorAll('li.tile.dragging').length,` +
+            ` dragging: document.querySelectorAll('li.tile[data-dragging]').length,` +
             ` gdrag: document.body.classList.contains('gdrag'),` +
             ` menu: !!document.querySelector('#tilemenu'),` +
             ` rows: [...document.querySelectorAll('#tilemenu button')].map((b) => b.textContent.trim()),` +
@@ -205,6 +205,61 @@ try {
         ),
       ),
     ) as [number, number] | null
+
+  // ── THE LIST ARRIVES DURING A HOLD ──────────────────────────────────────────────────────
+  // The tiles paint before the full list is read, and React rewrites each tile's class when it
+  // arrives. The answer is held back here, so it lands under the held tile on every run.
+  const tileClass = () =>
+    page
+      .locator("#grid-priority li.tile")
+      .first()
+      .getAttribute("class")
+  let sendList = () => {}
+  const isListWanted = new Promise<void>((resolve) => {
+    sendList = resolve
+  })
+  await page.route(/\/api\/queues$/, async (route) => {
+    await isListWanted
+    await route.continue()
+  })
+  await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {
+    waitUntil: "domcontentloaded",
+  })
+  await page.waitForSelector("#grid-priority li.tile", {
+    timeout: 30000,
+  })
+  await page.waitForTimeout(500)
+  const early = await thumbBox()
+  if (!early) throw new Error("no tile to press early")
+  await pointer(
+    "pointerdown",
+    early[0],
+    early[1],
+    "#grid-priority li.tile .thumb",
+  )
+  await page.waitForTimeout(350)
+  const firstClass = await tileClass()
+  sendList()
+  for (
+    let attempt = 0;
+    attempt < 300 && (await tileClass()) === firstClass;
+    attempt += 1
+  ) {
+    await page.waitForTimeout(100)
+  }
+  const heldThrough = await state()
+  check(
+    "the full list redraws the held tile (else this tests nothing)",
+    (await tileClass()) !== firstClass,
+    `the class stayed ${firstClass}`,
+  )
+  check(
+    "a held tile stays held when the full list arrives",
+    heldThrough.dragging === 1 && heldThrough.gdrag,
+    `dragging=${heldThrough.dragging} gdrag=${heldThrough.gdrag}`,
+  )
+  await pointer("pointerup", early[0], early[1])
+  await page.waitForTimeout(500)
 
   // ── 2 + 3: a touch hold is the DRAG, never the later context menu ───────────────────────
   await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {

@@ -160,11 +160,14 @@ export function useGridDrag(
         // The pointer may have been cancelled in the same frame as the hold timer. The
         // window listeners still own the gesture, so capture is useful but not required.
       }
-      // BEFORE the dragging class lands: the class lifts the tile (scale/rotate on .thumb) but
+      // BEFORE the dragging mark lands: the mark lifts the tile (scale/rotate on .thumb) but
       // not its slot, and capturing first keeps the snapshot free of any of the drag's own
       // styling.
       captureSlots()
-      press.card.classList.add("dragging")
+      // An ATTRIBUTE, not a class. React owns the tile's `class`, and it rewrites the whole
+      // value when the full list arrives behind the first paint (`pending` becomes the tile's
+      // real state). A class added here by hand was lost at that moment, under a live drag.
+      press.card.dataset.dragging = "true"
       document.body.classList.add("gdrag") // enables the sibling glide transition
     }
 
@@ -334,7 +337,7 @@ export function useGridDrag(
       // An empty lane's slot names no tile — the card simply goes in it.
       const others = [
         ...lane.querySelectorAll<HTMLElement>(
-          "li.tile:not(.dragging)",
+          "li.tile:not([data-dragging])",
         ),
       ]
       const bestTile = best.tile
@@ -367,7 +370,7 @@ export function useGridDrag(
       // one lane and opens one in the other, so the tiles that move are in both.
       const moving = [
         ...grid.querySelectorAll<HTMLElement>(
-          "li.tile:not(.dragging)",
+          "li.tile:not([data-dragging])",
         ),
       ]
 
@@ -488,7 +491,7 @@ export function useGridDrag(
         return
       }
 
-      card.classList.remove("dragging")
+      delete card.dataset.dragging
 
       // A stationary touch hold only armed the drag. It did not move anything, so it must
       // not save the existing order or open the tile menu as a second gesture.
@@ -734,7 +737,7 @@ export function useGridDrag(
         // same restore `onUp` does. With the pick-up deferred a still finger is never
         // dragging by now, so this is a belt-and-braces branch, not the common path.
         if (press.isDragging) {
-          press.card.classList.remove("dragging")
+          delete press.card.dataset.dragging
           press.parent?.insertBefore(
             press.card,
             press.nextSibling,

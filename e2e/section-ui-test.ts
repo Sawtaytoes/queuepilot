@@ -32,6 +32,7 @@ import {
   spawnServer,
 } from "./stubs/server-process.mjs"
 import { defined } from "../server/src/defined.js"
+import { testWindow } from "./testWindow.js"
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -208,7 +209,7 @@ try {
   const browser = await chromium.launch()
   const page = await browser.newPage({
     colorScheme: "dark",
-    viewport: { width: 1280, height: 1000 },
+    ...testWindow.page,
   })
   page.on("pageerror", (error) => {
     console.log(`PAGEERROR ${error.message}`)

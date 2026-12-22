@@ -250,6 +250,7 @@ try {
     )
   }
 
+  // Resizes itself through all four test windows: the bar has to survive a resize.
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
   })

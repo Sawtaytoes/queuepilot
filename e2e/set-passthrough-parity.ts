@@ -20,6 +20,8 @@
 // fields, and it only diffs routing DECISIONS, not the cfg the decision is made from.
 //
 // Run locally: server/node_modules/.bin/tsx e2e/set-passthrough-parity.ts
+import "./scratchConfig.js"
+
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"

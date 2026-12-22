@@ -1,13 +1,12 @@
 import { chromium } from "./playwright.js"
 import { readFileSync, writeFileSync } from "node:fs"
+import { testWindow } from "./testWindow.js"
 const ok = (name: string, isPass: boolean) => {
   console.log(`${isPass ? "PASS" : "FAIL"} ${name}`)
   if (!isPass) process.exitCode = 1
 }
 const browser = await chromium.launch()
-const page = await browser.newPage({
-  viewport: { width: 1400, height: 900 },
-})
+const page = await browser.newPage(testWindow.page)
 await page.goto("http://localhost:18768/queues", {
   waitUntil: "domcontentloaded",
 })
