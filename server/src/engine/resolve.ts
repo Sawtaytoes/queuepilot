@@ -53,6 +53,7 @@ import type {
   Start,
 } from "../types.js"
 import { normalizeWatchHistory } from "../watchHistory.js"
+import { playableIdentity } from "./playableIdentity.js"
 import {
   initialQueueSize,
   playbackLength,
@@ -290,22 +291,6 @@ export interface ResolvedItem {
   sectionEndMs?: number | null
 }
 
-/**
- * What makes two lineup picks the same playable item: one file on one server, played over the
- * same window. A Plex rating key is unique only inside one server, and two sections of one film
- * are two lines a queue may hold on purpose (decision `2026-09-01-an-entry-can-carry-an-id-…`).
- */
-export function playableIdentity(
-  item: ResolvedItem,
-): string {
-  return [
-    item.plexServer ?? "",
-    String(item.ratingKey),
-    item.sectionStartMs ?? "",
-    item.sectionEndMs ?? "",
-  ].join("\n")
-}
-
 /** Name `desc` as the entry of every item it pushed from `from` on (`lineupEntryKey`). */
 function stampLineupEntry(
   play: ResolvedItem[],
@@ -386,6 +371,11 @@ export interface QueueResult {
   ledItems?: Record<string, string[]>
   /** Priority entries held back by an unexpired lead window, as `key` strings. */
   suppressed?: string[]
+  /**
+   * Entries left out because this lineup already holds every item they resolved to, as `key`
+   * strings. They are counted in `remaining`: they are not finished.
+   */
+  shadowed?: string[]
 }
 
 // --------------------------------------------------------------------------- //
@@ -2148,7 +2138,6 @@ export async function nextQueue(
   // A section is part of the item: two windows of one film are two items
   // (decision `2026-12-21-a-lineup-holds-each-playable-item-once`).
   const taken = new Set<string>()
-  const shadowed: Batch[] = []
   const untaken = (batch: Batch): ResolvedItem[] => {
     const seen = new Set<string>()
     return batch.items.filter((item) => {
@@ -2170,12 +2159,7 @@ export async function nextQueue(
   }
   if (isRandomOrder(cfg)) {
     for (const batch of ordered) {
-      const fresh = untaken(batch)
-      if (!fresh.length) {
-        shadowed.push(batch)
-        continue
-      }
-      const contribution = fresh.slice(
+      const contribution = untaken(batch).slice(
         0,
         cap - playItems.length,
       )
@@ -2188,14 +2172,17 @@ export async function nextQueue(
     // spend a slot: the next entry takes it, as it would if the shadowed one were finished.
     for (const batch of ordered) {
       if (contributingBatches.size >= cap) break
-      const fresh = untaken(batch)
-      if (!fresh.length) {
-        shadowed.push(batch)
-        continue
-      }
-      contribute(batch, fresh)
+      const contribution = untaken(batch)
+      if (contribution.length)
+        contribute(batch, contribution)
     }
   }
+  // The entries the finished lineup already covers, wherever the cap stopped the walk above.
+  const shadowed = ordered.filter(
+    (batch) =>
+      !contributingBatches.has(batch) &&
+      !untaken(batch).length,
+  )
   const leadBatch: Batch | null = ordered.length
     ? defined(ordered[0])
     : null
@@ -2282,5 +2269,8 @@ export async function nextQueue(
     led,
     ledItems,
     suppressed,
+    shadowed: shadowed.map(
+      (batch) => batch.desc.key as string,
+    ),
   }
 }

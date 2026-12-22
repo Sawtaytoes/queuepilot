@@ -3316,6 +3316,90 @@ describe("native TV guide: each queue's sitting in one call", () => {
     expect((await rowOf("anime")).sitting.end).toBe("queue")
   })
 
+  test("an entry whose items another entry already gave is not something left to play", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 12,
+    })
+    fixture.entries = [
+      {
+        key: "signal-garden",
+        title: "Signal Garden",
+        watchHistory: "provider",
+      },
+      {
+        key: "garden-collection",
+        title: "Garden Collection",
+        watchHistory: "provider",
+      },
+    ]
+    fixture.provider.buckets.mockResolvedValue({
+      play: [episode("202", 2)],
+      remaining: 2,
+      unresolved: [],
+      shadowed: ["garden-collection"],
+      led: [],
+    })
+    const listing = (
+      ...items: ReturnType<typeof episode>[]
+    ) => ({ type: "show", title: "Signal Garden", items })
+    fixture.resolveMember.mockResolvedValue(
+      listing(episode("202", 2)),
+    )
+    expect((await rowOf("anime")).sitting.end).toBe("queue")
+    // The Collection holds one more item: a later draw in the sitting plays it.
+    fixture.resolveMember.mockImplementation(
+      async (...args: unknown[]) =>
+        (args[1] as { key?: string }).key ===
+        "garden-collection"
+          ? listing(episode("202", 2), episode("204", 4))
+          : listing(episode("202", 2)),
+    )
+    expect((await rowOf("anime")).sitting.end).toBe("more")
+  })
+
+  test("a shadowed queue-owned entry still owes its item, so it holds a restart back", async () => {
+    useQueue("anime", {
+      source: "queue",
+      add_as: "random",
+      length: 12,
+      restart_when_exhausted: true,
+    })
+    const owned = {
+      key: "signal-garden",
+      title: "Signal Garden",
+      watchHistory: "queue",
+    }
+    fixture.entries = [
+      owned,
+      { ...owned, key: "garden-collection" },
+    ]
+    // 201 is watched in the ledger, so a new round would bring it back.
+    fixture.resolveMember.mockResolvedValue({
+      type: "show",
+      title: "Signal Garden",
+      items: [episode("201", 1), episode("202", 2)],
+    })
+    const draw = {
+      play: [episode("202", 2)],
+      unresolved: [],
+      led: [],
+    }
+    fixture.provider.buckets.mockResolvedValue({
+      ...draw,
+      remaining: 2,
+      shadowed: ["garden-collection"],
+    })
+    expect((await rowOf("anime")).sitting.end).toBe("queue")
+    fixture.provider.buckets.mockResolvedValue({
+      ...draw,
+      remaining: 1,
+      shadowed: [],
+    })
+    expect((await rowOf("anime")).sitting.end).toBe("more")
+  })
+
   test("an infinite queue keeps playing until the viewer stops", async () => {
     useQueue("shorts", {
       source: "rotation",

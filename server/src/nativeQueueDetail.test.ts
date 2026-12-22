@@ -323,6 +323,34 @@ describe("the full queue's lineup marks", () => {
     ).toEqual([10_000, 30_000])
   })
 
+  test("a start from an overlapping entry plays each episode once", () => {
+    // A show and a Collection that holds it. The lineup names the episodes for one of them, and
+    // the viewer starts from the other one's row.
+    const all = ["101", "102", "103"]
+    const other = play("201", "other-show")
+    for (const [owner, chosen] of [
+      ["show", "collection"],
+      ["collection", "show"],
+    ] as const) {
+      const started = spliceStart(
+        entry(
+          chosen,
+          all.map((key) => item(key)),
+        ),
+        {
+          entryKey: chosen,
+          ratingKey: "102",
+          mode: "continue",
+        },
+        [...all.map((key) => play(key, owner)), other],
+      )
+      // 101 came before the pick, so it waits for a later sitting.
+      expect(
+        started.map((value) => value.ratingKey),
+      ).toEqual(["102", "103", "201"])
+    }
+  })
+
   test("a film without a length takes the one Plex's metadata read returned", () => {
     const full = assembleFullQueue(
       "watch",

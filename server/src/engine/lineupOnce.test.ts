@@ -6,10 +6,10 @@
 import { describe, expect, test } from "vitest"
 
 import type { PlexClient } from "../types.js"
+import { playableIdentity } from "./playableIdentity.js"
 import {
   describe as describeEntry,
   nextQueue,
-  playableIdentity,
   type ResolveCfg,
 } from "./resolve.js"
 
@@ -235,6 +235,43 @@ describe("a lineup holds each playable item once", () => {
     expect(keys[0]).toBe("1001")
     expect(entries[0]).toBe("rk:100")
     expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  test("names the entries it left out, and spends no lead window on them", async () => {
+    const { result } = await lineup(
+      cfg({ add_as: "random", length: 12, episodes: 1 }),
+      [
+        show({ placement: "priority", lead: "once" }),
+        collection({ placement: "priority", lead: "once" }),
+      ],
+    )
+    expect(
+      result.play.map((item) => item.ratingKey),
+    ).toEqual(["1001"])
+    expect(result.shadowed).toEqual([
+      "title:Collection: Example Collection",
+    ])
+    expect(result.remaining).toBe(2)
+    expect(result.newlyDone).toEqual([])
+    expect(result.led).toEqual(["rk:100"])
+    expect(result.ledItems).toEqual({ "rk:100": ["1001"] })
+  })
+
+  test("two lines that play different windows of one film both stay", async () => {
+    const line = (id: string, from: number, to: number) =>
+      describeEntry({
+        id,
+        ratingKey: FILM,
+        title: "Example Film",
+        start: { position_ms: from },
+        end: { position_ms: to },
+      })
+    const { keys, entries } = await lineup(
+      cfg({ add_as: "priority", length: 2 }),
+      [line("a", 0, 60_000), line("b", 60_000, 120_000)],
+    )
+    expect(keys).toEqual([FILM, FILM])
+    expect(entries).toEqual(["id:a", "id:b"])
   })
 
   test("two windows of one film are two items", () => {
