@@ -299,9 +299,13 @@ try {
     await page.click("#newqueue")
     await page.waitForTimeout(900)
   })
-  await visit("/channels", async () => {
-    await page.click("#newdyn")
-    await page.waitForTimeout(1400)
+  // The rule-based queue's editor, from the queue's own page: `/channels` has no "new" button.
+  await visit("/channels/younger", async () => {
+    await page.click("#chconfigure", { timeout: 10000 })
+    await page.waitForSelector("#dynmodal", {
+      timeout: 10000,
+    })
+    await page.waitForTimeout(900)
   })
 
   const queueRoute = await page.evaluate(async () => {

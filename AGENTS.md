@@ -261,6 +261,12 @@ The older single-baseline shelf-heading guidance below is superseded by that rec
   paints its data before the audit reads it — the same run reported `flagged=112` there against
   `flagged=2` in its own earlier pass. So compare the CLASS LIST, not the total: a class that
   was never on it is the finding. A new class here needs a reason written down at this line.
+  **Read again 2026-12-22, with the rule-based queue's editor open: 24 pairs, and no real case.**
+  Four classes joined the list, each with its reason: `.collapsed` is a state class the shelf's own
+  children read; `.sharedplex` exists for `#setmodal .sharedplex .libs`; `.showsonly` is read only
+  under `body.movies-channel`; and `.lanes-sec` on a Picks shelf takes its muted color from
+  `.queue-card-meta` around it. `.playbtn` and `.editable` each count once more, on the
+  rule-based queue's page.
   (The earlier figure of 18 at this line was never reproduced and is withdrawn.) ⚠️ Do not trust a zero from it — its first
   draft returned zero on every route, which was a bug (CSS nesting gives every `CSSStyleRule`
   a truthy empty `cssRules`). Confirm the self-test probe fires.
