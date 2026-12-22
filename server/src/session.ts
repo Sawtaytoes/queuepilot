@@ -210,9 +210,7 @@ export const SESSION: SessionSingleton = {
 
 let _statePublisher: PublishState = () => {}
 let _preparationError: string | undefined
-let _lastPublished: SessionStateExtra = {}
 function _publishState(extra: SessionStateExtra): void {
-  _lastPublished = extra
   if (
     SESSION.isPreparing &&
     !deviceOperationCancelled() &&
@@ -1103,13 +1101,16 @@ export function startSession(
     // The state topic is retained and holds one message, so the error must not take what is
     // there away. A start on its way owns the topic: it may be the only thing that says which
     // player a Stop should reach, so then the refusal is in the log only. A settled sitting
-    // keeps its own fields beside the error.
-    if (!SESSION.isPreparing)
+    // keeps its own fields beside the error: what plays is read off the topic itself, because
+    // not every message on it comes from here.
+    if (!SESSION.isPreparing) {
+      const playback = mqttc.lastState()?.playback
       _publishState({
-        ..._lastPublished,
         ...SESSION.asDict(),
+        ...(playback ? { playback } : {}),
         error: NO_QUEUE_NAMED,
       })
+    }
     return Promise.resolve({ error: "no queue named" })
   }
   const cancel = opts.cancel || cancelFlag()

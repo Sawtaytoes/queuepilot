@@ -2052,7 +2052,7 @@ export interface PublishedSessionState
   engine: string
   /** A human sentence, read aloud verbatim by the HA status announcement automation. */
   error?: string
-  /** 'profile' while waiting for any profile, `profile:<name>` while waiting for one. */
+  /** `profile:<name>` while waiting for that profile, `queuepilot-tv` while waking the TV app. */
   awaiting?: string
   playback?: HandoffResult
 }

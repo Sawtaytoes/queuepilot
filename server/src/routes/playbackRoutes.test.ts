@@ -52,6 +52,7 @@ import {
   showNativeStart,
 } from "../nativeNowPlaying.js"
 import * as playback from "../playback.js"
+import * as sets from "../sets.js"
 import * as tvAppStart from "../tvAppStart.js"
 import { playbackRoutes } from "./playbackRoutes.js"
 
@@ -175,6 +176,15 @@ test.each([
     expect(mqttc.play).not.toHaveBeenCalled()
   },
 )
+
+test("a play reads the queue id as the MQTT topic does, without the spaces around it", async () => {
+  const getSet = vi
+    .spyOn(sets, "getSet")
+    .mockResolvedValue(null)
+  await request("/play", { set: " holiday " })
+  expect(getSet).toHaveBeenCalledWith("holiday")
+  getSet.mockRestore()
+})
 
 test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause does not", async () => {
   await request("/control", { action: "pause" })

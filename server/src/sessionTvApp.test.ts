@@ -73,6 +73,8 @@ const ctl = vi.hoisted(() => ({
   // What `drawRandom()` gave each Plex-path draw: which seed it ran under.
   draws: [] as number[],
   states: [] as Record<string, unknown>[],
+  // What the retained state topic holds, which is not always what this module sent last.
+  retained: null as Record<string, unknown> | null,
   // The order of the steps that touch the Shield and the Plex server's log.
   steps: [] as string[],
   isFsm: true,
@@ -89,7 +91,7 @@ vi.mock("./env.js", async (importOriginal) => ({
   },
 }))
 vi.mock("./mqttc.js", () => ({
-  lastState: () => null,
+  lastState: () => ctl.retained,
   onNowPlaying: vi.fn(),
   offNowPlaying: vi.fn(),
 }))
@@ -235,6 +237,7 @@ beforeEach(() => {
   ctl.buckets = 0
   ctl.draws = []
   ctl.states = []
+  ctl.retained = null
   ctl.steps = []
   ctl.isFsm = true
   ctl.account = null
@@ -464,9 +467,25 @@ test("a start that names no queue adds its error to what a settled start publish
   await startSession({ set: "holiday" })
   expect(ctl.states.at(-1)).toHaveProperty("playback")
   const settled = ctl.states.at(-1)
+  ctl.retained = settled ?? null
   await startSession({ set: "auto" })
   expect(ctl.states.at(-1)).toEqual({
     ...settled,
+    error: expect.stringContaining("names no queue"),
+  })
+})
+
+test("a start that names no queue does not bring back what another message replaced", async () => {
+  await startSession({ set: "holiday" })
+  expect(ctl.states.at(-1)).toHaveProperty("playback")
+  // The daemon's own message about a start that threw, with a wait that is over.
+  ctl.retained = {
+    awaiting: "queuepilot-tv",
+    error: "Plex is unreachable",
+  }
+  await startSession({ set: "auto" })
+  expect(ctl.states.at(-1)).toEqual({
+    ...SESSION.asDict(),
     error: expect.stringContaining("names no queue"),
   })
 })
