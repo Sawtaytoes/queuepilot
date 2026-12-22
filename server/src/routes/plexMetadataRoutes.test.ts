@@ -396,3 +396,104 @@ describe("GET /search on a shared Plex server", () => {
     })
   })
 })
+
+describe("GET /search as a profile", () => {
+  const roster = {
+    Admin: { id: 1, uuid: null, admin: true },
+    Kids: { id: 2, uuid: "kids-uuid", admin: false },
+    Incomplete: { id: 3, uuid: null, admin: false },
+  }
+  const prepare = (token: string | null) => {
+    vi.spyOn(plex, "sections").mockResolvedValue([
+      {
+        id: 1,
+        title: "Movies",
+        type: "movie",
+        video: true,
+      },
+    ] as unknown as Awaited<
+      ReturnType<typeof plex.sections>
+    >)
+    vi.spyOn(plex, "profileUser").mockImplementation(
+      async (name) => {
+        const row = roster[name as keyof typeof roster]
+        return row
+          ? {
+              ...row,
+              name: String(name),
+              username: null,
+              restricted: !row.admin,
+            }
+          : null
+      },
+    )
+    vi.spyOn(plex, "accountToken").mockResolvedValue(token)
+    return vi.spyOn(plex, "search").mockResolvedValue([])
+  }
+
+  test("reads Plex with that profile's own token", async () => {
+    const search = prepare("kids-token")
+    const collections = vi
+      .spyOn(plex, "collections")
+      .mockResolvedValue([])
+    const response = await plexMetadataRoutes().request(
+      "/search?scope=all&q=Film&collections=1&profile=Kids",
+    )
+    expect(response.status).toBe(200)
+    // Their cached listing is the admin's.
+    expect(collections).not.toHaveBeenCalled()
+    expect(search).toHaveBeenCalledWith([1], "Film", {
+      token: "kids-token",
+      account: "kids-uuid",
+    })
+  })
+
+  test("the owner, and a search that names no profile, read as before", async () => {
+    const search = prepare(null)
+    const collections = vi
+      .spyOn(plex, "collections")
+      .mockResolvedValue([])
+    for (const profile of ["", "&profile=Admin"]) {
+      const response = await plexMetadataRoutes().request(
+        `/search?scope=all&q=Film&collections=1${profile}`,
+      )
+      expect(response.status).toBe(200)
+    }
+    expect(collections).toHaveBeenCalledTimes(1)
+    expect(search.mock.calls).toEqual([
+      [[1], "Film", {}],
+      [[1], "Film", {}],
+    ])
+  })
+
+  test.each([
+    ["Kids", "with no token"],
+    ["Nobody", "Plex does not know"],
+    ["Incomplete", "plex.tv sent without an id"],
+  ])(
+    "%s, a profile %s, never gets the owner's answer",
+    async (profile) => {
+      const search = prepare(null)
+      const response = await plexMetadataRoutes().request(
+        `/search?scope=all&q=Film&profile=${profile}`,
+      )
+      expect(response.status).toBe(503)
+      expect(search).not.toHaveBeenCalled()
+    },
+  )
+
+  // A queue, shared, or provider search would answer as somebody else.
+  test.each(["set=fixture", "plex_server=friend-id"])(
+    "is refused beside %s",
+    async (beside) => {
+      const search = prepare("kids-token")
+      const getSet = vi.spyOn(sets, "getSet")
+      const response = await plexMetadataRoutes().request(
+        `/search?q=Film&profile=Kids&${beside}`,
+      )
+      expect(response.status).toBe(400)
+      expect(getSet).not.toHaveBeenCalled()
+      expect(search).not.toHaveBeenCalled()
+    },
+  )
+})

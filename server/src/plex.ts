@@ -463,7 +463,12 @@ export function countEpisodes(
 // from /api/v2/resources does not. Minting it lets a facet query see exactly that account's
 // restricted library. Cached per uuid. Best-effort — any failure returns null (caller uses
 // the admin token / static fallback), so the API degrades cleanly with plex.tv unreachable.
-const _accountTokens = new Map<string, string | null>() // user_uuid -> server-scoped access token (or null)
+const _accountTokens = new Map<string, string>() // user_uuid -> server-scoped access token
+// A failed mint is remembered for a minute, not for good: long enough that one page load does not
+// ask plex.tv once per tile, short enough that a caller which refuses to go on without a token
+// (a profile search) works again without a restart.
+const ACCOUNT_TOKEN_MISS_MS = 60_000
+const _accountTokenMisses = new Map<string, number>() // user_uuid -> when the mint failed
 
 export async function machineIdentifier(): Promise<string> {
   return (
@@ -475,10 +480,14 @@ export async function accountToken(
   userUuid: string | null | undefined,
 ): Promise<string | null> {
   if (!userUuid) return null // no managed user => admin PLEX_TOKEN (Bob)
-  // `has` + `get` in one read: the map caches `null` (a failed mint) as a real answer, so
-  // only `undefined` — never a cached null — counts as a miss.
   const memo = _accountTokens.get(userUuid)
   if (memo !== undefined) return memo
+  const missedAt = _accountTokenMisses.get(userUuid)
+  if (
+    missedAt !== undefined &&
+    Date.now() - missedAt < ACCOUNT_TOKEN_MISS_MS
+  )
+    return null
   let token: string | null = null
   try {
     const sw = await plextv<{ authToken?: string } | null>(
@@ -512,7 +521,10 @@ export async function accountToken(
   } catch {
     token = null // network/plex.tv hiccup: fall back to admin token
   }
-  _accountTokens.set(userUuid, token)
+  if (token) {
+    _accountTokens.set(userUuid, token)
+    _accountTokenMisses.delete(userUuid)
+  } else _accountTokenMisses.set(userUuid, Date.now())
   return token
 }
 
@@ -591,8 +603,8 @@ export async function profileUser(
   // A plex.tv hiccup returns [] — indistinguishable from "no such profile" at this line, so
   // it is NOT memoized. Caching that empty answer would pin every gated queue to the admin
   // view until the container restarted, which is the exact failure this function exists to
-  // end. `accountToken`'s null memo is the opposite trade on purpose: a failed MINT is per
-  // uuid and retrying it on every tile would hammer plex.tv.
+  // end. `accountToken` remembers a failed MINT for a minute: it is per uuid, and retrying it
+  // on every tile would hammer plex.tv.
   if (!users.length) return null
   const row =
     users.find(
@@ -765,6 +777,9 @@ export async function sections(): Promise<SectionInfo[]> {
 export async function search(
   sections: SectionIds,
   query: string,
+  // Empty = the admin. With a managed profile's token, a library or a title that profile may
+  // not see is simply not found.
+  { token = null }: AccountScope = {},
 ): Promise<PosterFields[]> {
   const encodedQuery = encodeURIComponent(query)
   const out: PosterFields[] = []
@@ -774,6 +789,7 @@ export async function search(
     try {
       json = await plexGet(
         `/library/sections/${section}/all?title=${encodedQuery}&includeGuids=1&X-Plex-Container-Size=50`,
+        token,
       )
     } catch {
       continue

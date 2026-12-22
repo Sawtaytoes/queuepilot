@@ -104,6 +104,13 @@ export function plexMetadataRoutes(): Hono {
   // picker uses it because a curated member is a manual INCLUDE, not bound to the channel's
   // pool libraries (e.g. adding an Anime show to a Shows-only channel).
   //
+  // `?profile=<Plex Home profile>` searches the home server AS that profile, so a caller that
+  // will play the hit as it (a title start) never offers one it may not see. A profile Plex does
+  // not know, or gives no token for, is an error: the admin's answer would show what the
+  // profile's library limits hide. Collections are left out: their cached listing is the admin's.
+  // `set` and `plex_server` beside it are refused, because each of them already searches as
+  // somebody: the queue's own profile, or its provider's account.
+  //
   // A trailing `(YYYY)` is split off before matching and used to RANK the hits, never to
   // filter them — see searchQuery.ts. `Title (Year)` is this app's own entry format, so the
   // box has to accept the string the tiles print.
@@ -122,6 +129,17 @@ export function plexMetadataRoutes(): Hono {
     const remoteSection = (
       context.req.query("section") || ""
     ).trim()
+    const asProfile = (
+      context.req.query("profile") || ""
+    ).trim()
+    if (asProfile && (setId || plexServer))
+      return context.json(
+        {
+          error:
+            "Search as a profile, or within a queue or a server, but not both",
+        },
+        400,
+      )
     let scopedSet: Awaited<ReturnType<typeof sets.getSet>> =
       null
     if (!query) return context.json({ results: [] })
@@ -270,6 +288,24 @@ export function plexMetadataRoutes(): Hono {
           .map((library) => library.id)
       }
 
+      const scope: plex.AccountScope = {}
+      if (asProfile) {
+        const user = await plex.profileUser(asProfile)
+        const token = await plex.accountToken(user?.uuid)
+        // Only the owner reads with the server's own token. Asked by the admin flag and not by
+        // a missing uuid, which is also what an incomplete plex.tv row has.
+        if (!user || !(user.admin || token))
+          return context.json(
+            { error: "That Plex profile is unavailable" },
+            503,
+          )
+        if (!user.admin)
+          Object.assign(scope, {
+            token,
+            account: user.uuid,
+          })
+      }
+
       let sections: number[]
       let collectionSections: number[]
       if (isSearchingAllLibraries) {
@@ -365,7 +401,7 @@ export function plexMetadataRoutes(): Hono {
         )
       }
       const [localHits, sharedGroups] = await Promise.all([
-        plex.search(sections, query),
+        plex.search(sections, query, scope),
         sharedSearch(),
       ])
       const localResults = rankByYear(localHits, year)
@@ -379,7 +415,7 @@ export function plexMetadataRoutes(): Hono {
             ReturnType<typeof plexServerSearch>
           >[number] & { cover: string | null })
       )[] = []
-      if (isIncludingCollections) {
+      if (isIncludingCollections && !asProfile) {
         try {
           // Collections lead the list: typing a franchise name ("Mobile Suit Gundam") turns up
           // dozens of individual show/movie hits, and the frontend caps the dropdown — so a
