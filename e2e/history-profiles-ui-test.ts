@@ -409,6 +409,35 @@ try {
       !refused.ok,
       String(refused.status),
     )
+    const create = async (body: Record<string, unknown>) =>
+      (
+        await fetch(`${BASE}/api/sets`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            label: "Refused",
+            kind: "picks",
+            sections: [1],
+            ...body,
+          }),
+        })
+      ).status
+    const statuses = [
+      await create({ watch_history_profiles: ["Grace"] }),
+      await create({
+        kind: "rules",
+        watch_history_profiles: ["Grace"],
+      }),
+      await create({
+        watch_history: "queue",
+        watch_history_profiles: { Grace: true },
+      }),
+    ]
+    check(
+      "creating a queue holds the same three rules",
+      statuses.every((status) => status === 400),
+      statuses.join(", "),
+    )
   } finally {
     await browser.close()
   }

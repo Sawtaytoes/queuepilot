@@ -35,7 +35,8 @@ watch_history_profiles: [ada, Grace, Linus]
   last clear that threw progress away (a manual reset or a `restart_when_exhausted` round). A
   seasonal reset's own stamp is not used: it records the first read after the date, which can
   be weeks later, and the date itself is when the period began. An adoption stamp is not a
-  clear. A queue with none of the three adopts the moment it first counted, so turning the
+  clear. The period starts the second after a manual or exhausted clear, so the play that ended
+  one round is not counted in the next. A queue with none of the three adopts the moment it first counted, so turning the
   setting on never sweeps in older plays.
 - **A provider history row is the verdict.** Plex writes a history row only for a play it
   counted as watched, so nothing re-judges completion. The count writes
@@ -45,7 +46,8 @@ watch_history_profiles: [ada, Grace, Linus]
 - **Plays are settled per entry and item, up to a moment** (`queue_outside_play`). Counting a
   play settles that play's moment. Marking an item unwatched, undoing a completion, or
   starting an entry over settles everything up to now, so it sticks until somebody plays the
-  item again. That covers a play QueuePilot made itself: Plex keeps a history row for it too,
+  item again. Playing a finished item again through QueuePilot settles it too, so the older
+  play cannot complete the rewatch. A whole-queue reset forgets what the old period settled. That covers a play QueuePilot made itself: Plex keeps a history row for it too,
   and the count may not have read that row yet. The ledger's own clear functions settle, so no
   caller can forget to. A play of a title the queue does not hold settles nothing, so adding
   that title later in the period still counts it. A completion the ledger already has is not

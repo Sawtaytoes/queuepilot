@@ -71,6 +71,14 @@ export function settleEntry(
   settleItem(setId, entryKey, WHOLE_ENTRY)
 }
 
+/** Forget everything this queue settled — for a reset, which starts a new period. */
+export function clearSet(setId: string): void {
+  prepareChecked(
+    bookOfRecord(),
+    "DELETE FROM queue_outside_play WHERE set_id = :set_id",
+  ).run({ set_id: setId })
+}
+
 /** Forget what was settled before the current period. Those plays can never be read again. */
 export function pruneBefore(
   setId: string,

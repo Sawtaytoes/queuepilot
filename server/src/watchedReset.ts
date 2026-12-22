@@ -24,6 +24,7 @@ import * as promote from "./promote.js"
 import * as queues from "./queues.js"
 import { isResetDue } from "./seasonalReset.js"
 import * as queueEntryHistory from "./store/db/queueEntryHistory.js"
+import * as queueOutsidePlay from "./store/db/queueOutsidePlay.js"
 import * as queueWatchedReset from "./store/db/queueWatchedReset.js"
 
 /**
@@ -57,11 +58,11 @@ export interface WatchedResetResult
  * THREE THINGS, and the record explains why all three:
  *
  *  1. the `done` / `done_at` flags on each entry (`queues.clearDone`);
- *  2. every `queue_entry_history` row for the set — where the completions live when
+ *  2. the `lead_cooldown` rows, so an entry that led last season can lead again;
+ *  3. every `queue_entry_history` row for the set — where the completions live when
  *     `watch_history` is `queue`, which is the Halloween queue's case. Clearing only the flags
  *     leaves a partly watched series stuck at the episode it reached, with no badge to explain
- *     why;
- *  3. the `lead_cooldown` rows, so an entry that led last season can lead again.
+ *     why.
  *
  * `atSec` and `reason` are passed in so the seasonal caller's clock and the row it settles
  * agree, and so the row records WHICH occurrence fired. A manual reset passes neither and
@@ -85,16 +86,21 @@ export async function resetQueueWatchedState(
   if (doneKeys.length)
     await queues.clearDone(setId, doneKeys)
 
-  // 2. The queue-owned ledger. Whole-set, never a loop over the entries above — an entry whose
-  //    line was re-keyed since it played leaves rows no current key answers to.
-  const historyRows = queueEntryHistory.clearSet(setId)
-
-  // 3. The lead windows.
+  // 2. The lead windows.
   const leadCooldowns = await promote.clearSetLeads(setId)
 
+  // 3. The queue-owned ledger. Whole-set, never a loop over the entries above — an entry whose
+  //    line was re-keyed since it played leaves rows no current key answers to.
+  //
+  // ⚠️ NO `await` BETWEEN THESE THREE. A count of outside plays (`outsidePlays.ts`) may be
+  // running, and between the clear and the stamp it would put the old round's plays back.
+  const historyRows = queueEntryHistory.clearSet(setId)
   // Settle the queue through this moment, so the read AFTER this one does not reset it again.
   // There is no timer holding that state — this row is it.
   queueWatchedReset.settle(setId, atSec, reason)
+  // What the old period settled says nothing about this one. A seasonal period starts on the
+  // DATE, which can be days before this runs, so a stale row could hide a play made since.
+  queueOutsidePlay.clearSet(setId)
 
   // The tiles carry a Completed badge and the shelf skeleton carries the lane split, both of
   // which just changed. Best-effort: the cache is derived and a failure here must not turn a

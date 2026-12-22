@@ -54,8 +54,13 @@ import {
   normalizeWatchHistoryProfiles,
 } from "./watchHistory.js"
 
-/** The set fields this reads. Structural, so the engine cfg and a registry row both fit. */
+/** The ENGINE cfg fields this reads. Not a registry row: that spells its libraries `sections`,
+ * and a collection is looked up in the libraries the engine resolves from. */
 export interface OutsidePlaysCfg {
+  queue_sections?: readonly number[] | null
+  queue_section?: number | undefined
+  episodic_sections?: readonly number[] | null
+  item_sections?: readonly number[] | null
   source?: unknown
   watch_history?: unknown
   watch_history_profiles?: unknown
@@ -72,6 +77,7 @@ export interface OutsidePlaysOutcome {
     | "off"
     | "not-a-queue"
     | "reset-due"
+    | "reset-during-read"
     | "no-entries"
     | "unsupported"
     | "failed"
@@ -122,13 +128,21 @@ function membersFor(
   ].sort()
   if (!names.length || !provider.collectionMembers)
     return Promise.resolve(new Map())
-  const key = JSON.stringify([provider.id, setId, names])
+  // The libraries are in the key, so an edit to them is read at once.
+  const key = JSON.stringify([
+    provider.id,
+    cfg.queue_sections,
+    cfg.queue_section,
+    cfg.episodic_sections,
+    cfg.item_sections,
+    names,
+  ])
   const memo = _members.get(key)
   if (memo && Date.now() - memo.at < PLAYS_TTL_MS)
     return memo.value
   const value = provider
     .collectionMembers({
-      cfg: cfg as Record<string, unknown>,
+      cfg: { ...cfg },
       names,
     })
     .catch((error: unknown) => {
@@ -332,6 +346,14 @@ async function countNow(
   // ⚠️ NO `await` FROM HERE TO THE END OF THE LOOP. What is settled and what is complete are
   // read and written in one step, so a "Mark unwatched" that arrives during the reads above is
   // seen here and never overwritten.
+  const settlementNow =
+    queueWatchedReset.settlementFor(setId)
+  // A reset ran during those reads, so they were asked about a period that is over.
+  if (
+    settlementNow?.settledAt !== settlement?.settledAt ||
+    settlementNow?.reason !== settlement?.reason
+  )
+    return { counted: 0, skipped: "reset-during-read" }
   const isSettled = queueOutsidePlay.settledFor(setId)
   const progress = new Map<
     string,

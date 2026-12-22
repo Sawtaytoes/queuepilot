@@ -4,7 +4,9 @@
 // ⚠️ EVERY CLEAR OF ONE ENTRY OR ITEM ALSO SETTLES ITS OUTSIDE PLAYS. The provider still holds
 // the history row of a play this forgets, so a clear that did not settle it would be undone by
 // the next count (`outsidePlays.ts`). It is done here, not at the call sites, so a new one
-// cannot miss it. `clearSet` needs none: a whole-queue reset starts a new period.
+// cannot miss it. `savePosition` settles for the same reason when it reopens a finished item.
+// `clearSet` does not: a whole-queue reset starts a new period, and `watchedReset.ts` forgets
+// what the old one settled.
 import { bookOfRecord, prepareChecked } from "./open.js"
 import {
   settleEntry,
@@ -62,6 +64,10 @@ export function savePosition(
   positionMs: number,
   durationMs: number,
 ): void {
+  // Only when this REOPENS a finished item. A first play saves positions too, and settling
+  // those could hide the very play that finishes it.
+  if (completedFor(setId, entryKey).has(itemKey))
+    settleItem(setId, entryKey, itemKey)
   prepareChecked(
     bookOfRecord(),
     `INSERT INTO queue_entry_history

@@ -1401,6 +1401,19 @@ function providerKindForSet(ent: RawSet): string {
 const PROFILES_NEED_QUEUE_HISTORY =
   "watch_history_profiles needs watch_history: queue"
 
+/** The counting profiles a create or a patch names. Throws on anything but a list of names. */
+function profilesForWrite(value: unknown): string[] {
+  if (
+    value != null &&
+    !Array.isArray(value) &&
+    typeof value !== "string"
+  )
+    throw new Error(
+      "watch_history_profiles must be a list of profile names",
+    )
+  return normalizeWatchHistoryProfiles(value)
+}
+
 export async function createSet(
   body: Record<string, unknown> = {},
 ): Promise<{ id: string }> {
@@ -1495,7 +1508,7 @@ export async function createSet(
       )
         curated.watch_history = "queue"
       // Sparse: an empty list writes no line, which is the setting off.
-      const whp = normalizeWatchHistoryProfiles(
+      const whp = profilesForWrite(
         body.watch_history_profiles,
       )
       if (whp.length && curated.watch_history !== "queue")
@@ -1543,9 +1556,7 @@ export async function createSet(
     }
     if (
       isRotation &&
-      normalizeWatchHistoryProfiles(
-        body.watch_history_profiles,
-      ).length
+      profilesForWrite(body.watch_history_profiles).length
     )
       throw new Error(
         "watch_history_profiles is only valid on curated queues",
@@ -1882,16 +1893,7 @@ export async function updateSet(
           throw new Error(
             "watch_history_profiles is only valid on curated queues",
           )
-        if (
-          value != null &&
-          !Array.isArray(value) &&
-          typeof value !== "string"
-        )
-          throw new Error(
-            "watch_history_profiles must be a list of profile names",
-          )
-        const profiles =
-          normalizeWatchHistoryProfiles(value)
+        const profiles = profilesForWrite(value)
         if (!profiles.length) {
           node.delete("watch_history_profiles")
           continue

@@ -29,6 +29,7 @@ const store = vi.hoisted(() => ({
 
 vi.mock("./queues.js", () => ({
   listSet: async () => store.entries,
+  clearDone: async () => ({ ok: true }),
 }))
 vi.mock("./cache.js", () => ({
   bumpGeneration: async () => {
@@ -40,8 +41,18 @@ vi.mock("./providers/index.js", () => ({
     throw new Error("tests pass their own provider")
   },
 }))
+vi.mock("./promote.js", () => ({
+  clearSetLeads: async () => 0,
+}))
 vi.mock("./store/db/queueWatchedReset.js", () => ({
   settlementFor: () => store.settlement,
+  settle: (
+    _setId: string,
+    settledAt: number,
+    reason: string,
+  ) => {
+    store.settlement = { settledAt, reason }
+  },
 }))
 vi.mock("./store/db/open.js", async () => {
   const original = await vi.importActual<
@@ -55,6 +66,7 @@ import {
   forgetOutsidePlays,
 } from "./outsidePlays.js"
 import * as ledger from "./store/db/queueEntryHistory.js"
+import { resetQueueWatchedState } from "./watchedReset.js"
 
 /** Every completion this queue holds, as `entry|item`, with the moment it was stamped. */
 const completions = () =>
@@ -404,6 +416,136 @@ describe("counting plays made outside QueuePilot", () => {
     )
     expect(outcome.counted).toBe(0)
     expect(completions().size).toBe(0)
+  })
+
+  test("a play from this period still counts after a late seasonal reset, though last season's mark was cleared since", async () => {
+    // Due 1 November; nothing read the queue until the 6th.
+    const late = {
+      ...cfg,
+      reset_watched_on: "11-01",
+      season_start: null,
+      season_end: null,
+    }
+    const { provider } = providerWith([
+      {
+        ...play("h1", "101", 1),
+        viewedAt: sec(new Date(2026, 10, 3, 19)),
+      },
+    ])
+    ledger.markCompleted("winter", "rk:101", "101", 7)
+    vi.useFakeTimers({ now: new Date(2026, 10, 5, 12) })
+    try {
+      ledger.clearCompleted("winter", "rk:101")
+    } finally {
+      vi.useRealTimers()
+    }
+    const now = new Date(2026, 10, 6, 18)
+    await resetQueueWatchedState("winter", {
+      atSec: sec(now),
+      reason: "11-01",
+    })
+    const outcome = await countOutsidePlays(
+      "winter",
+      late,
+      { now, provider },
+    )
+    expect(outcome.counted).toBe(1)
+  })
+
+  test("a rewatch in progress is not completed by the older play's history row", async () => {
+    const now = Date.now()
+    const watchedAt = Math.floor(now / 1000) - 3600
+    store.settlement = {
+      settledAt: watchedAt - 60,
+      reason: "manual",
+    }
+    ledger.markCompleted(
+      "winter",
+      "rk:101",
+      "101",
+      watchedAt,
+    )
+    ledger.savePosition(
+      "winter",
+      "rk:101",
+      "101",
+      900_000,
+      5_400_000,
+    )
+    const { provider } = providerWith([
+      { ...play("h1", "101", 1), viewedAt: watchedAt },
+    ])
+    await countOutsidePlays(
+      "winter",
+      {
+        source: "queue",
+        watch_history: "queue",
+        watch_history_profiles: ["Ada"],
+      },
+      { now: new Date(now), provider },
+    )
+    expect(
+      ledger.progressFor("winter", "rk:101").get("101"),
+    ).toEqual({
+      isCompleted: false,
+      positionMs: 900_000,
+      durationMs: 5_400_000,
+    })
+  })
+
+  test("a reset during the history read is not refilled from the round it cleared", async () => {
+    const now = new Date()
+    const watchedAt = sec(now) - 60
+    store.settlement = {
+      settledAt: watchedAt - 60,
+      reason: "manual",
+    }
+    const provider = {
+      id: "plex",
+      async outsidePlays() {
+        await resetQueueWatchedState("winter", {
+          reason: "exhausted",
+        })
+        return {
+          plays: [
+            {
+              id: "h1",
+              itemKey: "101",
+              parentKeys: [],
+              viewedAt: watchedAt,
+            },
+          ],
+          unknownProfiles: [],
+        }
+      },
+    } as unknown as Provider
+    const outcome = await countOutsidePlays(
+      "winter",
+      {
+        source: "queue",
+        watch_history: "queue",
+        watch_history_profiles: ["Ada"],
+      },
+      { now, provider },
+    )
+    expect(outcome).toEqual({
+      counted: 0,
+      skipped: "reset-during-read",
+    })
+    expect(completions().size).toBe(0)
+  })
+
+  test("reads the collections again when the queue's libraries change", async () => {
+    const { provider, readsOfCollections } = providerWith([
+      play("h1", "888", 5),
+    ])
+    for (const queue_sections of [[1], [1], [2]])
+      await countOutsidePlays(
+        "winter",
+        { ...cfg, queue_sections },
+        { now: NOW, provider },
+      )
+    expect(readsOfCollections()).toBe(2)
   })
 
   test("counts an episode of a show inside a collection, and a film queued both ways toward both entries", async () => {

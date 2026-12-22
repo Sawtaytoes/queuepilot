@@ -865,7 +865,10 @@ Six things bite.
   with none of the three adopts its first read (`queue_outside_play_since`).
 - **Plays are SETTLED per entry and item, up to a moment** (`queue_outside_play`), so "Mark
   unwatched" sticks. `queueEntryHistory`'s `clearItem`, `undoLatestCompleted` and
-  `clearCompleted` settle inside themselves; a new way to clear an item must too. Do not
+  `clearCompleted` settle inside themselves, as does a `savePosition` that reopens a finished
+  item; a new way to clear an item must too. `resetQueueWatchedState` clears the ledger, stamps
+  the reset and forgets the settled plays with NO `await` between, because a count may be
+  running. Do not
   "simplify" this to the ids of counted rows: Plex also keeps a row for a play QueuePilot
   made, and one nobody had read yet undid the owner's unwatch in the same request. A play
   nothing owns settles nothing, so a title added later in the season still counts.

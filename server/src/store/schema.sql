@@ -325,7 +325,8 @@ CREATE TABLE IF NOT EXISTS queue_watched_reset (
 --
 -- Two writers move it. Counting a play settles that play's own moment. Clearing an item from
 -- the queue's ledger ("Mark unwatched", undo, start over) settles everything up to now —
--- including a play QueuePilot made itself, whose history row this may not have read yet.
+-- including a play QueuePilot made itself, whose history row this may not have read yet. So
+-- does playing a finished item again. A whole-queue reset deletes the queue's rows.
 --
 -- A play of a title the queue does not hold yet settles nothing, so adding that title later in
 -- the same period still counts the play.

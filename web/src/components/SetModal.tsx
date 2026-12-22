@@ -1066,9 +1066,9 @@ export function SetModal() {
                   </legend>
                   <div className="libs">
                     {/* Keyed on `lengthSeed`, the form seeding being this control's second
-                        writer: Charcuterie's Checkbox reads `isChecked` on mount only. The
-                        overlay mounts its content after the seed today, so this does not
-                        depend on that order. */}
+                        writer: Charcuterie's Checkbox reads `isChecked` on mount only. Today
+                        `AppFrame` also unmounts this modal on close; the key keeps the
+                        boxes right without relying on that. */}
                     {historyProfileOptions.map((option) => (
                       <Checkbox
                         isChecked={watchHistoryProfiles.includes(

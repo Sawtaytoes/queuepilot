@@ -13,7 +13,8 @@
 //  3. the queue's last clear that actually threw progress away — the Actions menu's manual
 //     reset, or a `restart_when_exhausted` round. A seasonal reset's own stamp is NOT used:
 //     it records when the first read after the date ran, which can be weeks after the date,
-//     and the date itself (1) is when the period began.
+//     and the date itself (1) is when the period began. The period begins the second AFTER
+//     the clear: a play stamped in the clear's own second is the one that ended the round.
 //
 // An adoption stamp (`reason: 'adopted'`) is not a clear and is never a boundary.
 //
@@ -75,7 +76,7 @@ export function historyPeriodStart(
     !SEASONAL_REASON.test(String(clear.reason ?? "")) &&
     Number.isFinite(clear.settledAt)
   )
-    starts.push(new Date(clear.settledAt * 1000))
+    starts.push(new Date((clear.settledAt + 1) * 1000))
   if (!starts.length) return null
   return new Date(
     Math.max(...starts.map((start) => start.getTime())),

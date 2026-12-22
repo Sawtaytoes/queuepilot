@@ -58,7 +58,7 @@ describe("the start of a queue's history period", () => {
     ).toEqual(new Date(2027, 10, 18))
   })
 
-  test("starts at a manual clear made during the season", () => {
+  test("starts the second after a clear made during the season, so the play that ended the last round is not in this one", () => {
     const cleared = at(2026, 12, 10, 20)
     expect(
       historyPeriodStart({
@@ -69,7 +69,7 @@ describe("the start of a queue's history period", () => {
         },
         now: at(2026, 12, 21),
       }),
-    ).toEqual(cleared)
+    ).toEqual(new Date(cleared.getTime() + 1000))
   })
 
   test("never starts at an adoption or at a seasonal reset's own stamp", () => {
