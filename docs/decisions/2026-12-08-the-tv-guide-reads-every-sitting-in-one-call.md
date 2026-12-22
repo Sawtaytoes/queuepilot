@@ -4,7 +4,7 @@
 - **Date:** 2026-12-08
 - **Type:** API / native TV
 - **Supersedes:** —
-- **Superseded by:** In part — its reason "One call", the TV's use of the whole guide for Home, and item 6's four queues at a time, by [The TV guide fills its rows one queue at a time](2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time.md)
+- **Superseded by:** In part — its reason "One call", the TV's use of the whole guide for Home, and item 6's four queues at a time, by [The TV guide fills its rows one queue at a time](2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time.md); in part — item 3's full queue replacing the seed, by [A queue keeps one shuffled lineup until something plays](2026-12-21-a-queue-keeps-one-shuffled-lineup-until-something-plays.md)
 
 ## Decision
 

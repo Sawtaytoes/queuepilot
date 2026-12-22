@@ -7,6 +7,7 @@ import {
   withDevice,
 } from "./deviceScope.js"
 import * as devices from "./devices.js"
+import { drawWithSeed } from "./drawRandom.js"
 import * as driver from "./driver.js"
 import { playbackLength } from "./engine/playbackLength.js"
 import { liveClient } from "./engine/plex-live.js"
@@ -32,6 +33,10 @@ import { errMessage, isCancelled } from "./errors.js"
 import * as finished from "./finished.js"
 import { isAutoRewatch, wireKindForSet } from "./kind.js"
 import * as mqttc from "./mqttc.js"
+import {
+  keptLineupSeed,
+  retireLineupSeed,
+} from "./nativeLineup.js"
 import * as outsidePlays from "./outsidePlays.js"
 import * as playback from "./playback.js"
 import {
@@ -674,15 +679,21 @@ async function startSessionOnDevice(
     await outsidePlays.countOutsidePlays(setName, cfg)
 
   if (isSuperseded()) return { cancelled: true }
-  const res = await provider.buckets({
-    setName,
-    cfg,
-    binding,
-    token: tok,
-    kind,
-    lastMovieRk: SESSION.lastMovieRk,
-    only,
-  })
+  // The lineup the TV guide and full queue showed, when one did: drawn under the queue's kept
+  // seed, so a card or a scan plays what the TV promised (nativeLineup.ts). Nothing shown means
+  // no seed, and the draw is as random as it always was.
+  const drawnSeed = keptLineupSeed(setName)
+  const res = await drawWithSeed(drawnSeed, () =>
+    provider.buckets({
+      setName,
+      cfg,
+      binding,
+      token: tok,
+      kind,
+      lastMovieRk: SESSION.lastMovieRk,
+      only,
+    }),
+  )
   if (isSuperseded()) return { cancelled: true }
 
   if (cfg.source === "queue") {
@@ -1087,6 +1098,9 @@ async function startSessionOnDevice(
     ledItems,
     dispatchedAt,
   )
+  // The shown lineup has been handed off, so the TV's next read draws a new order. A seed a TV
+  // first kept during the handoff is not this sitting's, and it stays.
+  retireLineupSeed(setName, drawnSeed)
   return {
     ok: true,
     playback: result,

@@ -7,9 +7,9 @@
  * well, which took 1 to 20 seconds a queue on a household server. A row needs only the lineup,
  * so this reads only the engine's draw and one batched Plex metadata read for its items.
  *
- * It keeps the full queue's promise: the draw runs under a seed kept for that TV and queue
- * (`nativeLineup.ts`), so a plain start from the row plays what the row showed when nothing has
- * changed since.
+ * It keeps the full queue's promise: the draw runs under the queue's one lineup seed
+ * (`nativeLineup.ts`), so the full queue lists, and a plain start plays, what the row showed when
+ * nothing has changed since.
  */
 
 import { drawWithSeed } from "./drawRandom.js"
@@ -22,11 +22,7 @@ import * as resolve from "./engine/resolve.js"
 import * as select from "./engine/select.js"
 import { isRandomOrder, wireKindForSet } from "./kind.js"
 import type { QueueAccess } from "./nativeAccess.js"
-import {
-  firstWindow,
-  nextShownOrder,
-  rememberShownSeed,
-} from "./nativeLineup.js"
+import { firstWindow, lineupSeed } from "./nativeLineup.js"
 import {
   artworkFor,
   expandEntry,
@@ -310,27 +306,21 @@ export function guideItems(
 }
 
 /**
- * One queue's guide row, for a profile `authorizeQueue` already accepted. With `deviceId`, the
- * draw runs under a seed kept for that TV, so its next plain start draws the same lineup.
+ * One queue's guide row, for a profile `authorizeQueue` already accepted. The draw runs under
+ * the queue's lineup seed, so the full queue and a start draw the same lineup.
  */
 export async function guideRowFor(
   access: QueueAccess,
-  deviceId: string | null = null,
-  order: number = nextShownOrder(),
 ): Promise<GuideRow> {
   const { setId, cfg, binding, token } = access
-  const drawn = await drawWithSeed(
-    deviceId
-      ? rememberShownSeed(deviceId, setId, order)
-      : null,
-    () =>
-      access.selector.buckets({
-        setName: setId,
-        cfg,
-        binding,
-        token,
-        kind: wireKindForSet(cfg),
-      }),
+  const drawn = await drawWithSeed(lineupSeed(setId), () =>
+    access.selector.buckets({
+      setName: setId,
+      cfg,
+      binding,
+      token,
+      kind: wireKindForSet(cfg),
+    }),
   )
   const lineup = firstWindow(
     cfg,
