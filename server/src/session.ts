@@ -26,6 +26,7 @@ import * as routing from "./engine/routing.js"
 import {
   ADB_ENABLED,
   PLAYBACK_FSM,
+  PLAYBACK_MODE,
   RESUME_ON_ADVANCE,
   RESUME_PUSH_TRIGGER,
 } from "./env.js"
@@ -59,6 +60,11 @@ import {
   seasonReturnLabel,
 } from "./season.js"
 import * as section from "./section.js"
+import {
+  type TitleRequest,
+  titleLineup,
+  titleRequest,
+} from "./titleStart.js"
 import * as tvAppStart from "./tvAppStart.js"
 import type {
   CancelFlag,
@@ -174,7 +180,8 @@ export type SessionResult =
       // eslint-disable-next-line @typescript-eslint/naming-convention -- one arm of a result whose other arm is the MQTT `playback` payload
       ok: true
       playback: HandoffResult
-      set: string
+      /** Null for one title, which belongs to no queue. */
+      set: string | null
       count: number
     }
   | HandoffResult
@@ -352,6 +359,89 @@ async function startInQueuePilotTv(
   }
   _publishState({ playback, ...SESSION.asDict() })
   return { ok: true, playback, set: setName, count: 0 }
+}
+
+/**
+ * Start one title in Plex, as the profile the start names (`titleStart.ts`).
+ *
+ * Like a QueuePilot TV start, this keeps no sitting: no set, lineup, or playQueue. Advance and
+ * top-up have nothing to extend, and the completion watcher has no queue to reconcile. It keeps
+ * the player and the account, so the controls reach what is playing.
+ */
+async function startOneTitle(
+  { ratingKey, profile }: TitleRequest,
+  device: Device | null,
+  cancel: CancelFlag,
+  isSuperseded: () => boolean,
+  beginPlaybackChange: BeginPlaybackChange,
+): Promise<SessionResult> {
+  // Read before Plex comes forward: a title that cannot play leaves the screen alone.
+  const lineup = await titleLineup(ratingKey, profile)
+  if (isSuperseded()) return { cancelled: true }
+  if ("error" in lineup) {
+    _publishState({
+      error: lineup.error,
+      ...SESSION.asDict(),
+    })
+    return { error: "title" }
+  }
+  const { label, items, offsetMs, userUuid, accountId } =
+    lineup
+  console.log(
+    `[session] title ${ratingKey}: playing ${items.length} item(s) as '${profile}'`,
+  )
+  await openPlex(cancel, beginPlaybackChange)
+  if (isSuperseded()) return { cancelled: true }
+
+  const provider = providerFor("plex")
+  const artifact = provider.materialize(items, {
+    offset: offsetMs,
+    setName: null,
+    setLabel: label,
+    binding: {
+      plex_user: profile,
+      account_id: accountId,
+      user_uuid: userUuid,
+      allowed_ratings: null,
+      movie_ratings: null,
+      watch_count_accounts: null,
+      movie_excludes: [],
+    },
+  }) as ProviderArtifact
+  // As for a queue: the push can go out with ADB off, so the old sitting ends before it.
+  beginPlaybackChange()
+  // Always the driver, whatever `PLAYBACK_FSM` says: it is what gates and audits the profile.
+  const result = await withCancellation(
+    () => isCancelled(cancel),
+    () =>
+      provider.handoff(artifact, {
+        isFsmUsed: true,
+        device,
+        requiredProfile: profile,
+        cancel,
+        setLabel: label,
+      }),
+  )
+  if (isSuperseded()) return { cancelled: true }
+  if (result && "cancelled" in result && result.cancelled)
+    return result
+  if (result?.error) {
+    _publishState({
+      error: result.error,
+      playback: result,
+      ...SESSION.asDict(),
+    })
+    return result
+  }
+  Object.assign(SESSION, { device, profile, userUuid })
+  _publishLastPlayed(lastPlayedFromItem(items[0]))
+  _publishState({ playback: result, ...SESSION.asDict() })
+  return {
+    ok: true,
+    playback: result,
+    set: null,
+    count: items.length,
+  }
 }
 
 /**
@@ -1075,6 +1165,29 @@ export async function advanceSession(): Promise<SessionResult> {
   return result
 }
 
+/** Why a start is turned away before it replaces anything, or `null` when it may go on. */
+function startRefusal(
+  title: ReturnType<typeof titleRequest>,
+  setId: string | null,
+  device: Device | null,
+): { code: string; message: string } | null {
+  if (!title)
+    return setId
+      ? null
+      : { code: "no queue named", message: NO_QUEUE_NAMED }
+  if ("error" in title)
+    return { code: "title", message: title.error }
+  // The Cast sidecar plays a start without a queue with the server owner's token, and nothing
+  // checks the account after a cast.
+  if ((device?.mode || PLAYBACK_MODE) !== "client")
+    return {
+      code: "title",
+      message:
+        "One title can only start in the Plex app, not on a Cast player, so nothing was started.",
+    }
+  return null
+}
+
 /** Resolve wire IDs before any device action, including the initial Plex launch. */
 export function startSession(
   payload: SessionStartPayload = {},
@@ -1091,12 +1204,14 @@ export function startSession(
         error: `unknown device '${String(payload.target)}'`,
       })
   }
-  // Before anything is cancelled: a start that names no queue replaces nothing, so whatever is
-  // playing or on its way stays.
-  const setId = namedSet(payload.set)
-  if (!setId) {
+  // Before anything is cancelled: a start that names no queue, and no title in place of one,
+  // replaces nothing, so whatever is playing or on its way stays.
+  const title = titleRequest(payload)
+  const setId = title ? null : namedSet(payload.set)
+  const refusal = startRefusal(title, setId, device)
+  if (refusal) {
     console.log(
-      `[session] start refused: ${NO_QUEUE_NAMED}`,
+      `[session] start refused: ${refusal.message}`,
     )
     // The state topic is retained and holds one message, so the error must not take what is
     // there away. A start on its way owns the topic: it may be the only thing that says which
@@ -1108,10 +1223,10 @@ export function startSession(
       _publishState({
         ...SESSION.asDict(),
         ...(playback ? { playback } : {}),
-        error: NO_QUEUE_NAMED,
+        error: refusal.message,
       })
     }
-    return Promise.resolve({ error: "no queue named" })
+    return Promise.resolve({ error: refusal.code })
   }
   const cancel = opts.cancel || cancelFlag()
   const previous = _activeCancel
@@ -1161,13 +1276,22 @@ export function startSession(
             "the cancel flag's set()",
           ).call(previous)
         _activeCancel = cancel
-        const result = await startSessionOnDevice(
-          setId,
-          { ...payload, target: device },
-          cancel,
-          isSuperseded,
-          beginPlaybackChange,
-        )
+        const result =
+          title && "ratingKey" in title
+            ? await startOneTitle(
+                title,
+                device,
+                cancel,
+                isSuperseded,
+                beginPlaybackChange,
+              )
+            : await startSessionOnDevice(
+                defined(setId, "the queue a start names"),
+                { ...payload, target: device },
+                cancel,
+                isSuperseded,
+                beginPlaybackChange,
+              )
         if (isCurrent() && !("ok" in result && result.ok)) {
           _publishState({
             ...("error" in result

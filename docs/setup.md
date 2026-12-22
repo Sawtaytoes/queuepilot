@@ -293,6 +293,19 @@ The set ID is permanent. It can be stored on an NFC card, in a Home Assistant au
 another remote control. Rename the queue label when needed, but do not change an ID already used
 by an external control.
 
+A start can name one Plex title in place of a queue:
+
+```json
+{"rating_key":"4821","profile":"Older Kids","target":"tv-two","via":"ha"}
+```
+
+`rating_key` is the title's Plex rating key, which
+`GET /api/search?scope=all&q=<words>&profile=<profile>` returns for the titles that profile can see.
+`profile` is the Plex Home profile it plays as, and it is required. Leave out `set` and `only`. The
+title plays in Plex, which switches to that profile first. A movie or an episode resumes where the
+profile stopped. A show starts at the profile's first unwatched episode and plays up to 20 in order.
+The player must be one in `client` mode. When the title cannot play, `error` on `queuepilot/state` says why.
+
 The board-game refresh deliberately keeps its historical `board-game-picker/cmd/sync` topic.
 Do not change `BOARD_GAME_MQTT_BASE` unless you also change every publisher and response
 consumer.

@@ -41,6 +41,8 @@
 //      stopped answering at all.
 //   7. **`set: "auto"` is refused, and says why.** It names no queue, and nothing here can read
 //      the profile it used to stand for.
+//      A start that names one title (`rating_key`) names no queue either, and must be answered
+//      about the title, not with that refusal.
 //   8. **A manual top-up tick is answered.** QueuePilot normally wakes itself and publishes
 //      each result. The MQTT command stays as the manual seam, and its reply topic is part of
 //      the contract.
@@ -832,6 +834,53 @@ async function main(): Promise<void> {
         ),
       ),
     )
+
+    // A start that names one title has no `set`, so it must not get the answer above. The player
+    // in this test is a Cast one, the default, so a good request stops at that refusal.
+    for (const [name, payload, expected] of [
+      [
+        "is read as a title start",
+        { rating_key: "4821", profile: "Older Kids" },
+        /One title can only start in the Plex app/,
+      ],
+      [
+        "with a queue beside it is refused",
+        {
+          rating_key: "4821",
+          profile: "Older Kids",
+          set: "bob",
+        },
+        /named a title and a queue/,
+      ],
+      [
+        "without a profile is refused",
+        { rating_key: "4821" },
+        /without a Plex profile/,
+      ],
+      [
+        "that is not a key is refused",
+        { rating_key: "../1", profile: "Older Kids" },
+        /did not name a Plex title/,
+      ],
+    ] as const) {
+      const answered = await startAndRead({
+        ...payload,
+        via: "ha",
+      })
+      ok(
+        `a title ${name}`,
+        answered.some(
+          (message) =>
+            typeof message.error === "string" &&
+            expected.test(message.error),
+        ) && !answered.some((message) => message.awaiting),
+        JSON.stringify(
+          answered.map(
+            (message) => message.awaiting ?? message.error,
+          ),
+        ),
+      )
+    }
 
     // ---- 8: a top-up tick is answered ----------------------------------------------- //
     const topupsBefore = topups.length

@@ -2087,6 +2087,11 @@ export type PublishedStateExtra = Partial<
  */
 export interface SessionStartPayload {
   set?: string
+  /**
+   * One Plex title to start in place of a queue (`titleStart.ts`): a movie, a show, or an
+   * episode. Digits only. It needs `profile`, and is refused beside `set` or `only`.
+   */
+  rating_key?: string | number
   /** Product kind picks|rules (legacy anime|movie|cartoons still accepted on read). */
   kind?: string
   profile?: string
