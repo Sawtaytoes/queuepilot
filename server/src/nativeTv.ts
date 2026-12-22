@@ -173,6 +173,8 @@ export interface NativePlaybackGrant {
 }
 export type NativePlanResponse = NativePlan & {
   sessionKey: string
+  /** See `SESSION_REFUSAL_SUPPORT`. Response only, never saved with the plan. */
+  hasSessionRefusalField: true
   grants: NativePlaybackGrant[]
   /**
    * The queue profile's plex.tv language settings, read with its own proof, for the TV to apply
@@ -196,6 +198,28 @@ export interface NativeEvent {
   positionMs: number
   durationMs: number
 }
+/**
+ * QueuePilot's own answer that a session's playback event can never be accepted, so sending it
+ * again changes nothing. `POST /native/sessions/:id/events` marks only this one with
+ * `isSessionRefusal: true`. Every other failure (Plex, plex.tv, the database) can end, and a
+ * reverse proxy's JSON 4xx has no such field, so the TV keeps the event and sends it again.
+ */
+export class NativeSessionRefusal extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 409,
+  ) {
+    super(message)
+    this.name = "NativeSessionRefusal"
+  }
+}
+/**
+ * Sent with every session plan. It tells the TV that this server marks its refusals with
+ * `isSessionRefusal`, so an unmarked 4xx is not one. A plan without it came from an older server.
+ */
+export const SESSION_REFUSAL_SUPPORT = {
+  hasSessionRefusalField: true,
+} as const
 const hash = (text: string): string =>
   createHash("sha256").update(text).digest("hex")
 
@@ -466,7 +490,10 @@ async function grantForPlan(
     )
     const profile = await nativeVerifiedProfile(credential)
     if (profile.uuid !== plan.profileUuid)
-      throw new Error("Native session authorization failed")
+      throw new NativeSessionRefusal(
+        "Native session authorization failed",
+        403,
+      )
     cached = { proof: credential, servers: new Map() }
     grants.set(plan.id, cached)
   }
@@ -951,6 +978,7 @@ async function planForQueue(
   grants.set(plan.id, { proof: credential, servers })
   return {
     ...plan,
+    ...SESSION_REFUSAL_SUPPORT,
     sessionKey,
     grants: playback,
     languages: planLanguages,
@@ -976,10 +1004,16 @@ export function readNativePlan(
       Buffer.from(hash(key), "hex"),
     )
   )
-    throw new Error("Native session authorization failed")
+    throw new NativeSessionRefusal(
+      "Native session authorization failed",
+      403,
+    )
   const plan = JSON.parse(row.data) as NativePlan
   if (plan.expiresAt < Date.now())
-    throw new Error("This native session has expired")
+    throw new NativeSessionRefusal(
+      "This native session has expired",
+      403,
+    )
   return plan
 }
 export function validateNativeEvent(
@@ -992,7 +1026,10 @@ export function validateNativeEvent(
     event.sequence <= plan.sequence ||
     event.index !== plan.cursor
   )
-    throw new Error("Stale or out-of-order playback event")
+    throw new NativeSessionRefusal(
+      "Stale or out-of-order playback event",
+      409,
+    )
   if (
     ![
       "playing",
@@ -1004,7 +1041,10 @@ export function validateNativeEvent(
       "error",
     ].includes(event.state)
   )
-    throw new Error("Unknown playback event")
+    throw new NativeSessionRefusal(
+      "Unknown playback event",
+      400,
+    )
   if (
     ![event.positionMs, event.durationMs].every(
       (milliseconds) =>
@@ -1013,10 +1053,14 @@ export function validateNativeEvent(
         milliseconds <= 7 * 24 * 3600000,
     )
   )
-    throw new Error("Invalid playback position")
+    throw new NativeSessionRefusal(
+      "Invalid playback position",
+      400,
+    )
   if (!plan.items[event.index])
-    throw new Error(
+    throw new NativeSessionRefusal(
       "Playback position is outside this session",
+      400,
     )
   if (
     event.state === "section-end" &&
@@ -1024,7 +1068,10 @@ export function validateNativeEvent(
       event.positionMs <
         Number(plan.items[event.index]?.sectionEndMs) - 500)
   )
-    throw new Error("This item has no section boundary")
+    throw new NativeSessionRefusal(
+      "This item has no section boundary",
+      400,
+    )
 }
 const events = new Map<string, Promise<unknown>>()
 export async function nativeEvent(

@@ -805,6 +805,95 @@ describe("native TV sessions", () => {
     )
     expect(progress.status).toBe(403)
   })
+  test("marks its own refusals of an event, and no failure that a retry can end", async () => {
+    const app = nativeTvRoutes()
+    const started = await app.request("/native/sessions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Plex-Profile-Token": "fixture-profile",
+      },
+      body: JSON.stringify({ setId: "watch" }),
+    })
+    const plan = (await started.json()) as {
+      id: string
+      sessionKey: string
+      hasSessionRefusalField?: boolean
+    }
+    expect(plan.hasSessionRefusalField).toBe(true)
+    // The plan says what this server sends; the stored session does not keep the field.
+    expect(
+      readNativePlan(plan.id, plan.sessionKey),
+    ).not.toHaveProperty("hasSessionRefusalField")
+    const read = await app.request(
+      `/native/sessions/${plan.id}`,
+      {
+        headers: {
+          "X-Native-Session-Key": plan.sessionKey,
+        },
+      },
+    )
+    expect(await read.json()).toMatchObject({
+      hasSessionRefusalField: true,
+    })
+    const send = async (
+      body: object,
+      key = plan.sessionKey,
+      id = plan.id,
+    ) => {
+      const answer = await app.request(
+        `/native/sessions/${id}/events`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Native-Session-Key": key,
+          },
+          body: JSON.stringify(body),
+        },
+      )
+      return {
+        status: answer.status,
+        body: (await answer.json()) as Record<
+          string,
+          unknown
+        >,
+      }
+    }
+    for (const [refused, status] of [
+      [send(event(), "wrong-key"), 403],
+      [send(event(), plan.sessionKey, "unknown"), 403],
+      [send({ ...event(), sequence: 0 }), 409],
+      [send({ ...event(), state: "dancing" }), 400],
+      [send({ ...event(), positionMs: -1 }), 400],
+      [send({ ...event(), state: "section-end" }), 400],
+    ] as const)
+      expect(await refused).toMatchObject({
+        status,
+        body: {
+          error: expect.any(String),
+          isSessionRefusal: true,
+        },
+      })
+    // A Plex authorization that fails for a moment keeps its status and is not a refusal.
+    for (const [message, status] of [
+      ["Plex could not verify this authorization", 403],
+      ["Plex could not save playback progress", 503],
+    ] as const) {
+      fixture.timeline.mockRejectedValueOnce(
+        new Error(message),
+      )
+      expect(await send(event())).toEqual({
+        status,
+        body: { error: message },
+      })
+    }
+    // The same event is then accepted.
+    expect(await send(event())).toMatchObject({
+      status: 200,
+      body: { ok: true },
+    })
+  })
 })
 
 describe("native TV queue titles", () => {
