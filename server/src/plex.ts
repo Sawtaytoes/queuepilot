@@ -765,6 +765,9 @@ export async function sections(): Promise<SectionInfo[]> {
 export async function search(
   sections: SectionIds,
   query: string,
+  // Empty = the admin. With a managed profile's token, a library or a title that profile may
+  // not see is simply not found.
+  { token = null }: AccountScope = {},
 ): Promise<PosterFields[]> {
   const encodedQuery = encodeURIComponent(query)
   const out: PosterFields[] = []
@@ -774,6 +777,7 @@ export async function search(
     try {
       json = await plexGet(
         `/library/sections/${section}/all?title=${encodedQuery}&includeGuids=1&X-Plex-Container-Size=50`,
+        token,
       )
     } catch {
       continue
