@@ -17,7 +17,7 @@
 //   server/node_modules/.bin/tsx e2e/verify-member-optimistic.ts
 import { promises as fs } from "node:fs"
 import { pickValue } from "./pick.js"
-import { chromium } from "./playwright.js"
+import { chromium, type Route } from "./playwright.js"
 import {
   ADDED_RK,
   SETS_YAML,
@@ -39,10 +39,10 @@ const PLEX_PORT = parseInt(
 const BASE = `http://localhost:${PORT}`
 const TMP = `/tmp/qp-member-optimistic-${process.pid}`
 /**
- * Long enough for everything a save sets off to reach the screen: the live-update event (sent
- * 300 ms after a write), the registry read, and the members read behind it.
+ * How long the page must ask for nothing before it counts as settled. A live-update event goes
+ * out 300 ms after a write, so a read it starts is still inside this.
  */
-const SETTLE_MS = 1500
+const QUIET_MS = 900
 
 const FAILS: string[] = []
 function ok(
@@ -150,7 +150,55 @@ try {
   )
 
   let isSaveRefused = false
+  let isOffline = false
   let saveCount = 0
+  /** What the page is still waiting to hear about the queues, and when that last changed. */
+  let reading = 0
+  let answeredSaves = 0
+  let changedAt = Date.now()
+  const isRead = (request: {
+    method: () => string
+    url: () => string
+  }) =>
+    request.method() === "GET" &&
+    request.url().includes("/api/sets")
+  page.on("request", (request) => {
+    changedAt = Date.now()
+    if (isRead(request)) reading += 1
+  })
+  for (const done of [
+    "requestfinished",
+    "requestfailed",
+  ] as const)
+    page.on(done, (request) => {
+      changedAt = Date.now()
+      if (isRead(request)) reading -= 1
+      if (request.method() === "PATCH") answeredSaves += 1
+    })
+  /** Wait until every read has been answered and no new one starts, however slow they are. */
+  const waitForQuiet = async () => {
+    const deadline = Date.now() + 30000
+    while (
+      reading > 0 ||
+      Date.now() - changedAt < QUIET_MS
+    ) {
+      if (Date.now() > deadline)
+        throw new Error("the page kept reading")
+      await page.waitForTimeout(50)
+    }
+  }
+
+  /** When set, the members read of the first queue goes through this. */
+  let onMembersRead:
+    | ((route: Route) => Promise<void>)
+    | null = null
+  await page.route(
+    "**/api/sets/pool/members*",
+    async (route) =>
+      onMembersRead
+        ? onMembersRead(route)
+        : route.continue(),
+  )
   /** One entry for each save that waits here, oldest first. */
   const held: (() => void)[] = []
   await page.route("**/api/sets/pool", async (route) => {
@@ -160,6 +208,7 @@ try {
     await new Promise<void>((resolve) => {
       held.push(resolve)
     })
+    if (isOffline) return route.abort()
     if (isSaveRefused)
       return route.fulfill({
         contentType: "application/json",
@@ -183,8 +232,15 @@ try {
   /** Let the oldest held save reach the server, and wait until the screen has followed. */
   const releaseSave = async () => {
     await waitForHeldSave()
+    const before = answeredSaves
     held.shift()?.()
-    await page.waitForTimeout(SETTLE_MS)
+    const deadline = Date.now() + 15000
+    while (answeredSaves === before) {
+      if (Date.now() > deadline)
+        throw new Error("the released save got no answer")
+      await page.waitForTimeout(20)
+    }
+    await waitForQuiet()
   }
 
   /** The painted tiles' ratingKeys, in screen order. */
@@ -219,23 +275,37 @@ try {
     return tiles()
   }
 
+  const addAmber = async () => {
+    await page.fill("#chmsearch", "amber")
+    await page.waitForSelector("#chmresults.open li", {
+      timeout: 15000,
+    })
+    await page.click("#chmresults li")
+  }
+  const pickWeight = (title: string) =>
+    pickValue(
+      page,
+      page
+        .getByRole("button", {
+          name: new RegExp(`^Weight for ${title}`),
+        })
+        .first(),
+      "2",
+    )
+  const status = () => page.locator("#status").innerText()
+
   const open = async (count: number) => {
     await page.goto(`${BASE}/channels/pool`, {
       waitUntil: "domcontentloaded",
     })
     await waitForTiles(count)
-    // The first paint and the load behind the live-update stream are both done.
-    await page.waitForTimeout(1000)
+    await waitForQuiet()
   }
 
   await open(2)
 
   // --- ADD ---------------------------------------------------------------------- //
-  await page.fill("#chmsearch", "amber")
-  await page.waitForSelector("#chmresults.open li", {
-    timeout: 15000,
-  })
-  await page.click("#chmresults li")
+  await addAmber()
   await waitForHeldSave()
   ok(
     "the added tile lands before its save, in title order",
@@ -337,11 +407,7 @@ try {
   await open(1)
   await removeFirst()
   await waitForHeldSave()
-  await page.fill("#chmsearch", "amber")
-  await page.waitForSelector("#chmresults.open li", {
-    timeout: 15000,
-  })
-  await page.click("#chmresults li")
+  await addAmber()
   await waitForTiles(1)
   await releaseSave()
   ok(
@@ -371,7 +437,7 @@ try {
     await page.waitForSelector("#chmembers", {
       state: "attached",
     })
-    await page.waitForTimeout(700)
+    await waitForQuiet()
   }
 
   await storeMembers(["701", "702"])
@@ -426,7 +492,10 @@ try {
     { timeout: 15000 },
   )
   await page.goBack()
-  await page.waitForTimeout(700)
+  await page.waitForFunction(
+    () => location.pathname === "/channels/pool",
+  )
+  await waitForQuiet()
   ok(
     "the queue with the save shows its own tiles, not the other queue's",
     (await tiles()).join() === "702",
@@ -457,27 +526,142 @@ try {
     ),
   )
 
-  await pickValue(
-    page,
-    page
-      .getByRole("button", {
-        name: /^Weight for Copper Kettle Club/,
-      })
-      .first(),
-    "2",
-  )
+  await pickWeight("Copper Kettle Club")
   await releaseSave()
   ok(
     "a refused weight does not end on “Saved”",
-    (await page.locator("#status").innerText()).includes(
+    (await status()).includes(
       "Save failed: refused by the gate",
     ),
-    await page.locator("#status").innerText(),
+    await status(),
+  )
+
+  // --- AN EDIT AFTER A REFUSED SAVE, BEFORE THE GRID IS READ AGAIN ---------------------- //
+  // The registry already has the old list, and the grid still shows the refused edit. What the
+  // next edit sends must be what the screen shows, not a mix of the two.
+  /** Refuse the save that is held, and stop at the members read behind it. */
+  const refuseAndHoldRead = async () => {
+    const read = Promise.withResolvers<void>()
+    const asked = Promise.withResolvers<void>()
+    onMembersRead = async (route) => {
+      asked.resolve()
+      await read.promise
+      await route.continue()
+    }
+    await waitForHeldSave()
+    held.shift()?.()
+    await asked.promise
+    isSaveRefused = false
+    onMembersRead = null
+
+    return read.resolve
+  }
+
+  await storeMembers(["701", "702"])
+  await open(2)
+  isSaveRefused = true
+  await removeFirst()
+  let letRead = await refuseAndHoldRead()
+  await removeFirst()
+  letRead()
+  await releaseSave()
+  ok(
+    "a remove after a refused one does not keep its member and delete another",
+    (await storedKeys()).join() === "" &&
+      (await tiles()).join() === "",
+    [await storedKeys(), await tiles()],
+  )
+
+  await storeMembers(["701", "702"])
+  await open(2)
+  isSaveRefused = true
+  await addAmber()
+  letRead = await refuseAndHoldRead()
+  await pickWeight("Amber Lane")
+  letRead()
+  await releaseSave()
+  ok(
+    "a weight on a refused add saves that member, not an entry with no name",
+    (await storedKeys()).join() === `701,702,${ADDED_RK}`,
+    await storedKeys(),
+  )
+
+  // --- OFFLINE, THEN BACK ----------------------------------------------------------------- //
+  await storeMembers(["701", "702"])
+  await open(2)
+  await page.route("**/api/sets", (route) =>
+    isOffline ? route.abort() : route.continue(),
+  )
+  onMembersRead = (route) => route.abort()
+  isOffline = true
+  await removeFirst()
+  await releaseSave()
+  isOffline = false
+  onMembersRead = null
+  await addAmber()
+  await releaseSave()
+  ok(
+    "an edit after a remove that failed offline does not send that remove",
+    (await storedKeys()).join() === `701,702,${ADDED_RK}` &&
+      (await tiles()).join() === `${ADDED_RK},701,702`,
+    [await storedKeys(), await tiles()],
+  )
+
+  // --- ANOTHER PAGE'S EDIT ------------------------------------------------------------------ //
+  await storeMembers(["701", "702"])
+  await open(2)
+  await storeMembers(["704", "702"])
+  await page
+    .waitForSelector('#chmembers li.tile[data-key="704"]', {
+      timeout: 15000,
+    })
+    .catch(() => null)
+  ok(
+    "a member swapped by another page is swapped here, though the count is the same",
+    (await tiles()).join() === "702,704",
+    await tiles(),
+  )
+
+  // --- A READ THAT FAILS AFTER THE PAGE HAS MOVED ON ----------------------------------------- //
+  const moved = Promise.withResolvers<void>()
+  onMembersRead = async (route) => {
+    await moved.promise
+    await route.fulfill({
+      contentType: "application/json",
+      json: { error: "too late" },
+      status: 500,
+    })
+  }
+  await page.goto(`${BASE}/channels/pool`, {
+    waitUntil: "domcontentloaded",
+  })
+  await page.waitForSelector("#chmembers", {
+    state: "attached",
+  })
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#status")?.textContent !==
+      "Loading…",
+  )
+  await page.evaluate(() => {
+    history.pushState(null, "", "/channels/other")
+    dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await page.waitForSelector(
+    '#chmembers li.tile[data-key="704"]',
+    { timeout: 15000 },
+  )
+  moved.resolve()
+  await waitForQuiet()
+  ok(
+    "a queue's failed read is not reported on another queue's page",
+    !(await status()).includes("Members failed"),
+    await status(),
   )
 
   ok(
     "every write was held by this suite",
-    saveCount === 13,
+    saveCount === 19,
     saveCount,
   )
   ok("no page errors", pageErrors.length === 0, pageErrors)

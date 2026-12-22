@@ -20,6 +20,13 @@ import { api } from "../lib/api"
 import { activeBinding } from "../lib/channels"
 import { titleWithYear } from "../lib/mediaTitle"
 import {
+  findTile,
+  unreadTiles,
+  withoutTile,
+  withStart,
+  withWeight,
+} from "../lib/memberTiles"
+import {
   entryTitle,
   type GroupedHit,
   groupHits,
@@ -51,6 +58,9 @@ import {
 } from "../state/overlays"
 import { getState, setStatus } from "../state/store"
 
+/** Said of a member that a menu or a dialog still shows, but the queue has lost. */
+const GONE = "is no longer a member of this queue"
+
 /**
  * Explicit CURATED MEMBERS of a rotation channel.
  *
@@ -67,8 +77,8 @@ import { getState, setStatus } from "../state/store"
  *   entirely and a slim one-liner takes its place rather than a poster-sized empty
  *   tile.
  * - Tiles are listed ALPHABETICALLY for lookup — random playback means the stored
- *   order is lookup-only. Display-only: each tile's `index` still points at the
- *   stored (unsorted) array, so removes stay exact.
+ *   order is lookup-only. Display-only: each tile carries its stored entry and its
+ *   place in the stored array, and a save is built from those (`lib/memberTiles.ts`).
  *
  * Both writes are OPTIMISTIC. The PATCH + members re-resolve round-trip is seconds
  * when Plex is cold, and this grid was the last place an add still froze the page.
@@ -96,9 +106,12 @@ export function ChannelMembers({
   )
   const gridRef = useRef<HTMLUListElement>(null)
   const reqRef = useRef(0)
-  /** What `members` holds right now, for an edit that starts before the next render. */
-  const tilesRef = useRef<ChannelMember[]>([])
-  const settledSaves = useSettledMemberSaves()
+  /**
+   * What `members` holds right now, for an edit that starts before the next render. Null until
+   * the members have been read, which an empty queue is not.
+   */
+  const tilesRef = useRef<ChannelMember[] | null>(null)
+  const settledSaves = useSettledMemberSaves(channel.id)
   const paintedRef = useRef<string | null>(null)
 
   const isSamePaint = paintedRef.current === channel.id
@@ -116,16 +129,20 @@ export function ChannelMembers({
     signature: `${channel.id}:${members.map((member) => member.ratingKey ?? member.title).join("|")}`,
   })
 
-  const paint = (tiles: ChannelMember[]) => {
+  const paint = (tiles: ChannelMember[] | null) => {
     tilesRef.current = tiles
-    setMembers(tiles)
+    setMembers(tiles ?? [])
   }
 
-  const rawMembers = () =>
-    unsavedMembers(channel.id)?.raw ??
-    ((getState().reg?.sets.find(
-      (set) => set.id === channel.id,
-    )?.members ?? []) as unknown[])
+  /** The tiles an edit starts from. */
+  const currentTiles = () =>
+    unsavedMembers(channel.id) ??
+    tilesRef.current ??
+    unreadTiles(
+      getState().reg?.sets.find(
+        (set) => set.id === channel.id,
+      )?.members ?? [],
+    )
 
   const reload = async (
     chId: string,
@@ -150,7 +167,7 @@ export function ChannelMembers({
       paintedRef.current = chId
     } catch (error) {
       if (req === reqRef.current) {
-        paint([])
+        paint(null)
         setStatus(
           `Members failed: ${(error as Error).message}`,
           "err",
@@ -159,26 +176,28 @@ export function ChannelMembers({
     }
   }
 
-  const memberCount = (channel.members || []).length
+  // The entries and not their count: another page or an undo can swap one for another.
+  const storedKey = JSON.stringify(channel.members ?? [])
   // The load reads the current closure, and only the four keys below start it.
   const loadMembers = useEffectEvent(reload)
 
-  // `settledSaves` is a signal, not a value the body reads: a save settled, so read the tiles.
+  // `settledSaves` and `storedKey` are signals: the members changed, so read the tiles. `paint`
+  // is left out too, because it only sets a ref and a state.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     // A save is on its way, so the server's answer is older than these tiles. This comes before
-    // the empty check: a live refresh can report the count as it was before the save.
+    // the empty check: a live refresh can report the members as they were before the save.
     const pending = unsavedMembers(channel.id)
 
     if (pending) {
       reqRef.current += 1
-      paint(pending.tiles)
+      paint(pending)
       paintedRef.current = channel.id
 
       return
     }
 
-    if (!memberCount) {
+    if (storedKey === "[]") {
       reqRef.current += 1
       paint([])
       paintedRef.current = channel.id
@@ -187,27 +206,28 @@ export function ChannelMembers({
     }
 
     void loadMembers(channel.id, accountUuid)
-  }, [channel.id, memberCount, accountUuid, settledSaves])
+
+    return () => {
+      // The answer to a view that has moved on is nobody's.
+      reqRef.current += 1
+    }
+  }, [channel.id, storedKey, accountUuid, settledSaves])
 
   /** Show the edit at once and save it. Rejects when the save was refused. */
-  const writeMembers = async (
-    next: unknown[],
-    tiles: ChannelMember[],
-  ) => {
+  const writeMembers = async (tiles: ChannelMember[]) => {
     // A read that is already on its way answers from before this edit.
     reqRef.current += 1
     paint(tiles)
 
-    await saveMembers(channel.id, next, tiles)
+    await saveMembers(channel.id, tiles)
   }
 
   /** `writeMembers`, with a refusal reported in the status line. Answers whether it saved. */
   const saveMembersLive = async (
-    next: unknown[],
     tiles: ChannelMember[],
   ) => {
     try {
-      await writeMembers(next, tiles)
+      await writeMembers(tiles)
 
       return true
     } catch (error) {
@@ -221,59 +241,43 @@ export function ChannelMembers({
   }
 
   const removeMember = (member: ChannelMember) => {
-    const gone = member.index
+    const tiles = currentTiles()
+    const tile = findTile(tiles, member)
 
-    // Tile closures hold these objects, so removals fix up the surviving `index`
-    // values IN PLACE — a stale index would edit the wrong array slot.
-    const tiles = tilesRef.current.filter(
-      (other) => other !== member,
-    )
+    if (!tile) {
+      setStatus(`“${member.title}” ${GONE}`, "err")
 
-    for (const survivor of tiles)
-      if (survivor.index > gone) survivor.index -= 1
+      return
+    }
 
     setStatus(`Removed “${member.title}”`, "ok")
-    void saveMembersLive(
-      rawMembers().filter((_, index) => index !== gone),
-      tiles,
-    )
+    void saveMembersLive(withoutTile(tiles, tile))
   }
 
   /**
    * A member's WEIGHT — how many slots it takes per round when this channel is shuffled.
    * Written the same way its start point is: the whole members array goes back with this
-   * one entry promoted to a mapping that carries the field. A weight of 1 deletes the key,
-   * so an untouched channel's members list keeps its plain shape on disk.
+   * one entry promoted to a mapping that carries the field.
    */
   const saveMemberWeight = async (
     member: ChannelMember,
     weight: number,
   ) => {
-    const current = rawMembers().slice()
-    const value = current[member.index]
-    const base: Record<string, unknown> =
-      value && typeof value === "object"
-        ? { ...(value as Record<string, unknown>) }
-        : /^\d+$/.test(String(value))
-          ? { ratingKey: String(value) }
-          : { title: String(value) }
+    const tiles = currentTiles()
+    const tile = findTile(tiles, member)
 
-    if (weight > 1) base.weight = weight
-    else delete base.weight
+    if (!tile) {
+      setStatus(`“${member.title}” ${GONE}`, "err")
 
-    current[member.index] = base
+      return
+    }
+
     setStatus("Saving…")
 
-    const isSaved = await saveMembersLive(
-      current,
-      tilesRef.current.map((existing) =>
-        existing === member
-          ? { ...existing, weight }
-          : existing,
-      ),
+    if (
+      await saveMembersLive(withWeight(tiles, tile, weight))
     )
-
-    if (isSaved) setStatus("Saved", "ok")
+      setStatus("Saved", "ok")
   }
 
   const entryFor = (
@@ -291,20 +295,13 @@ export function ChannelMembers({
     // A member's start is written by replacing the whole members array (the raw
     // entry becomes a mapping that carries it).
     save: async (start) => {
-      const current = rawMembers().slice()
-      const value = current[member.index]
-      const base: Record<string, unknown> =
-        value && typeof value === "object"
-          ? { ...(value as Record<string, unknown>) }
-          : /^\d+$/.test(String(value))
-            ? { ratingKey: String(value) }
-            : { title: String(value) }
+      const tiles = currentTiles()
+      const tile = findTile(tiles, member)
 
-      if (start) base.start = start
-      else delete base.start
+      if (!tile)
+        throw new Error(`“${member.title}” ${GONE}`)
 
-      current[member.index] = base
-      await writeMembers(current, tilesRef.current)
+      await writeMembers(withStart(tiles, tile, start))
     },
   })
 
@@ -413,7 +410,7 @@ export function ChannelMembers({
               pick: () => {
                 close()
 
-                const current = rawMembers()
+                const current = currentTiles()
                 // Members store by ratingKey (a Collection stays the literal string
                 // the Python resolver expands) — the same write shapes as the queue
                 // add flow.
@@ -424,7 +421,7 @@ export function ChannelMembers({
                       title: label,
                     }
                 const isDuplicate = current.some(
-                  (existing) =>
+                  ({ raw: existing }) =>
                     isCollection
                       ? String(existing)
                           .trim()
@@ -457,6 +454,7 @@ export function ChannelMembers({
                     : null,
                   index: current.length,
                   nextEp: null,
+                  raw: value,
                   ratingKey: hit.ratingKey,
                   resolved: true,
                   start: null,
@@ -469,7 +467,7 @@ export function ChannelMembers({
                     : hit.year || null,
                 }
 
-                const tiles = [...tilesRef.current]
+                const tiles = [...current]
                 const at = tiles.findIndex(
                   (existing) =>
                     byTitle(existing, optimistic) > 0,
@@ -484,10 +482,7 @@ export function ChannelMembers({
 
                 // Its read-back fills in what only the server knows (a collection's
                 // next-up member, a show's next episode).
-                void saveMembersLive(
-                  [...current, value],
-                  tiles,
-                )
+                void saveMembersLive(tiles)
               },
             }
           }}
