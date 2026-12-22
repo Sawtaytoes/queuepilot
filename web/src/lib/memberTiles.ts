@@ -14,11 +14,38 @@ const isEntry = (
 ): raw is Record<string, unknown> =>
   Boolean(raw) && typeof raw === "object"
 
-/** What a stored entry points at. An edit of its weight or its start does not change this. */
-const nameOf = (raw: unknown) =>
-  isEntry(raw)
-    ? String(raw.ratingKey ?? raw.title ?? raw.collection)
-    : String(raw)
+/**
+ * What a stored entry points at, whichever way it is written. The same rule as the server's
+ * `entryKey`: a library key and a title that is only digits are different things, and so are a
+ * collection and a show of the same name. An edit of a weight or a start does not change it.
+ */
+const nameOf = (raw: unknown) => {
+  if (!isEntry(raw)) {
+    const text = String(raw).trim()
+
+    return /^\d+$/.test(text)
+      ? `key:${text}`
+      : `title:${text}`
+  }
+
+  if (raw.ratingKey != null)
+    return `key:${String(raw.ratingKey)}`
+
+  return raw.collection
+    ? `title:Collection: ${String(raw.collection).trim()}`
+    : `title:${String(raw.title).trim()}`
+}
+
+/** Whether a queue already has this entry. Titles are typed by hand, so case is ignored. */
+export const hasMember = (
+  tiles: ChannelMember[],
+  raw: unknown,
+) =>
+  tiles.some(
+    (tile) =>
+      nameOf(tile.raw).toLowerCase() ===
+      nameOf(raw).toLowerCase(),
+  )
 
 /** A plain stored value as an entry that can carry a weight or a start. */
 const asEntry = (raw: unknown): Record<string, unknown> =>
@@ -45,10 +72,18 @@ export const findTile = (
   const same = tiles.filter(
     (tile) => nameOf(tile.raw) === nameOf(wanted.raw),
   )
+  // The same member twice, told apart by what else is stored with it.
+  const stored = JSON.stringify(wanted.raw)
+  const equal = same.filter(
+    (tile) => JSON.stringify(tile.raw) === stored,
+  )
+  const candidates = equal.length ? equal : same
 
   return (
-    same.find((tile) => tile.index === wanted.index) ??
-    same[0] ??
+    candidates.find(
+      (tile) => tile.index === wanted.index,
+    ) ??
+    candidates[0] ??
     null
   )
 }
@@ -95,22 +130,3 @@ export const withStart = (
     tile === changed ? { ...tile, raw, start } : tile,
   )
 }
-
-/** Tiles for stored entries that the server has not resolved for us yet. */
-export const unreadTiles = (
-  stored: unknown[],
-): ChannelMember[] =>
-  stored.map((raw, index) => ({
-    childCount: null,
-    index,
-    nextEp: null,
-    ratingKey: null,
-    raw,
-    resolved: false,
-    start: null,
-    title: isEntry(raw)
-      ? String(raw.title ?? nameOf(raw))
-      : String(raw),
-    type: null,
-    year: null,
-  }))

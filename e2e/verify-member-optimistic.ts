@@ -75,8 +75,24 @@ async function waitReady(
   }
 }
 
+/** Wait for something that must happen, and say what it was when it does not. */
+async function waitUntil(
+  what: string,
+  isTrue: () => boolean,
+  ms = 20000,
+): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!isTrue()) {
+    if (Date.now() > deadline)
+      throw new Error(`timed out: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
+
 /** The stored members' ratingKeys, in file order, read back off the server. */
-const storedKeys = async (): Promise<string[]> => {
+const storedKeys = async (
+  setId = "pool",
+): Promise<string[]> => {
   const reg = (await (
     await fetch(`${BASE}/api/sets`)
   ).json()) as {
@@ -87,7 +103,7 @@ const storedKeys = async (): Promise<string[]> => {
   }
 
   return (
-    reg.sets.find((set) => set.id === "pool")?.members ?? []
+    reg.sets.find((set) => set.id === setId)?.members ?? []
   ).map((member) =>
     typeof member === "object"
       ? String(member.ratingKey)
@@ -95,12 +111,18 @@ const storedKeys = async (): Promise<string[]> => {
   )
 }
 
-const storeMembers = async (keys: string[]) => {
-  const response = await fetch(`${BASE}/api/sets/pool`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ members: keys }),
-  })
+const storeMembers = async (
+  keys: string[],
+  setId = "pool",
+) => {
+  const response = await fetch(
+    `${BASE}/api/sets/${setId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ members: keys }),
+    },
+  )
   if (!response.ok)
     throw new Error(`seeding failed: ${response.status}`)
 }
@@ -155,6 +177,7 @@ try {
   /** What the page is still waiting to hear about the queues, and when that last changed. */
   let reading = 0
   let answeredSaves = 0
+  let membersReads = 0
   let changedAt = Date.now()
   const isRead = (request: {
     method: () => string
@@ -174,19 +197,17 @@ try {
       changedAt = Date.now()
       if (isRead(request)) reading -= 1
       if (request.method() === "PATCH") answeredSaves += 1
+      if (request.url().includes("/members"))
+        membersReads += 1
     })
   /** Wait until every read has been answered and no new one starts, however slow they are. */
-  const waitForQuiet = async () => {
-    const deadline = Date.now() + 30000
-    while (
-      reading > 0 ||
-      Date.now() - changedAt < QUIET_MS
-    ) {
-      if (Date.now() > deadline)
-        throw new Error("the page kept reading")
-      await page.waitForTimeout(50)
-    }
-  }
+  const waitForQuiet = () =>
+    waitUntil(
+      "the page stops reading",
+      () =>
+        reading === 0 && Date.now() - changedAt >= QUIET_MS,
+      30000,
+    )
 
   /** When set, the members read of the first queue goes through this. */
   let onMembersRead:
@@ -221,25 +242,28 @@ try {
 
   /** Wait for a save to arrive here, and for a wrong re-read behind it to reach the screen. */
   const waitForHeldSave = async () => {
-    const deadline = Date.now() + 15000
-    while (!held.length) {
-      if (Date.now() > deadline)
-        throw new Error("no save arrived")
-      await page.waitForTimeout(20)
-    }
+    await waitUntil("a save arrives", () => held.length > 0)
     await page.waitForTimeout(500)
   }
-  /** Let the oldest held save reach the server, and wait until the screen has followed. */
-  const releaseSave = async () => {
+  /**
+   * Let the oldest held save reach the server, and wait until the screen has followed. The last
+   * save of a queue is always followed by a read of its members.
+   */
+  const releaseSave = async ({ isLast = true } = {}) => {
     await waitForHeldSave()
-    const before = answeredSaves
+    const saves = answeredSaves
     held.shift()?.()
-    const deadline = Date.now() + 15000
-    while (answeredSaves === before) {
-      if (Date.now() > deadline)
-        throw new Error("the released save got no answer")
-      await page.waitForTimeout(20)
-    }
+    await waitUntil(
+      "the released save is answered",
+      () => answeredSaves > saves,
+    )
+    const reads = membersReads
+    if (isLast)
+      await waitUntil(
+        "the members are read after the save",
+        () =>
+          membersReads > reads || onMembersRead !== null,
+      )
     await waitForQuiet()
   }
 
@@ -382,7 +406,7 @@ try {
   await removeFirst()
   await waitForHeldSave()
   await removeFirst()
-  await releaseSave()
+  await releaseSave({ isLast: false })
   ok(
     "the first save's answer does not bring back the second removed tile",
     (await tiles()).join() === "704",
@@ -409,7 +433,7 @@ try {
   await waitForHeldSave()
   await addAmber()
   await waitForTiles(1)
-  await releaseSave()
+  await releaseSave({ isLast: false })
   ok(
     "an empty answer to the first save does not wipe the tile added after it",
     (await tiles()).join() === ADDED_RK,
@@ -469,7 +493,7 @@ try {
     held.length === 1,
     held.length,
   )
-  await releaseSave()
+  await releaseSave({ isLast: false })
   await releaseSave()
   ok(
     "and both edits reached the server",
@@ -537,20 +561,23 @@ try {
   )
 
   // --- AN EDIT AFTER A REFUSED SAVE, BEFORE THE GRID IS READ AGAIN ---------------------- //
-  // The registry already has the old list, and the grid still shows the refused edit. What the
+  // The server has the old list, and the grid still shows the refused edit. What the
   // next edit sends must be what the screen shows, not a mix of the two.
   /** Refuse the save that is held, and stop at the members read behind it. */
   const refuseAndHoldRead = async () => {
     const read = Promise.withResolvers<void>()
-    const asked = Promise.withResolvers<void>()
+    let isAsked = false
     onMembersRead = async (route) => {
-      asked.resolve()
+      isAsked = true
       await read.promise
       await route.continue()
     }
     await waitForHeldSave()
     held.shift()?.()
-    await asked.promise
+    await waitUntil(
+      "the members are read after the refusal",
+      () => isAsked,
+    )
     isSaveRefused = false
     onMembersRead = null
 
@@ -624,7 +651,9 @@ try {
 
   // --- A READ THAT FAILS AFTER THE PAGE HAS MOVED ON ----------------------------------------- //
   const moved = Promise.withResolvers<void>()
+  let lateReads = 0
   onMembersRead = async (route) => {
+    lateReads += 1
     await moved.promise
     await route.fulfill({
       contentType: "application/json",
@@ -635,13 +664,9 @@ try {
   await page.goto(`${BASE}/channels/pool`, {
     waitUntil: "domcontentloaded",
   })
-  await page.waitForSelector("#chmembers", {
-    state: "attached",
-  })
-  await page.waitForFunction(
-    () =>
-      document.querySelector("#status")?.textContent !==
-      "Loading…",
+  await waitUntil(
+    "the first queue's members are read",
+    () => lateReads > 0,
   )
   await page.evaluate(() => {
     history.pushState(null, "", "/channels/other")
@@ -659,9 +684,81 @@ try {
     await status(),
   )
 
+  onMembersRead = null
+
+  // --- AN ADD BEFORE THE MEMBERS HAVE BEEN READ ------------------------------------------------ //
+  // The save replaces the whole list, so it has to wait for the members it would drop.
+  await storeMembers(["701", "702"])
+  const first = Promise.withResolvers<void>()
+  onMembersRead = async (route) => {
+    await first.promise
+    await route.continue()
+  }
+  await page.goto(`${BASE}/channels/pool`, {
+    waitUntil: "domcontentloaded",
+  })
+  await page.waitForSelector("#chmsearch", {
+    timeout: 15000,
+  })
+  await addAmber()
+  await page.waitForTimeout(300)
+  first.resolve()
+  onMembersRead = null
+  await releaseSave()
+  ok(
+    "an add before the first read keeps the members already there",
+    (await storedKeys()).join() === `701,702,${ADDED_RK}` &&
+      (await tiles()).join() === `${ADDED_RK},701,702`,
+    [await storedKeys(), await tiles()],
+  )
+
+  // --- TWO QUEUES SAVING AT ONCE ----------------------------------------------------------------- //
+  // A registry answer from before the second queue's save arrives after that queue is done. It
+  // says the queue is empty, which it was.
+  await storeMembers(["701", "702"])
+  await storeMembers([], "other")
+  await open(2)
+  await removeFirst()
+  await waitForHeldSave()
+  await page.evaluate(() => {
+    history.pushState(null, "", "/channels/other")
+    dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await waitForTiles(0)
+  await waitForQuiet()
+  await addAmber()
+  await waitForTiles(1)
+  const oldRegistry = await (
+    await fetch(`${BASE}/api/sets`)
+  ).json()
+  let isOldAnswerDue = true
+  await page.route("**/api/sets", async (route) => {
+    if (!isOldAnswerDue) return route.continue()
+    isOldAnswerDue = false
+    await waitUntil(
+      "both saves are answered",
+      () => answeredSaves >= bothSaves,
+    )
+    await page.waitForTimeout(1500)
+    await route.fulfill({
+      contentType: "application/json",
+      json: oldRegistry,
+      status: 200,
+    })
+  })
+  const bothSaves = answeredSaves + 2
+  await releaseSave()
+  ok(
+    "an old registry answer does not empty the queue saved after it",
+    !isOldAnswerDue &&
+      (await tiles()).join() === ADDED_RK &&
+      (await storedKeys("other")).join() === ADDED_RK,
+    [await tiles(), await storedKeys("other")],
+  )
+
   ok(
     "every write was held by this suite",
-    saveCount === 19,
+    saveCount === 21,
     saveCount,
   )
   ok("no page errors", pageErrors.length === 0, pageErrors)

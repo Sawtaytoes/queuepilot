@@ -2,11 +2,7 @@ import { useSyncExternalStore } from "react"
 
 import { api } from "../lib/api"
 import { storedMembers } from "../lib/memberTiles"
-import type {
-  ChannelMember,
-  SetsResponse,
-} from "../lib/types"
-import { setState } from "./store"
+import type { ChannelMember } from "../lib/types"
 
 /**
  * The saves of a rule-based queue's MEMBERS that the server has not answered yet.
@@ -49,46 +45,12 @@ export const useSettledMemberSaves = (setId: string) =>
   )
 
 /**
- * After a save answered: re-read the registry, then tell the grid to read its tiles again.
- * A save that a newer one has overtaken does nothing here, because the newer one settles for
- * both of them.
- */
-const settle = async (
-  setId: string,
-  saved: ChannelMember[],
-) => {
-  const isNewest = () => unsaved.get(setId) === saved
-
-  if (!isNewest()) return
-
-  try {
-    const reg = await api<SetsResponse>("GET", "/api/sets")
-
-    if (!isNewest()) return
-
-    setState({ reg })
-  } catch {
-    /* offline: leave the local view */
-  }
-
-  if (!isNewest()) return
-
-  unsaved.delete(setId)
-  settledCounts.set(
-    setId,
-    (settledCounts.get(setId) ?? 0) + 1,
-  )
-
-  for (const listener of listeners) listener()
-}
-
-/**
  * OPTIMISTIC write: the tiles are the edit already, and their list goes out in the background.
  * Whatever the answer, the grid then re-syncs from the server, so a refused edit can't linger.
  * Rejects when the save was refused.
  *
- * The registry in `store.ts` is left as the server last sent it. A save that fails offline would
- * otherwise stay in it, and the next edit would send it again.
+ * The registry in `store.ts` plays no part. It carries every queue at once and has several
+ * readers, so a late answer to one of them can hold this queue as it was before the save.
  */
 export async function saveMembers(
   setId: string,
@@ -110,6 +72,15 @@ export async function saveMembers(
   try {
     await save
   } finally {
-    await settle(setId, tiles)
+    // A save that a newer one has overtaken settles nothing: the newer one does it for both.
+    if (unsaved.get(setId) === tiles) {
+      unsaved.delete(setId)
+      settledCounts.set(
+        setId,
+        (settledCounts.get(setId) ?? 0) + 1,
+      )
+
+      for (const listener of listeners) listener()
+    }
   }
 }
