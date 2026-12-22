@@ -19,8 +19,8 @@ functions that clean a queue entry's (`normalizeStart` and `normalizeCollectionO
 - **A member's start is also the rule pool's floor for that show.** A member that has played to
   its end contributes nothing, so the rule pool offers the same show again. It must not offer the
   episodes that the start skipped.
-- **A start on a member has no `history`.** That key is an entry's old place for its history
-  source, and a member has no history source.
+- **A start on a member has no `history` and no `position_ms`.** The first is an entry's old place
+  for its history source, and the second belongs to a section. A member has neither.
 
 ## Context
 
@@ -39,6 +39,6 @@ showed the choice until the next read, and then it was gone, with no error.
 
 - `e2e/member-start-test.ts` runs the real server over a stub Plex: the registry, the tile, the
   lineup preview, undo, and redo. Nine of its checks fail on the old write.
-- `e2e/collection-covers-its-shows-test.ts` has the split and the finished-member cases. Three of
+- `e2e/collection-covers-its-shows-test.ts` has the split and the finished-member cases. Four of
   them fail on the old engine.
 - `e2e/verify-member-optimistic.ts` picks a start in the browser and reads it after a reload.

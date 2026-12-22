@@ -226,6 +226,24 @@ try {
     [{ ...plain, start: { season: 2, episode: 4 } }],
   )
 
+  // A position belongs to a section, and a member has none. Nothing would play it or clear it.
+  check(
+    "a position is dropped from a member's start",
+    await roundTrip({
+      ...plain,
+      start: { season: 1, episode: 2, position_ms: 60000 },
+    }),
+    [{ ...plain, start: { season: 1, episode: 2 } }],
+  )
+  check(
+    "a start that is only a position is dropped",
+    await roundTrip({
+      ...plain,
+      start: { position_ms: 60000 },
+    }),
+    [plain],
+  )
+
   // --- A COLLECTION MEMBER ------------------------------------------------------------ //
   const collection = {
     collection: "Placeholder Collection",
@@ -237,11 +255,28 @@ try {
     await roundTrip(collection),
     [collection],
   )
+  await store([{ collection: "Placeholder Collection" }])
+  check(
+    "a collection's tile starts with Plex's first show",
+    (await tileNext())?.nextEp?.ratingKey,
+    "7011",
+  )
+  await store([
+    {
+      collection: "Placeholder Collection",
+      collection_order: ["702", "701"],
+    },
+  ])
+  check(
+    "the tile follows the collection's own order",
+    (await tileNext())?.nextEp?.ratingKey,
+    "7021",
+  )
   check(
     "an order is stored once per item and without blanks",
     await roundTrip({
       ...collection,
-      collection_order: [702, " 701 ", "702", ""],
+      collection_order: [702, " 701 ", "702", "", null],
     }),
     [collection],
   )

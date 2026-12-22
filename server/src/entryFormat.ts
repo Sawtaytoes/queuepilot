@@ -279,7 +279,7 @@ export function normalizeCollectionOrder(
     ? [
         ...new Set(
           value
-            .map((member) => String(member).trim())
+            .map((member) => String(member ?? "").trim())
             .filter(Boolean),
         ),
       ]

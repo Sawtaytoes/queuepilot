@@ -649,10 +649,15 @@ function memberWriteValue(
     // Where this member begins, and a collection's own order. The engine reads both off the
     // member (engine/rotation.ts memberBuckets), so a field missing here is a setting that
     // the page offers and the next read has lost. Cleaned by the queue entry's own rules.
-    // `history` is an entry's old place for its history source, and a member has none.
+    // A member has no section and no history source of its own, so `position_ms` and `history`
+    // stay out, and a start with neither a show nor an episode left is no start at all.
     const start = normalizeStart(src.start)
-    if (start) {
+    if (
+      start &&
+      (start.series != null || start.episode != null)
+    ) {
       delete start.history
+      delete start.position_ms
       memberObject.start = start
     }
     const order = normalizeCollectionOrder(

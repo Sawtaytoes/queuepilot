@@ -21,6 +21,7 @@ import type {
   PlexClient,
   PlexMetadata,
   PoolItem,
+  Start,
 } from "../types.js"
 import type { EntryDescriptor } from "./resolve.js"
 import {
@@ -246,10 +247,29 @@ export async function memberBuckets(
   cfg: RotationCfg,
   binding: EngineBinding,
 ): Promise<Bucket[]> {
+  return (await resolveMembers(client, cfg, binding))
+    .buckets
+}
+
+/**
+ * The member buckets, and the start of every member that resolved to a show.
+ *
+ * `starts` holds a member that played to its end too, which has no bucket. It is keyed by the
+ * RESOLVED ratingKey, because a member may name its show by title alone.
+ */
+async function resolveMembers(
+  client: PlexClient,
+  cfg: RotationCfg,
+  binding: EngineBinding,
+): Promise<{
+  buckets: Bucket[]
+  starts: Record<string, Start>
+}> {
   const tok = await client.accountToken(binding.user_uuid)
   const watched = await watchedAll(client, binding)
   const isSplitting = isSplittingCollections(cfg)
   const buckets: Bucket[] = []
+  const starts: Record<string, Start> = {}
   for (const desc of memberDescs(cfg)) {
     // SPLIT: the collection stops being a member and its children become members instead —
     // one bucket each, resolved exactly as a hand-added show member would be, so each one
@@ -305,6 +325,14 @@ export async function memberBuckets(
       watched,
       tok,
     )
+    // Only a start that names an episode is a floor for a show. Any other would replace the
+    // channel's own `starts` entry with one that skips nothing.
+    if (
+      !desc.collection &&
+      res?.ratingKey &&
+      desc.start?.episode != null
+    )
+      starts[String(res.ratingKey)] = desc.start
     if (!res?.items.length) continue
     buckets.push({
       show: res.title,
@@ -318,27 +346,7 @@ export async function memberBuckets(
       weight: res.weight,
     })
   }
-  return buckets
-}
-
-/**
- * The channel's `starts` map with each show member's own start on top.
- *
- * A member that has played to its end contributes no bucket, so the dedupe below cannot see it
- * and the rule pool offers the same show again. Without the member's floor that is every
- * unwatched episode BEFORE the start, which is what the start was set to skip.
- */
-function startsWithMembers(
-  cfg: RotationCfg,
-): RotationCfg["starts"] {
-  const own = memberDescs(cfg).flatMap((desc) =>
-    desc.ratingKey && desc.start
-      ? [[desc.ratingKey, desc.start] as const]
-      : [],
-  )
-  return own.length
-    ? { ...cfg.starts, ...Object.fromEntries(own) }
-    : cfg.starts
+  return { buckets, starts }
 }
 
 // A rotation channel's pool: the dynamic rule PLUS its explicit `members:` (additive includes —
@@ -350,14 +358,22 @@ export async function channelBuckets(
   binding: EngineBinding,
   rng: Rng | null = null,
 ): Promise<Bucket[]> {
+  if (!cfg.members?.length)
+    return unwatchedBuckets(client, cfg, binding, rng)
+  const { buckets: members, starts } = await resolveMembers(
+    client,
+    cfg,
+    binding,
+  )
+  // A member that has played to its end contributes no bucket, so the dedupe below cannot see it
+  // and the rule pool offers the same show again. Without the member's own start as the floor,
+  // that is every unwatched episode BEFORE it, which is what the start was set to skip.
   const rule = await unwatchedBuckets(
     client,
-    { ...cfg, starts: startsWithMembers(cfg) },
+    { ...cfg, starts: { ...cfg.starts, ...starts } },
     binding,
     rng,
   )
-  if (!cfg.members?.length) return rule
-  const members = await memberBuckets(client, cfg, binding)
   const seen = new Set(
     members.map((member) => String(member.ratingKey)),
   )
