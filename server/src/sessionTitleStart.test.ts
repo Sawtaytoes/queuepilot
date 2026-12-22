@@ -222,7 +222,13 @@ test("a refused request does not stop a start on its way", async () => {
   await vi.waitFor(() => {
     expect(ctl.lineups).toHaveLength(1)
   })
+  const told = ctl.states.length
   await startSession({ rating_key: "5" })
+  await startSession({
+    ...title,
+    target: { ...tvTwo, mode: "cast" },
+  })
+  expect(ctl.states).toHaveLength(told)
   release()
   expect(await first).toMatchObject({ ok: true })
 })
@@ -258,7 +264,12 @@ test("a title never starts on a Cast player, named or by default", async () => {
   expect(ctl.plexOpened).toBe(0)
   expect(ctl.handoffs).toEqual([])
   expect(SESSION.set).toBe("earlier")
-  expect(ctl.states.at(-1)?.error).toMatch(/Cast player/)
+  // One message for each, and neither title was read.
+  expect(ctl.lineups).toEqual([])
+  expect(ctl.states.map(({ error }) => error)).toEqual([
+    expect.stringMatching(/Cast player/),
+    expect.stringMatching(/Cast player/),
+  ])
 })
 
 test("a failed push reports its error and claims no player", async () => {

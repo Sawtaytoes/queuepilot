@@ -375,16 +375,6 @@ async function startOneTitle(
   isSuperseded: () => boolean,
   beginPlaybackChange: BeginPlaybackChange,
 ): Promise<SessionResult> {
-  // The Cast sidecar plays a start without a queue with the server owner's token, and nothing
-  // checks the account after a cast.
-  if ((device?.mode || PLAYBACK_MODE) !== "client") {
-    _publishState({
-      error:
-        "One title can only start in the Plex app, not on a Cast player, so nothing was started.",
-      ...SESSION.asDict(),
-    })
-    return { error: "title" }
-  }
   // Read before Plex comes forward: a title that cannot play leaves the screen alone.
   const lineup = await titleLineup(ratingKey, profile)
   if (isSuperseded()) return { cancelled: true }
@@ -1175,6 +1165,29 @@ export async function advanceSession(): Promise<SessionResult> {
   return result
 }
 
+/** Why a start is turned away before it replaces anything, or `null` when it may go on. */
+function startRefusal(
+  title: ReturnType<typeof titleRequest>,
+  setId: string | null,
+  device: Device | null,
+): { code: string; message: string } | null {
+  if (!title)
+    return setId
+      ? null
+      : { code: "no queue named", message: NO_QUEUE_NAMED }
+  if ("error" in title)
+    return { code: "title", message: title.error }
+  // The Cast sidecar plays a start without a queue with the server owner's token, and nothing
+  // checks the account after a cast.
+  if ((device?.mode || PLAYBACK_MODE) !== "client")
+    return {
+      code: "title",
+      message:
+        "One title can only start in the Plex app, not on a Cast player, so nothing was started.",
+    }
+  return null
+}
+
 /** Resolve wire IDs before any device action, including the initial Plex launch. */
 export function startSession(
   payload: SessionStartPayload = {},
@@ -1195,15 +1208,7 @@ export function startSession(
   // replaces nothing, so whatever is playing or on its way stays.
   const title = titleRequest(payload)
   const setId = title ? null : namedSet(payload.set)
-  const refusal =
-    title && "error" in title
-      ? { code: "title", message: title.error }
-      : !title && !setId
-        ? {
-            code: "no queue named",
-            message: NO_QUEUE_NAMED,
-          }
-        : null
+  const refusal = startRefusal(title, setId, device)
   if (refusal) {
     console.log(
       `[session] start refused: ${refusal.message}`,

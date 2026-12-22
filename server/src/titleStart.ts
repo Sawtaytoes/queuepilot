@@ -127,9 +127,10 @@ export async function titleLineup(
     }
   // Only the owner plays with the server's own token. Anybody else who got none is refused:
   // `null` here would read, and play, as the owner. Asked by the admin flag and not by a missing
-  // uuid, which is also what an incomplete plex.tv row has.
+  // uuid, which is also what an incomplete plex.tv row has. A row without an account id is
+  // refused too, because the check after play compares that id.
   const token = await accountToken(user.uuid)
-  if (!user.admin && !token)
+  if (!user.admin && (!token || !user.id))
     return {
       error: `Plex did not give access to the '${profileTitle}' profile, so nothing was started.`,
     }

@@ -1867,7 +1867,17 @@ async function playRatingKeysOnDevice(
     return result
   }
 
-  const tok = await playToken(setName, userUuid)
+  // A queue has a default account behind it. A start without one has only the account it names,
+  // so a lost token stops it: `playToken()` would go on with the server owner's.
+  const tok =
+    userUuid && !setName
+      ? await accountToken(userUuid)
+      : await playToken(setName, userUuid)
+  if (!tok) {
+    result.error =
+      "Plex did not give access to that profile, so nothing was started."
+    return result
+  }
   const isModernPlayback =
     await adb.usesModernPlayback(device)
   const client = await findClient(device)

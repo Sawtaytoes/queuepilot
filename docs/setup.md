@@ -299,7 +299,8 @@ A start can name one Plex title in place of a queue:
 {"rating_key":"4821","profile":"Older Kids","target":"tv-two","via":"ha"}
 ```
 
-`rating_key` is the title's Plex rating key, which `GET /api/search?scope=all&q=<words>` returns.
+`rating_key` is the title's Plex rating key, which
+`GET /api/search?scope=all&q=<words>&profile=<profile>` returns for the titles that profile can see.
 `profile` is the Plex Home profile it plays as, and it is required. Leave out `set` and `only`. The
 title plays in Plex, which switches to that profile first. A movie or an episode resumes where the
 profile stopped. A show starts at the profile's first unwatched episode and plays up to 20 in order.

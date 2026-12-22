@@ -21,7 +21,8 @@
 4. **The title is read before Plex comes forward, and with that profile's own token.** A title the
    profile cannot see is refused, and the screen does not change. When Plex does not recognize the
    profile, or gives it no token, the start is refused too. It never continues with the server
-   owner's token, because that would reach past a managed account's library limits.
+   owner's token, because that would reach past a managed account's library limits. The push asks
+   for the token again and stops when it is gone.
 5. **What plays:**
    - a movie or an episode, from where the profile stopped;
    - a show, from the profile's first unwatched episode, or from the beginning when all are
@@ -34,7 +35,8 @@
    completion watcher has no queue to reconcile. Plex records what was watched, as for any play.
 7. **It always plays in the Plex app.** QueuePilot TV starts a queue, and a title belongs to none. A
    Cast player is refused: the Cast sidecar plays a start without a queue with the server owner's
-   token, and nothing checks the account after a cast.
+   token, and nothing checks the account after a cast. This is refused before the previous start is
+   cancelled too.
 
 ## Context
 
@@ -54,11 +56,12 @@ for queues, with the wake, the foreground check, the profile gate, the retry, an
 
 ## Known limit
 
-`accountToken()` remembers a failed token request until the server restarts. After such a failure,
-title starts for that managed profile are refused until then.
+`accountToken()` remembers a failed token request for one minute. After such a failure, title starts
+for that managed profile are refused until then.
 
 ## Evidence
 
 - `server/src/titleStart.ts` and `startOneTitle()` in `server/src/session.ts`.
-- `server/src/titleStart.test.ts`, `server/src/sessionTitleStart.test.ts`, and the title cases in
+- `server/src/titleStart.test.ts`, `server/src/sessionTitleStart.test.ts`,
+  `server/src/playbackAccountToken.test.ts`, and the title cases in
   `e2e/nfc-wire-contract-test.ts`, which run on a real broker.

@@ -7,7 +7,7 @@ const ctl = vi.hoisted(() => ({
     string,
     {
       name: string
-      id: number
+      id: number | null
       uuid: string | null
       // eslint-disable-next-line @typescript-eslint/naming-convention -- a field of the app's HTTP JSON
       admin: boolean
@@ -283,13 +283,30 @@ test("a profile with no token, or an unknown one, is refused before Plex is read
   expect(
     await titleLineup("5", "Older Kids"),
   ).toHaveProperty("error")
-  // Linus is a row that plex.tv sent without an id.
+  // Linus is a row that plex.tv sent without a uuid.
   for (const profile of ["Grace", "Linus"])
     expect(await titleLineup("5", profile)).toHaveProperty(
       "error",
     )
   expect(ctl.reads).toEqual([])
 })
+
+// The check after play compares the account id, so without one a wrong account plays on.
+test.each([null, Number.NaN])(
+  "a managed profile with the account id %s is refused",
+  async (id) => {
+    ctl.users["Older Kids"] = {
+      name: "Older Kids",
+      id,
+      uuid: "kid-uuid",
+      admin: false,
+    }
+    expect(
+      await titleLineup("5", "Older Kids"),
+    ).toHaveProperty("error")
+    expect(ctl.reads).toEqual([])
+  },
+)
 
 test("a title the profile cannot see is told apart from Plex not answering", async () => {
   const unseen = {
