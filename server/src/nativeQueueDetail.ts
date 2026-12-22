@@ -26,11 +26,7 @@ import {
   NativeRequestError,
   type QueueAccess,
 } from "./nativeAccess.js"
-import {
-  firstWindow,
-  nextShownOrder,
-  rememberShownSeed,
-} from "./nativeLineup.js"
+import { firstWindow, lineupSeed } from "./nativeLineup.js"
 import * as queues from "./queues.js"
 import * as queueHistory from "./store/db/queueEntryHistory.js"
 import type { PlexClient, PlexPlayItem } from "./types.js"
@@ -781,28 +777,22 @@ export async function isExhaustedAfterStart(
 }
 
 /**
- * The full queue for a profile that `authorizeQueue` already accepted. With `deviceId`, the
- * lineup is drawn under a seed kept for that TV, so its next plain start draws the same one.
+ * The full queue for a profile that `authorizeQueue` already accepted. The lineup is drawn under
+ * the queue's lineup seed, so it is the lineup the guide row showed and a start plays.
  */
 export async function fullQueueFor(
   access: QueueAccess,
   title: string,
-  deviceId: string | null = null,
-  order: number = nextShownOrder(),
 ): Promise<FullQueue> {
   const { setId, cfg, binding, token } = access
-  const drawn = await drawWithSeed(
-    deviceId
-      ? rememberShownSeed(deviceId, setId, order)
-      : null,
-    () =>
-      access.selector.buckets({
-        setName: setId,
-        cfg,
-        binding,
-        token,
-        kind: wireKindForSet(cfg),
-      }),
+  const drawn = await drawWithSeed(lineupSeed(setId), () =>
+    access.selector.buckets({
+      setName: setId,
+      cfg,
+      binding,
+      token,
+      kind: wireKindForSet(cfg),
+    }),
   )
   // Tonight's lineup is what a start plays first.
   const lineup = firstWindow(

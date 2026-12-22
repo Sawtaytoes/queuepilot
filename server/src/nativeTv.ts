@@ -41,10 +41,10 @@ import {
 } from "./nativeHistory.js"
 import {
   firstWindow,
-  nextShownOrder,
+  lineupSeed,
+  retireLineupSeed,
   SESSION_MAX_ITEMS,
   sessionWindow,
-  shownSeed,
 } from "./nativeLineup.js"
 import {
   assertUnlocked,
@@ -705,13 +705,12 @@ async function planForQueue(
           rewatchKey(setId, device?.deviceId ?? ""),
         ) ??
         null)
-  // A first start draws under the seed this TV's full queue showed, if one is fresh, so it
-  // plays what the page showed when nothing has changed since: Continue plays Up next, and a
-  // start from a chosen item plays the window and the rest of the lineup the row showed
-  // (nativeLineup.ts). A refill draws afresh.
-  const seed = previous
-    ? null
-    : shownSeed(device?.deviceId, setId)
+  // A first start draws under the queue's lineup seed, the one its guide row and full queue
+  // drew under, so it plays what they showed when nothing has changed since: Continue plays Up
+  // next, and a start from a chosen item plays the window and the rest of the lineup the row
+  // showed (nativeLineup.ts). The seed is retired when the sitting starts playing. A refill
+  // draws afresh.
+  const seed = previous ? null : lineupSeed(setId)
   const draw = (lastMovieRk: string | null) =>
     drawWithSeed(seed, () =>
       selector.buckets({
@@ -1115,6 +1114,10 @@ export async function nativeEvent(
       }
       await nativeTimeline(access, query)
       if (event.state === "playing") {
+        // The queue's shown lineup has started playing, so the next guide row, full queue, and
+        // start draw a new order. Retired at the sitting's first "playing" only: backing out of
+        // a start before anything plays keeps the lineup the TV showed.
+        if (!plan.started) retireLineupSeed(plan.setId)
         plan.started = true
         const entryKey = item.queueEntryKey
         const recorded = plan.recordedLeads ?? []
@@ -1383,8 +1386,6 @@ export async function nativeFullQueue(
   setId: string,
   caller: NativeCaller | string,
 ): Promise<FullQueue> {
-  // Taken before any await, so the request the TV made last keeps its seed.
-  const order = nextShownOrder()
   const device = await nativeDevice(caller)
   const access = await authorizeQueue(setId, device)
   // A due seasonal reset runs here, as at a start, so Up next shows what Continue plays. It is
@@ -1392,12 +1393,7 @@ export async function nativeFullQueue(
   if (access.cfg.source === "queue")
     await watchedReset.applySeasonalReset(setId, access.cfg)
   const titles = await nativeQueueTitles()
-  return fullQueueFor(
-    access,
-    titles.get(setId) ?? setId,
-    device.deviceId,
-    order,
-  )
+  return fullQueueFor(access, titles.get(setId) ?? setId)
 }
 
 /**
@@ -1435,7 +1431,6 @@ export interface NativeGuideRow {
 async function guideRowOf(
   setId: string,
   device: NativeDevice,
-  order: number,
 ): Promise<Pick<NativeGuideRow, "guide" | "error">> {
   try {
     const access = await authorizeQueue(setId, device, {
@@ -1448,11 +1443,7 @@ async function guideRowOf(
         access.cfg,
       )
     return {
-      guide: await guideRowFor(
-        access,
-        device.deviceId || null,
-        order,
-      ),
+      guide: await guideRowFor(access),
       error: null,
     }
   } catch (error) {
@@ -1471,15 +1462,13 @@ async function guideRowOf(
  * order, that `nativeQueues` lists for those people (the server keeps the people rule), each
  * with the items a plain start plays first and how that sitting ends. Each queue is read as its
  * own profile, as a start reads it; one queue that fails gives that row an `error` and leaves
- * the others. Each draw keeps its seed for this TV (`nativeGuide.ts`), so Continue from a row
- * plays what the row showed.
+ * the others. Each draw runs under the queue's lineup seed (`nativeLineup.ts`), so Continue from
+ * a row plays what the row showed.
  */
 export async function nativeGuide(
   selected: readonly string[],
   caller: NativeCaller | string,
 ): Promise<NativeGuide> {
-  // Taken before any await, so the request the TV made last keeps its seeds.
-  const order = nextShownOrder()
   const device = await nativeDevice(caller)
   const catalog = await nativeQueues(selected)
   const queues = await mapLimit(
@@ -1487,7 +1476,7 @@ export async function nativeGuide(
     GUIDE_CONCURRENCY,
     async (queue): Promise<NativeGuideQueue> => ({
       ...queue,
-      ...(await guideRowOf(queue.id, device, order)),
+      ...(await guideRowOf(queue.id, device)),
     }),
   )
   return {
@@ -1501,18 +1490,16 @@ export async function nativeGuide(
  * `GET /api/native/guide/:setId`: one queue's guide row, the same `guide` and `error` the whole
  * guide gives that queue. The TV draws Home's queues from `GET /api/native/queues?people=`, then
  * asks for each row in screen order, so the first rows appear while later ones are still read.
- * The draw keeps its seed for this TV, as the whole guide's does.
+ * The draw runs under the queue's lineup seed, as the whole guide's does.
  */
 export async function nativeGuideRow(
   setId: string,
   caller: NativeCaller | string,
 ): Promise<NativeGuideRow> {
-  // Taken before any await, so the request the TV made last keeps its seed.
-  const order = nextShownOrder()
   const device = await nativeDevice(caller)
   return {
     id: setId,
-    ...(await guideRowOf(setId, device, order)),
+    ...(await guideRowOf(setId, device)),
   }
 }
 

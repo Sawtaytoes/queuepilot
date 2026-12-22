@@ -333,10 +333,7 @@ vi.mock("./queueItemAdd.js", () => ({
 
 import { drawRandom } from "./drawRandom.js"
 import { profileKey } from "./nativeAccess.js"
-import {
-  clearShownSeeds,
-  SHOWN_LINEUP_MS,
-} from "./nativeLineup.js"
+import { clearLineupSeeds } from "./nativeLineup.js"
 import { LOCKOUT_MS, resetLockState } from "./nativeLock.js"
 import { layoutFor } from "./nativeQueueDetail.js"
 import {
@@ -1067,7 +1064,7 @@ describe("native TV full queue, item start, and watched marks", () => {
     fixture.routing = originalRouting
     fixture.entries = []
     fixture.ledger = new Map()
-    clearShownSeeds()
+    clearLineupSeeds()
   })
 
   test("lists every item with its state, the next item, and where the lineup ends", async () => {
@@ -1293,25 +1290,28 @@ describe("native TV full queue, item start, and watched marks", () => {
     expect(draws[1]).toBe(draws[0])
   })
 
-  test("another TV and a late start draw without the seed", async () => {
-    const random = vi
-      .spyOn(Math, "random")
-      .mockReturnValue(0.75)
-    const realNow = Date.now()
+  test("every TV draws the queue's one lineup, at any later time, until it plays", async () => {
+    const draws = drawnLineup()
+    await nativeFullQueue("watch", tvA)
+    await nativeFullQueue("watch", tvB)
+    expect(draws[1]).toBe(draws[0])
+    // No clock: an hour later, the page still shows the same lineup.
     const now = vi
       .spyOn(Date, "now")
-      .mockReturnValue(realNow)
+      .mockReturnValue(Date.now() + 60 * 60 * 1000)
     try {
-      const draws = drawnLineup()
+      const plan = await createNativePlan("watch", tvB)
+      expect(draws[2]).toBe(draws[0])
+      // Backing out before anything plays keeps the lineup.
       await nativeFullQueue("watch", tvA)
-      await createNativePlan("watch", tvB)
-      expect(draws[1]).toBe(0.75)
-      now.mockReturnValue(realNow + SHOWN_LINEUP_MS)
+      expect(draws[3]).toBe(draws[0])
+      // The sitting plays: the next read draws a new order.
+      await nativeEvent(plan.id, plan.sessionKey, event())
+      await nativeFullQueue("watch", tvA)
+      expect(draws[4]).not.toBe(draws[0])
       await createNativePlan("watch", tvA)
-      expect(draws[2]).toBe(0.75)
-      expect(draws[0]).not.toBe(0.75)
+      expect(draws[5]).toBe(draws[4])
     } finally {
-      random.mockRestore()
       now.mockRestore()
     }
   })
@@ -3136,7 +3136,7 @@ describe("native TV guide: each queue's sitting in one call", () => {
     fixture.ledger = new Map()
     fixture.metadata = {}
     fixture.duringAuthorization = null
-    clearShownSeeds()
+    clearLineupSeeds()
   })
 
   test("a Playback Length 1 movie queue stops after its one movie, with its year and art", async () => {
@@ -3783,14 +3783,17 @@ describe("native TV guide: each queue's sitting in one call", () => {
     const shown = defined(
       (await nativeGuideRow("anime", tvA)).guide,
     ).items.map((item) => item.ratingKey)
-    const plan = await createNativePlan("anime", tvA)
+    // Opening the queue's page draws the row's lineup, not a new one.
+    await nativeFullQueue("anime", tvA)
     expect(draws[1]).toBe(draws[0])
+    const plan = await createNativePlan("anime", tvA)
+    expect(draws[2]).toBe(draws[0])
     expect(
       plan.items.map((item) => item.ratingKey),
     ).toEqual(shown)
   })
 
-  test("a row read later keeps its seed over an older row still being read", async () => {
+  test("a row read before and after another row draws the same lineup", async () => {
     useQueue("anime", {
       source: "queue",
       add_as: "random",
@@ -3827,9 +3830,9 @@ describe("native TV guide: each queue's sitting in one call", () => {
     release()
     await older
     fixture.duringAuthorization = null
-    // The newer row drew first; the older one drew after it, under its own seed.
+    // Both rows drew under the queue's one seed, whichever finished first.
     expect(draws).toHaveLength(2)
-    expect(draws[1]).not.toBe(draws[0])
+    expect(draws[1]).toBe(draws[0])
     await createNativePlan("anime", tvA)
     expect(draws.at(-1)).toBe(draws[0])
     expect(newer.error).toBeNull()
