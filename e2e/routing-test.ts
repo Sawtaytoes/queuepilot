@@ -256,7 +256,8 @@ ok(
 // queue passes every people filter (decision
 // `2026-08-25-a-queue-nobody-is-filed-on-is-never-filtered-out`), so each one gets an audience
 // here. The count beside "Anyone" says that the queues are loaded: with none drawn yet, "no
-// shelf is visible" is true of any page.
+// shelf is visible" is true of any page. A shelf that names its person says that the audiences
+// are loaded too: they come after the queues, and until then every shelf shows.
 const { sets: everyQueue } = (await (
   await fetch(`${BASE}/api/sets`)
 ).json()) as { sets: { id: string }[] }
@@ -267,15 +268,24 @@ const showsShelves = (person: string, count: number) =>
     })
     .then(() =>
       page.waitForFunction(
-        ([loaded, visible]) =>
-          Number(
-            document.querySelector(
-              "#peoplechips a .filtercount",
-            )?.textContent,
-          ) === loaded &&
-          [...document.querySelectorAll(".shelf")].filter(
+        ([loaded, shown]) => {
+          const visible = [
+            ...document.querySelectorAll(".shelf"),
+          ].filter(
             (shelf) => shelf.getClientRects().length > 0,
-          ).length === visible,
+          )
+          return (
+            Number(
+              document.querySelector(
+                "#peoplechips a .filtercount",
+              )?.textContent,
+            ) === loaded &&
+            visible.length === shown &&
+            visible.every((shelf) =>
+              shelf.querySelector(".qperson"),
+            )
+          )
+        },
         [anyoneCount, count] as const,
         { timeout: 10000 },
       ),
