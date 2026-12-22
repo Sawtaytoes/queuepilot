@@ -203,9 +203,6 @@ export function ChannelsView({
                 openPlayMenu({
                   anchor:
                     event.currentTarget.getBoundingClientRect(),
-                  behavior: isMovies
-                    ? "rewatch"
-                    : undefined,
                   profile: currentProfile || undefined,
                   setId: channel.id,
                 })

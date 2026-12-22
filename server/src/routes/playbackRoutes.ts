@@ -11,8 +11,9 @@ import * as devices from "../devices.js"
 import * as enginePreview from "../engine/preview.js"
 import * as engineRouting from "../engine/routing.js"
 import { errMessage } from "../errors.js"
-import { isAutoRewatch, wireKindForSet } from "../kind.js"
+import { wireKindForSet } from "../kind.js"
 import * as mqttc from "../mqttc.js"
+import { NO_QUEUE_NAMED, namedSet } from "../namedSet.js"
 import { hideNativeSitting } from "../nativeNowPlaying.js"
 import * as playback from "../playback.js"
 import * as providerBlocks from "../providers/blocks.js"
@@ -58,19 +59,14 @@ export function playbackRoutes(): Hono {
     return context.json({ devices: mqttc.devices() })
   })
 
-  // Start a queue/channel on a device. Body: {set, kind?, target?, behavior?}.
+  // Start a queue/channel on a device. Body: {set, target?, profile?, only?}.
   // Product kind on the wire is picks|rules (decision 2026-08-23-kind-is-picks-or-rules).
-  // set='auto' still lets the Shield's signed-in profile pick the tier; which Rules
-  // channel (shows vs Movies rewatch) is chosen by `behavior: rewatch` (legacy
-  // kind='movie' still accepted for one release).
   app.post("/play", async (context) => {
     const {
       set: setId,
-      kind: kindReq,
       target,
       profile,
       only,
-      behavior,
     } = await readBody(context)
     const tgt = target ? String(target) : undefined
     if (tgt && !devices.known(tgt))
@@ -79,40 +75,15 @@ export function playbackRoutes(): Hono {
         400,
       )
     // PR 4: an explicit profile names the binding on a profiles[] function channel (the
-    // Play-landing profile selector); the auto path keeps letting the Shield decide.
+    // Play-landing profile selector).
     const prof = profile ? String(profile) : undefined
     // The grid's per-tile ▶: play ONE entry of a curated set. Only a curated set has entries
     // to name, so asking for one on a rotation channel is a request error rather than a
     // silently-ignored field — a rotation's pool is a rule, and nothing in it has a key.
     const entryKey = only ? String(only) : undefined
     try {
-      if (setId === "auto") {
-        if (entryKey)
-          return context.json(
-            {
-              error:
-                'set "auto" cannot play a single entry',
-            },
-            400,
-          )
-        const autoBehavior = isAutoRewatch({
-          kind: kindReq,
-          behavior,
-        })
-          ? "rewatch"
-          : undefined
-        // kind is always rules for auto (both targets are rule-built channels).
-        return context.json({
-          sent: mqttc.play(
-            "auto",
-            "rules",
-            tgt,
-            undefined,
-            undefined,
-            autoBehavior,
-          ),
-        })
-      }
+      if (!namedSet(setId))
+        return context.json({ error: NO_QUEUE_NAMED }, 400)
       const set = await sets.getSet(String(setId || ""))
       if (!set)
         return context.json({ error: "unknown set" }, 400)

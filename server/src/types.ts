@@ -534,8 +534,8 @@ export interface RotationSet extends SetRegistryCommon {
   /** ALWAYS >= 1 entry: synthesized from the legacy top-level fields when `profiles:` is
    * absent, which is why `has_explicit_profiles` exists to tell the two apart. */
   profiles: Binding[]
-  /** True only when the FILE carried a real `profiles:` array. The `set:"auto"` router and
-   * the web editor branch on this — a synthesized single binding must not qualify. */
+  /** True only when the FILE carried a real `profiles:` array. The web editor
+   * branches on this — a synthesized single binding must not qualify. */
   has_explicit_profiles: boolean
   /** UI-seed hint only (a binding's `plex_user`); the engine ignores it. */
   default_profile: string | null
@@ -2096,13 +2096,6 @@ export interface SessionStartPayload {
    * sends it; it only ever arrives from the UI, via `mqttc.play()`'s 5th argument.
    */
   only?: string
-  /**
-   * Auto-routing hint when `set` is `auto`: `rewatch` picks the Movies Rules channel.
-   * Product kind alone is `rules` for both shows and Movies auto buttons.
-   */
-  behavior?: string
-  /** Alias some callers may send; treated like `behavior` for auto rewatch detection. */
-  mode?: string
 }
 
 // --- SSE --------------------------------------------------------------------- //

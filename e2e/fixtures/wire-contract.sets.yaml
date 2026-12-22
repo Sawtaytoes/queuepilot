@@ -179,9 +179,8 @@ sets:
     sections: [5, 11]
     requires_profile: Younger Kids
 
-  # ---- The four RULES pools. `younger` and `older` are the `set: "auto"` fallbacks that
-  # PROFILE_SET_MAP names; both carry `superseded_by`, which is what keeps `channelFor` from
-  # routing an auto scan to them directly.
+  # ---- The four RULES pools. `younger` and `older` carry `superseded_by`: a card can still
+  # name them.
   - id: younger
     label: Younger Kids
     kind: rules
@@ -213,8 +212,7 @@ sets:
     audio_language: null
     superseded_by: shorts,movies
 
-  # ---- The two function channels a `set: "auto"` scan actually routes to. `shorts` is
-  # progress and `movies` is rewatch, which is the pair `channelFor` tells apart.
+  # ---- The two function channels. `shorts` is progress and `movies` is rewatch.
   - id: shorts
     label: Shorts
     kind: rules

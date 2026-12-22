@@ -104,7 +104,6 @@ vi.mock("./engine/routing.js", () => ({
       : { sets: { holiday: { ...ctl.holiday } } }
   },
   bindingFor: () => ({}),
-  channelFor: () => null,
 }))
 vi.mock("./adb.js", () => ({
   TV_APP_PACKAGE: "dev.queuepilot.player.prototype",
@@ -278,7 +277,6 @@ test("a card for a queue QueuePilot TV plays starts there, and never opens Plex"
     {
       setName: "holiday",
       cfg: expect.objectContaining({ id: "holiday" }),
-      isAuto: false,
       only: null,
       cardProfile: "Older Kids",
       target: null,
@@ -435,18 +433,24 @@ test("a start routed to Plex reads the queue again after Plex comes forward", as
   expect(ctl.buckets).toBe(0)
 })
 
-// The paths that read the Plex server's log are as they were: Plex opens, then the watch starts.
-test("set auto opens Plex before it reads the profile from the Plex log", async () => {
-  expect(await startSession({ set: "auto" })).toEqual({
-    error: "no profile",
-  })
-  expect(ctl.steps).toEqual([
-    "open Plex",
-    "watch the Plex log",
-  ])
-  expect(ctl.requests).toEqual([])
-})
+test.each([["auto"], [""], [undefined]])(
+  "a start that names no queue (%s) touches no player and leaves the sitting alone",
+  async (set) => {
+    const sittingId = SESSION.sittingId
+    SESSION.set = "already-playing"
+    expect(await startSession({ set })).toEqual({
+      error: "no queue named",
+    })
+    expect(ctl.steps).toEqual([])
+    expect(ctl.requests).toEqual([])
+    expect(ctl.starts).toEqual([])
+    expect(SESSION.set).toBe("already-playing")
+    expect(SESSION.sittingId).toBe(sittingId)
+    expect(SESSION.isPreparing).toBe(false)
+  },
+)
 
+// The path that reads the Plex server's log is as it was: Plex opens, then the watch starts.
 test("the log-based profile gate (PLAYBACK_FSM off) opens Plex before it watches", async () => {
   ctl.isFsm = false
   ctl.route = { app: "plex", reason: "no remote start" }

@@ -40,8 +40,8 @@ const bool = (
 // Generic in the FALLBACK's type, not in the parsed value's: `JSON.parse` returns `any`, and
 // the override is asserted to the default's shape. That assertion is unchecked on purpose —
 // validating it would mean rejecting a malformed override at boot, which is exactly the
-// crash this function exists to avoid. The consumers of the two JSON knobs
-// (PROFILE_SET_MAP, ADB_PROFILE_ORDER) already tolerate junk values.
+// crash this function exists to avoid. The consumer of the one JSON knob
+// (ADB_PROFILE_ORDER) already tolerates junk values.
 const json = <T>(name: string, fallback: T): T => {
   const value = process.env[name]
   if (value == null || value.trim() === "") return fallback
@@ -220,9 +220,8 @@ export const RESUME_PUSH_TRIGGER = bool(
   true,
 )
 
-// --- profile-driven set selection (set="auto") -------------------------------- //
-// The signed-in Plex Home profile on the Shield decides the tier; cards carry only the KIND
-// (cartoons/movie). Detection tails the PMS DEBUG log (profiles.py → profiles.js), so the log
+// --- the profile gate's log signal -------------------------------------------- //
+// Which Plex Home profile the Shield acts as, for a queue that requires one. Detection tails the PMS DEBUG log (profiles.py → profiles.js), so the log
 // volume must be mounted read-only at PMS_LOG_PATH's parent.
 export const PMS_LOG_PATH = str(
   "PMS_LOG_PATH",
@@ -252,15 +251,6 @@ export const PROFILE_OBSERVATION_TTL_SECONDS = float(
   "PROFILE_OBSERVATION_TTL_SECONDS",
   600,
 )
-// Plex Home profile title -> set name. Titles must match plex.tv exactly.
-export const PROFILE_SET_MAP = json<Record<string, string>>(
-  "PROFILE_SET_MAP",
-  {
-    "Younger Kids": "younger",
-    "Older Kids": "older",
-  },
-)
-
 // --- ADB profile switching (adb.py → adb.js) ---------------------------------- //
 // Closes the loop on a profile gate: instead of only waiting for a human to pick the profile
 // on screen, drive the Shield's picker with D-pad events. OFF by default — it injects key

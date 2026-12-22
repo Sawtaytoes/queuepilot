@@ -107,7 +107,6 @@ const STUB_SRC = {
       if (match) return seen === match ? seen : null;
       return seen;
     }
-    export function setForProfile() { return null; }
   `,
   "./adb.js": `
     import { SESSION_CTL } from '${new URL("./session-harness.mjs", import.meta.url).href}';

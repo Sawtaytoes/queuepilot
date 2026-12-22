@@ -146,7 +146,7 @@ test("rejects unknown explicit start and control targets without changing a play
   expect(
     (
       await request("/play", {
-        set: "auto",
+        set: "original-queue",
         target: "missing",
       })
     ).status,
@@ -154,6 +154,18 @@ test("rejects unknown explicit start and control targets without changing a play
   expect(playback.transport).not.toHaveBeenCalled()
   expect(mqttc.play).not.toHaveBeenCalled()
 })
+
+test.each([["auto"], [""], [undefined]])(
+  "refuses a play that names no queue (%s) and publishes nothing",
+  async (set) => {
+    const response = await request("/play", { set })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining("names no queue"),
+    })
+    expect(mqttc.play).not.toHaveBeenCalled()
+  },
+)
 
 test("Stop and Power Off stop a start still on its way to QueuePilot TV; Pause does not", async () => {
   await request("/control", { action: "pause" })

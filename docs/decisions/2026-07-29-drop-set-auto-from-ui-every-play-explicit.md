@@ -6,7 +6,8 @@
 - **Supersedes:** the UI surface of the `set:"auto"` path from
   [2026-07-16-plex-kids-profile-driven-cards](2026-07-16-plex-kids-profile-driven-cards.md)
   (the backend auto path is unchanged)
-- **Superseded by:** —
+- **Superseded by:** [2026-12-22](2026-12-22-a-start-names-its-queue-and-set-auto-is-refused.md)
+  *(only the clause that kept the server's auto path)*
 
 ## Decision
 

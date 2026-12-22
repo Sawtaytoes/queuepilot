@@ -28,7 +28,7 @@ sets:
     kind: anime
     source: queue
     sections: [11]
-  # Rule-based kid channels (cards send set:"auto"; the signed-in profile picks the tier).
+  # Rule-based kid channels, one per tier.
   # Both carry a full account binding so the Configure form + preview render realistically.
   - id: younger
     label: Younger Kids

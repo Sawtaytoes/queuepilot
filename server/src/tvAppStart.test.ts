@@ -198,7 +198,6 @@ const request = (
 ): Parameters<typeof queueRefusal>[0] => ({
   setName: "holiday",
   cfg: gated,
-  isAuto: false,
   only: null,
   cardProfile: null,
   target: null,
@@ -234,7 +233,6 @@ describe("which starts QueuePilot TV can take", () => {
     ).toBeNull()
   })
   test.each([
-    ["set auto", { isAuto: true }],
     ["a single-entry start", { only: "rk:1" }],
     ["a non-Plex queue", { cfg: kavita }],
     [
@@ -482,7 +480,7 @@ describe("routeStart asks the Shield, then the native API", () => {
   })
   test("a refused request never asks the Shield", async () => {
     expect(
-      (await routeStart(request({ isAuto: true }))).app,
+      (await routeStart(request({ only: "rk:1" }))).app,
     ).toBe("plex")
     expect(ctl.calls).toEqual([])
   })

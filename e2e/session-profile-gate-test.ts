@@ -6,8 +6,8 @@
 // (e2e/stubs/session-harness.mjs), then asserts on what got published.
 //
 // Node port of the retired e2e/profile-gate-test.py (deleted with queue_builder/ on
-// 2026-08-12). Same seven scenarios; the log-tail half of that test lives on in
-// e2e/profile-gate-test.ts (waitForProfile / setForProfile against a synthetic PMS log).
+// 2026-08-12). Its scenarios; the log-tail half of that test lives on in
+// e2e/profile-gate-test.ts (waitForProfile against a synthetic PMS log).
 //
 // Run:  server/node_modules/.bin/tsx e2e/session-profile-gate-test.ts   (from the repo root; non-zero on failure)
 process.env.PLAYBACK_FSM = "false" // the in-session gate; the FSM's own gate is playback-fsm-test
@@ -49,7 +49,7 @@ const SESSION_CTL = RAW_SESSION_CTL as unknown as SessionCtl
 
 stubSessionDeps()
 
-// A rotation channel with explicit per-profile bindings (what makes set:"auto" route here),
+// A rotation channel with explicit per-profile bindings (one tier per profile),
 // and a reel queue that requires the 'Demo' profile. Both resolve against the synthetic corpus.
 const SETS = `sets:
   - id: shows_shorts
@@ -218,43 +218,28 @@ check(
 )
 check("conflict does not play", !outcome.played)
 
-// 7. set=auto is unchanged: the first signed-in profile decides the tier.
-outcome = await run(
-  { set: "auto", kind: "cartoons" },
-  "Older",
-)
-check(
-  "auto still resolves the tier from the log",
-  outcome.played,
-  String(outcome.lastError),
-)
-
-// A secondary player can report its active profile without any new PMS log line.
-outcome = await run(
-  {
-    set: "auto",
-    kind: "cartoons",
-    target: {
-      id: "tv-two",
-      name: "TV Two",
-      machineIdentifier: "tv-two-player",
-      uri: "http://192.0.2.31:32500",
-      mode: "client",
-      default: false,
-    },
-  },
-  null,
-  "Older",
-)
-check(
-  "auto observes the selected player rather than the default",
-  outcome.played &&
-    SESSION_CTL.accountCalls[0] === "tv-two",
-)
-check(
-  "an active-session profile does not wait on an unrelated log",
-  SESSION_CTL.waitCalls.length === 0,
-)
+// 7. A start that names no queue is refused, whoever is signed in. `auto` used to pick a queue
+// from the profile, which nothing here can read while the player is idle.
+for (const set of ["auto", " auto ", "", undefined]) {
+  outcome = await run(
+    { set, kind: "cartoons" },
+    "Older",
+    "Older",
+  )
+  const label = JSON.stringify(set) ?? "no set"
+  check(`${label} never plays`, !outcome.played)
+  check(
+    `${label} says the start names no queue`,
+    Boolean(outcome.lastError?.includes("names no queue")),
+    String(outcome.lastError),
+  )
+  check(
+    `${label} reads no profile and waits for nobody`,
+    SESSION_CTL.waitCalls.length === 0 &&
+      SESSION_CTL.accountCalls.length === 0 &&
+      outcome.awaiting.length === 0,
+  )
+}
 
 console.log()
 if (FAILS.length) {

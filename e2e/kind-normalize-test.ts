@@ -21,7 +21,6 @@ const {
   isRandomOrder,
   wireKindForSet,
   kindForWrite,
-  isAutoRewatch,
 } = await import("../server/src/kind.js")
 const promote = await import("../server/src/promote.js")
 
@@ -135,14 +134,6 @@ assert.deepEqual(kindForWrite("movies", "queue"), {
 assert.deepEqual(kindForWrite("cartoons", "rotation"), {
   kind: "rules",
 })
-
-assert.equal(isAutoRewatch({ kind: "movie" }), true)
-assert.equal(
-  isAutoRewatch({ kind: "rules", behavior: "rewatch" }),
-  true,
-)
-assert.equal(isAutoRewatch({ kind: "rules" }), false)
-assert.equal(isAutoRewatch({ kind: "cartoons" }), false)
 
 assert.equal(
   await promote.canLeadOnce("s1", "e1", 3600_000),
