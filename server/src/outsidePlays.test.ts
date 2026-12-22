@@ -561,6 +561,63 @@ describe("counting plays made outside QueuePilot", () => {
     ).toEqual({ counted: 1 })
   })
 
+  test("a fresh count sees a play made since the last read, and the next draw does too", async () => {
+    const plays = [play("h1", "102", 3)]
+    const { provider, asked } = providerWith(plays, {
+      Shorts: ["101"],
+    })
+    const count = (isFresh = false) =>
+      countOutsidePlays("winter", cfg, {
+        now: NOW,
+        provider,
+        isFresh,
+      })
+    expect((await count()).counted).toBe(1)
+    plays.push(play("h2", "101", 4))
+    // A draw reuses the last read for a minute; the end of a play does not.
+    expect((await count()).counted).toBe(0)
+    expect((await count(true)).counted).toBe(2)
+    await count()
+    expect(asked).toHaveLength(2)
+  })
+
+  test("a fresh count does not settle for one that began before the play ended", async () => {
+    const plays: ProviderPlay[] = []
+    const { provider } = providerWith(plays)
+    const early = countOutsidePlays("winter", cfg, {
+      now: NOW,
+      provider,
+    })
+    const fresh = countOutsidePlays("winter", cfg, {
+      now: NOW,
+      provider,
+      isFresh: true,
+    })
+    expect((await early).counted).toBe(0)
+    plays.push(play("h1", "101", 4))
+    expect((await fresh).counted).toBe(1)
+  })
+
+  test("counts toward a collection that is written in the title", async () => {
+    store.entries = [
+      entry("title:Collection: Shorts", {
+        title: "Collection: Shorts",
+      }),
+    ]
+    const { provider } = providerWith(
+      [play("h1", "900", 3)],
+      { Shorts: ["900"] },
+    )
+    expect(
+      (
+        await countOutsidePlays("winter", cfg, {
+          now: NOW,
+          provider,
+        })
+      ).counted,
+    ).toBe(1)
+  })
+
   test("reads the collections again when the queue's libraries change", async () => {
     const { provider, readsOfCollections } = providerWith([
       play("h1", "888", 5),

@@ -31,6 +31,7 @@
 // it completed, and so is every play up to the moment somebody marks an item unwatched
 // (`queue_outside_play`), so "unwatched" sticks until somebody watches the item again.
 import * as cache from "./cache.js"
+import { describe } from "./engine/resolve.js"
 import { errMessage } from "./errors.js"
 import { historyPeriodStart } from "./historyPeriod.js"
 import {
@@ -103,8 +104,9 @@ export interface OutsidePlaysOutcome {
 
 /**
  * How long one provider history read is reused. The TV guide reads every queue, and a guide,
- * a full queue and a start can all arrive in the same minute; a play made in that minute is
- * counted on the next read after it.
+ * a full queue and a start can all arrive in the same minute; a play made in Plex in that
+ * minute is counted on the next read after it. The end of a play asks for a fresh read
+ * (`isFresh`), because that play is the one the queue's next draw depends on.
  */
 const PLAYS_TTL_MS = 60 * 1000
 
@@ -178,10 +180,15 @@ function playsFor(
   provider: Provider,
   profiles: readonly string[],
   sinceSec: number,
+  isFresh: boolean,
 ): Promise<OutsidePlaysResult> {
   const key = `${provider.id}|${[...profiles].sort().join("\u0000")}|${sinceSec}`
   const memo = _plays.get(key)
-  if (memo && Date.now() - memo.at < PLAYS_TTL_MS)
+  if (
+    memo &&
+    !isFresh &&
+    Date.now() - memo.at < PLAYS_TTL_MS
+  )
     return memo.value
   const read = provider.outsidePlays
   if (!read)
@@ -201,7 +208,8 @@ function playsFor(
     })
     .catch((error: unknown) => {
       // A failed read must not stick: the next read retries.
-      _plays.delete(key)
+      if (_plays.get(key)?.value === value)
+        _plays.delete(key)
       throw error
     })
   _plays.set(key, { at: Date.now(), value })
@@ -234,14 +242,10 @@ function countableEntries(
       effectiveWatchHistory(value, queueDefault) !== "queue"
     )
       continue
-    const ratingKey =
-      value.ratingKey != null &&
-      String(value.ratingKey).trim()
-        ? String(value.ratingKey).trim()
-        : null
-    const collection = value.collection
-      ? String(value.collection).trim()
-      : null
+    // The engine's own reading of the line, so a collection written in the title is one here.
+    const desc = describe(value)
+    const ratingKey = desc.ratingKey?.trim() || null
+    const collection = desc.collection || null
     if (!ratingKey && !collection) continue
     out.push({ key: entry.key, ratingKey, collection })
   }
@@ -268,6 +272,12 @@ function ownersOf(
   })
 }
 
+interface CountOptions {
+  now?: Date
+  provider?: Provider
+  isFresh?: boolean
+}
+
 /** The count each queue is running now, so two callers never both write it. */
 const running = new Map<
   string,
@@ -277,11 +287,14 @@ const running = new Map<
 /**
  * Count the named profiles' outside plays toward this queue's own history. Never throws: a
  * failure is logged and the queue plays as it would have without the setting.
+ *
+ * `isFresh` is for the end of a play: it reads the provider again, and it waits for a count
+ * that is already running and then counts again, because that one began before the play ended.
  */
 export function countOutsidePlays(
   setId: string,
   cfg: OutsidePlaysCfg | null | undefined,
-  opts: { now?: Date; provider?: Provider } = {},
+  opts: CountOptions = {},
 ): Promise<OutsidePlaysOutcome> {
   // The cheap guard first: a queue without the setting costs one array test and no read.
   const profiles = normalizeWatchHistoryProfiles(
@@ -290,15 +303,17 @@ export function countOutsidePlays(
   if (!cfg || !profiles.length)
     return Promise.resolve({ counted: 0, skipped: "off" })
   const before = running.get(setId)
-  if (before) return before
-  const run = countNow(setId, cfg, profiles, opts).catch(
-    (error: unknown) => {
-      console.log(
-        `[outside-plays] ${setId}: not counted (${errMessage(error)})`,
-      )
-      return { counted: 0, skipped: "failed" as const }
-    },
-  )
+  if (before && !opts.isFresh) return before
+  const run = (async () => {
+    // Never rejects: it is a run made here.
+    await before
+    return countNow(setId, cfg, profiles, opts)
+  })().catch((error: unknown) => {
+    console.log(
+      `[outside-plays] ${setId}: not counted (${errMessage(error)})`,
+    )
+    return { counted: 0, skipped: "failed" as const }
+  })
   running.set(setId, run)
   void run.finally(() => {
     if (running.get(setId) === run) running.delete(setId)
@@ -310,7 +325,7 @@ async function countNow(
   setId: string,
   cfg: OutsidePlaysCfg,
   profiles: readonly string[],
-  opts: { now?: Date; provider?: Provider },
+  opts: CountOptions,
 ): Promise<OutsidePlaysOutcome> {
   if (cfg.source !== "queue")
     return { counted: 0, skipped: "not-a-queue" }
@@ -357,6 +372,7 @@ async function countNow(
     provider,
     profiles,
     sinceSec,
+    opts.isFresh ?? false,
   )
   const members = plays.length
     ? await membersFor(provider, setId, cfg, entries)

@@ -66,7 +66,7 @@ watch_history_profiles: [ada, Grace, Linus]
   the count waits for it, because the reset would clear what it writes.
 - **It never writes to a provider.** One bounded history read per named account
   (`/status/sessions/history/all?accountID=<id>&viewedAt>=<period start>`), reused for 60
-  seconds, read with the admin token because only the admin can read another account's
+  seconds except when a play ends or a setting is saved, read with the admin token because only the admin can read another account's
   history.
 
 ## Context
@@ -98,8 +98,8 @@ The owner chose which profiles count; the private project notes hold that eviden
 
 - A household can now get both behaviours on one queue: last season's plays do not count, and
   this season's plays count wherever they happened.
-- A play made in the last minute can take up to 60 seconds to count, because the history read
-  is reused for that long.
+- A play made in Plex in the last minute can take up to 60 seconds to count, because the
+  history read is reused for that long. The end of a QueuePilot play reads it again.
 - A collection entry is matched on the collection's own members, read once per collection and
   reused for 60 seconds. A lookup per played item was rejected: the item may be gone from
   Plex, and an episode does not carry its show's collections.
