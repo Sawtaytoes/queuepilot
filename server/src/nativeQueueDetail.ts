@@ -596,7 +596,7 @@ export function shownSection(
 }
 
 /** The window the engine stamped on a lineup item, or null. */
-function sectionOfPlay(
+export function sectionOfPlay(
   item: PlexPlayItem,
 ): FullQueueItem["section"] {
   const { sectionStartMs = null, sectionEndMs = null } =

@@ -69,6 +69,24 @@ export interface OutsidePlaysCfg {
   season_end?: unknown
 }
 
+/**
+ * True when this queue counts the plays of `profile`, matched as `plex.profileUser` matches a
+ * stored name. Asked about the profile the queue PLAYS AS, it says that an item played to its
+ * end is completed for every home-server entry that owns it, not only for the one it played
+ * from: the play's own history row is counted like any other.
+ */
+export function isCountingProfile(
+  cfg: { watch_history_profiles?: unknown },
+  profile: { name: string; username?: string | null },
+): boolean {
+  return normalizeWatchHistoryProfiles(
+    cfg.watch_history_profiles,
+  ).some(
+    (name) =>
+      name === profile.name || name === profile.username,
+  )
+}
+
 export interface OutsidePlaysOutcome {
   /** Ledger completions written by this read. */
   counted: number

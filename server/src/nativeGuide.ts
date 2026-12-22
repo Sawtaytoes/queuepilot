@@ -35,7 +35,9 @@ import {
   itemKey,
   namedEntryOf,
   playItemFields,
+  sectionOfPlay,
 } from "./nativeQueueDetail.js"
+import { isCountingProfile } from "./outsidePlays.js"
 import type { PlexPlayItem } from "./types.js"
 import { normalizeWatchHistory } from "./watchHistory.js"
 
@@ -148,7 +150,8 @@ const entriesOf = (
  *   (`exhaustion.ts`), so a queue-owned item this sitting does not play comes back. A Plex
  *   history entry stays watched in Plex, so it does not. An entry that did not resolve is not
  *   done, so it holds the restart back. So does a queue-owned entry when its item plays from
- *   another entry, because its own ledger still owes it.
+ *   another entry, because its own ledger still owes it — unless the queue counts the plays of
+ *   the profile it plays as (`watch_history_profiles`), which completes the item for both.
  */
 async function hasMoreAfter(
   access: QueueAccess,
@@ -197,6 +200,17 @@ async function hasMoreAfter(
   // A queue-owned entry whose unwatched item plays from ANOTHER entry: its ledger still owes the
   // item after this sitting, so it is not done and no round starts.
   let isRestartHeld = false
+  // What this sitting completes for EVERY entry that owns it. Not an item that stops at a
+  // section end: Plex records no finished play for one.
+  const countedForAll = new Set(
+    isCountingProfile(cfg, access.profile)
+      ? lineup
+          .filter(
+            (item) => sectionOfPlay(item)?.endMs == null,
+          )
+          .map(itemKey)
+      : [],
+  )
   const playsFrom = new Set(
     lineup.map(
       (item) => `${namedEntryOf(item)}\n${itemKey(item)}`,
@@ -222,12 +236,19 @@ async function hasMoreAfter(
       isRestarting &&
       entry.watchHistory === "queue" &&
       entry.items.some((item) => !shown.has(itemKey(item)))
+    // The entries `outsidePlays.ts` can count toward.
+    const isCountable =
+      !desc.plexServer &&
+      Boolean(desc.ratingKey || desc.collection)
     isRestartHeld ||=
       entry.watchHistory === "queue" &&
       entry.items.some(
         (item) =>
           item.state !== "watched" &&
-          !playsFrom.has(`${desc.key}\n${itemKey(item)}`),
+          !playsFrom.has(`${desc.key}\n${itemKey(item)}`) &&
+          !(
+            isCountable && countedForAll.has(itemKey(item))
+          ),
       )
   }
   return isReplayedAfterRestart && !isRestartHeld

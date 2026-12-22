@@ -53,7 +53,11 @@ watch_history_profiles: [ada, Grace, Linus]
   that title later in the period still counts it. A completion the ledger already has is not
   restamped.
 - **A play counts toward every entry that owns it.** A film queued by itself and inside a
-  collection marks both.
+  collection marks both. So when the list names the profile the queue itself plays as, a full
+  play through QueuePilot completes the item for every home-server entry that owns it, and an
+  overlapping entry no longer holds a `restart_when_exhausted` round back. The TV guide's stop
+  reason follows that. This narrows items 5 and 8 of
+  [a lineup holds each playable item once](2026-12-21-a-lineup-holds-each-playable-item-once.md).
 - **Evaluated on a read, with no timer.** It runs where the seasonal reset runs — after the
   reset and before a session start, the QueuePilot TV start, its full queue, and a guide row
   draw — and inside `finished.reconcileQueue` before its resolution. A settings save that
