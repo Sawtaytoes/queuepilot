@@ -351,6 +351,21 @@ describe("the full queue's lineup marks", () => {
     }
   })
 
+  test("a start keeps another entry's replay of an episode this entry has watched", () => {
+    const started = spliceStart(
+      entry("show", [item("101", "watched"), item("102")]),
+      {
+        entryKey: "show",
+        ratingKey: "102",
+        mode: "continue",
+      },
+      [play("102", "show"), play("101", "shuffled")],
+    )
+    expect(started.map((value) => value.ratingKey)).toEqual(
+      ["102", "101"],
+    )
+  })
+
   test("a film without a length takes the one Plex's metadata read returned", () => {
     const full = assembleFullQueue(
       "watch",

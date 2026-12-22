@@ -3359,7 +3359,7 @@ describe("native TV guide: each queue's sitting in one call", () => {
     expect((await rowOf("anime")).sitting.end).toBe("more")
   })
 
-  test("a shadowed queue-owned entry still owes its item, so it holds a restart back", async () => {
+  test("a queue-owned entry still owes an item another entry plays, so it holds a restart back", async () => {
     useQueue("anime", {
       source: "queue",
       add_as: "random",
@@ -3392,6 +3392,36 @@ describe("native TV guide: each queue's sitting in one call", () => {
       shadowed: ["garden-collection"],
     })
     expect((await rowOf("anime")).sitting.end).toBe("queue")
+    // Partly covered: the Collection gives its own 204, and still owes 202.
+    fixture.provider.buckets.mockResolvedValue({
+      ...draw,
+      play: [
+        episode("202", 2),
+        {
+          ...episode("204", 4),
+          lineupEntryKey: "garden-collection",
+        },
+      ],
+      remaining: 2,
+      shadowed: [],
+    })
+    fixture.resolveMember.mockImplementation(
+      async (...args: unknown[]) => ({
+        type: "show",
+        title: "Signal Garden",
+        items:
+          (args[1] as { key?: string }).key ===
+          "garden-collection"
+            ? [
+                episode("201", 1),
+                episode("202", 2),
+                episode("204", 4),
+              ]
+            : [episode("201", 1), episode("202", 2)],
+      }),
+    )
+    expect((await rowOf("anime")).sitting.end).toBe("queue")
+    // Nothing else owes the item: the round restarts.
     fixture.provider.buckets.mockResolvedValue({
       ...draw,
       remaining: 1,

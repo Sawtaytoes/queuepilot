@@ -42,13 +42,15 @@ and a TV guide row.
 
 7. **A start from a chosen item keeps the rule.** The TV can start from an overlapping entry's
    row while the lineup names those episodes for the other entry. `spliceStart()` then drops
-   the other entry's copies of what the pick plays, and of the pick's earlier items, which wait
-   for a later sitting. Another entry's own section window is a different item, and it stays.
+   the other entry's copies of what the pick plays, and of the pick's earlier unwatched items,
+   which wait for a later sitting. An entry that replays an episode the chosen entry has
+   watched keeps its pick. Another entry's own section window is a different item, and it stays.
 8. **The guide's stop reason knows about overlap.** `nextQueue()` reports the entries that the
    lineup already covers as `shadowed`. They still count as unfinished (`remaining`), but the
    guide lists them before it says that the queue has more. So one last shared episode ends
-   with "queue". A Collection that holds another film still ends with "more". A shadowed
-   queue-owned entry holds `restart_when_exhausted` back, because its ledger still owes the item.
+   with "queue". A Collection that holds another film still ends with "more". A queue-owned
+   entry holds `restart_when_exhausted` back when its item plays from another entry, because its
+   own ledger still owes the item.
 
 The web editor does not warn when a show and a Collection that holds it are both in a queue.
 The lineup now handles the overlap, and a warning would need every Collection's members
