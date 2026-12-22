@@ -2130,6 +2130,35 @@ describe("native TV PIN lock", () => {
     _resetNativeNow()
   })
 
+  test("a start stopped while the TV waits for its answer does not come back as a PIN wait", async () => {
+    _resetNativeNow()
+    let isStopped = false
+    const ticket = withDevice(
+      { id: "tv-two" } as Device,
+      () =>
+        issueStartTicket(
+          "watch",
+          () => false,
+          () => {
+            // The claim reads "not stopped". Stop is pressed right after it.
+            const isStoppedBefore = isStopped
+            isStopped = true
+            return isStoppedBefore
+          },
+        ),
+    )
+    const answer = await app().request(
+      "/native/remote-starts",
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ setId: "watch", ticket }),
+      },
+    )
+    expect(answer.status).toBe(423)
+    expect(nativeNow("tv-two")).toBeNull()
+  })
+
   test("a sitting on a TV that no start names is shown for no player", async () => {
     _resetNativeNow()
     _resetPlayerOfInstall()

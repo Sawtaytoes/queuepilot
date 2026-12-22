@@ -170,11 +170,20 @@ export function showNativeStart(
   )
 }
 
-/** The TV asks for the TV PIN. The start can be retried until its ticket expires. */
+/**
+ * The TV asks for the TV PIN. The start can be retried until its ticket expires. A start that
+ * something else already took the TV from stays hidden: its request can be answered later.
+ */
 export function showNativePinWait(
   ref: NativeSittingRef,
   expiresAt: number,
 ): void {
+  const current = sittings.get(playerIdOf(ref.playerId))
+  if (
+    current?.isHidden &&
+    current.startedAt === ref.startedAt
+  )
+    return
   showLoading(ref, STATE_AWAITING_PIN, expiresAt)
 }
 
@@ -190,13 +199,15 @@ export function endNativeSitting(
 /**
  * Stop, Power Off, or another start took the TV from this sitting. It stays hidden until it plays
  * again, because the TV app keeps the sitting to resume and goes on reporting it as paused.
+ * `startedBy` is when the command was given: a start newer than a slow Stop is not what it stopped.
  */
 export function hideNativeSitting(
   id: string | null | undefined,
+  startedBy = Number.POSITIVE_INFINITY,
 ): void {
   const playerId = playerIdOf(id)
   const sitting = sittings.get(playerId)
-  if (!sitting) return
+  if (!sitting || sitting.startedAt > startedBy) return
   put(playerId, {
     ...sitting,
     isHidden: true,

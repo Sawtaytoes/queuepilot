@@ -167,6 +167,7 @@ export function playbackRoutes(): Hono {
       tvAppStart.stopPendingStarts(null, {
         isEveryStart: true,
       })
+    const askedAt = Date.now()
     // Same resolution mqttd.handleStart() does for a start command's `target`: the UI
     // sends the registry ID, playback wants the announced ENTRY (it reads .uri/.mode/.name).
     const targetId =
@@ -254,7 +255,9 @@ export function playbackRoutes(): Hono {
       )
       // Also when the stop failed: a QueuePilot TV sitting left behind Home has no player in
       // front to stop, and one that still plays is back in the bar with its next report.
-      if (act === "stop") hideNativeSitting(dev?.id)
+      // A start made while a slow stop was answered is not the one that was stopped.
+      if (act === "stop")
+        hideNativeSitting(dev?.id, askedAt)
       return transportResult.ok
         ? context.json({ ok: true })
         : context.json(

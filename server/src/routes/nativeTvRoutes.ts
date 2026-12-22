@@ -36,6 +36,7 @@ import {
 import { readPersonPhoto } from "../store/db/personPhotos.js"
 import {
   claimStartTicket,
+  isStartTicketLive,
   plexOnlySetting,
   releaseStartTicket,
   startOfTicket,
@@ -298,9 +299,11 @@ export function nativeTvRoutes(): Hono {
       } catch (error) {
         // A refusal (the TV PIN's 423 among them) leaves the ticket for the retry.
         if (ticket != null) releaseStartTicket(ticket)
-        // The web app shows the wait for the TV PIN. Any other refusal ends the start there.
-        if (sent) {
+        // The web app shows the wait for the TV PIN. Any other refusal ends the start there, and so
+        // does a Stop pressed while this request was answered.
+        if (ticket != null && sent) {
           if (
+            isStartTicketLive(ticket) &&
             error instanceof NativeLockError &&
             error.status === 423
           )

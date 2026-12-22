@@ -283,6 +283,15 @@ export function startTicketRefusal(
 }
 
 /**
+ * Whether the TV can still play the start behind `ticket`: it was not used, withdrawn, or stopped.
+ * A start the TV holds, such as one that asks for the TV PIN, outlives the start that replaced it.
+ */
+export function isStartTicketLive(ticket: string): boolean {
+  const pending = startTickets.get(ticket)
+  return pending != null && !pending.isStopped()
+}
+
+/**
  * Withdraws `ticket` unless the TV has posted or used it, and says whether it did. A start the
  * caller hears failed can then never play later; one the TV already took goes on, including one
  * waiting for the TV PIN.
@@ -570,7 +579,8 @@ async function startInTvAppLocked(
   // A failed command is logged; the ticket stays usable for ten minutes, so the log never shows it.
   onPlaybackChange?.()
   // The web app shows the start, with its Stop, from here: the TV can ask for the TV PIN before
-  // it is seen in front. A start that fails takes itself out of the bar again.
+  // it is seen in front. A start that fails takes itself out of the bar again, unless the TV still
+  // holds it.
   const start = startOfTicket(ticket)
   if (start) showNativeStart(start)
   const result = await sendStart(ticket, command, {
@@ -578,7 +588,8 @@ async function startInTvAppLocked(
     isCancelledOrStopped,
     stoppedResult,
   })
-  if (!result.ok && start) endNativeSitting(start)
+  if (!result.ok && start && !isStartTicketLive(ticket))
+    endNativeSitting(start)
   return result
 }
 

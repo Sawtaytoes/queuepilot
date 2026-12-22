@@ -231,3 +231,20 @@ test("a QueuePilot TV sitting is what /now answers for its player, until Stop or
     _resetNativeNow()
   }
 })
+test("a slow Stop leaves a QueuePilot TV start that was made while it was answered", async () => {
+  vi.mocked(playback.transport).mockImplementationOnce(
+    async () => {
+      showNativeStart({
+        playerId: "tv-two",
+        setId: "family",
+        startedAt: Date.now() + 1,
+      })
+      return { ok: false, error: "nothing to stop" }
+    },
+  )
+  await request("/control", {
+    action: "stop",
+    target: "tv-two",
+  })
+  expect(nativeNow("tv-two")).not.toBeNull()
+})

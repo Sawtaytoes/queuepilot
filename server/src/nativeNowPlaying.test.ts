@@ -246,3 +246,18 @@ test("a newer start owns the player: late reports and a late failure of the olde
     now: { state: "starting" },
   })
 })
+
+test("a PIN answer that comes late does not bring back a start that lost the TV", () => {
+  showNativeStart(ref)
+  hideNativeSitting("tv-two")
+  showNativePinWait(ref, START + 600_000)
+  expect(stateOf()).toBeNull()
+})
+
+test("a slow Stop leaves a start made after it was pressed", () => {
+  showNativeStart({ ...ref, startedAt: START + 1 })
+  hideNativeSitting("tv-two", START)
+  expect(stateOf()).toBe("starting")
+  hideNativeSitting("tv-two", START + 1)
+  expect(stateOf()).toBeNull()
+})

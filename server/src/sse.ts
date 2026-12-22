@@ -409,10 +409,7 @@ export function startLiveUpdates(): void {
   })
   // The last Plex observation per player. Only a CHANGE to playing says that Plex took the TV:
   // Plex is still reported as playing for a moment after a card start hands the TV over.
-  let plexSeen: {
-    playerId: string
-    isPlaying: boolean
-  } | null = null
+  const isPlexPlayingOn = new Map<string, boolean>()
 
   // Live playback pushes the same way — every state/attribute change on the Shield's
   // media_player, so the highlight follows the queue as it auto-advances.
@@ -423,11 +420,10 @@ export function startLiveUpdates(): void {
       now?.state === "playing" || now?.state === "buffering"
     if (
       isPlaying &&
-      plexSeen?.playerId === playerId &&
-      !plexSeen.isPlaying
+      isPlexPlayingOn.get(playerId) === false
     )
       plexBeganPlaying(playerId)
-    plexSeen = { playerId, isPlaying }
+    isPlexPlayingOn.set(playerId, isPlaying)
     if (SESSION.isPreparing) return
     const sittingId = SESSION.sittingId
     const deviceId = mqttc.lastState()?.deviceId || "shield"

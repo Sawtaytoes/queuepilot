@@ -14,10 +14,11 @@ const hooks = vi.hoisted(() => ({
     | null,
   context: vi.fn(),
   cached: null as NowPlaying | null,
+  player: "test-player",
 }))
 vi.mock("./mqttc.js", () => ({
   lastState: () => ({
-    deviceId: "test-player",
+    deviceId: hooks.player,
     set: "sample",
   }),
   lastNowPlaying: () => hooks.cached,
@@ -217,4 +218,42 @@ test("a QueuePilot TV sitting is shown with its own queue and tile, until Plex b
     set: "sample",
     now: { ratingKey: "9" },
   })
+})
+test("Plex takes a player back from a paused QueuePilot TV sitting after a visit to another player", async () => {
+  hooks.context.mockReset().mockResolvedValue(null)
+  const plexReports = async (
+    deviceId: string,
+    state: string,
+  ) => {
+    hooks.player = deviceId
+    await defined(hooks.now)({
+      deviceId,
+      state,
+      ratingKey: "9",
+    })
+  }
+  await plexReports("tv-one", "idle")
+  observeNativeEvent(
+    {
+      playerId: "tv-one",
+      setId: "tv-queue",
+      startedAt: 1,
+      items: [{ ratingKey: "7", title: "Item" }],
+      startedPositions: [0],
+      hasMore: false,
+      profileUuid: null,
+    },
+    {
+      id: "one",
+      state: "paused",
+      index: 0,
+      positionMs: 0,
+      durationMs: 1,
+    },
+  )
+  expect(nowSnapshot().set).toBe("tv-queue")
+  await plexReports("tv-two", "idle")
+  await plexReports("tv-one", "playing")
+  expect(nowSnapshot().set).toBe("sample")
+  hooks.player = "test-player"
 })
