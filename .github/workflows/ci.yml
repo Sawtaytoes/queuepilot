@@ -1025,6 +1025,14 @@ jobs:
       - name: Pool editor keeps Blocked (browser, no Plex needed)
         run: $TSX e2e/pool-editor-keeps-blocked-test.ts
 
+      # Add and remove on a rule-based queue's member grid. Browser, its own server against a
+      # stub Plex, with every save HELD so the race it gates is lost on each run: the grid used
+      # to re-read the members before a remove was saved, the removed tile came back, and the
+      # next remove deleted nothing. The suite failed on this for months and no workflow ran it,
+      # because it needed a live Plex.
+      - name: Member grid — an add and a remove stick (browser, stub Plex)
+        run: $TSX e2e/verify-member-optimistic.ts
+
       # A collection RE-ORDERED in Plex reaches the "What plays" panel. Browser, its own
       # server against a stub Plex whose member order moves under a WARM cache.
       #

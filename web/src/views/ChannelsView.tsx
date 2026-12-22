@@ -261,6 +261,8 @@ export function ChannelsView({
         <ChannelMembers
           channel={channel}
           currentProfile={currentProfile}
+          // Its own prefix: the pool below is a sibling and already uses the bare id.
+          key={`members::${channel.id}`}
         />
         <ChannelPool
           channel={channel}

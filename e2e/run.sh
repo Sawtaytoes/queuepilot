@@ -57,6 +57,8 @@ echo "=== lineup-knobs-test ==="   # browserless; the WRITE side — create/patc
 "$TSX" e2e/lineup-knobs-test.ts || TOTAL=$((TOTAL+1))
 echo "=== pool-editor-keeps-blocked-test ==="   # browser, no Plex; ⚙ Configure must not blank Blocked
 "$TSX" e2e/pool-editor-keeps-blocked-test.ts || TOTAL=$((TOTAL+1))
+echo "=== verify-member-optimistic ==="   # browser, stub Plex; a member add/remove sticks while its save is held
+"$TSX" e2e/verify-member-optimistic.ts || TOTAL=$((TOTAL+1))
 echo "=== playback-length-test ==="   # browserless; how long each KIND of set plays, and the derived top-up
 "$TSX" e2e/playback-length-test.ts || TOTAL=$((TOTAL+1))
 echo "=== collection-batch-cap-test ==="   # browserless; a Collection is ONE member = ONE batch
