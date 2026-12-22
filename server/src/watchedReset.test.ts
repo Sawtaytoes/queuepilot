@@ -48,6 +48,9 @@ vi.mock("./store/db/queueEntryHistory.js", () => ({
     return 0
   },
 }))
+vi.mock("./store/db/queueOutsidePlay.js", () => ({
+  clearSet: () => {},
+}))
 vi.mock("./promote.js", () => ({
   clearSetLeads: async () => 0,
 }))
