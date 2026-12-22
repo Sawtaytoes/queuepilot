@@ -39,9 +39,8 @@
 //   6. **The gate can fail.** An id that is NOT in the registry must produce exactly that
 //      sentence. Without this the suite would pass just as happily against a server that had
 //      stopped answering at all.
-//   7. **`set: "auto"` still routes.** The UC remote's screen buttons still send it, and the
-//      profile-driven branch is the one piece of the wire that resolves an id the card does
-//      NOT carry.
+//   7. **`set: "auto"` is refused, and says why.** It names no queue, and nothing here can read
+//      the profile it used to stand for.
 //   8. **A manual top-up tick is answered.** QueuePilot normally wakes itself and publishes
 //      each result. The MQTT command stays as the manual seam, and its reply topic is part of
 //      the contract.
@@ -376,8 +375,6 @@ async function main(): Promise<void> {
         PLAYBACK_FSM: "true",
         PLEX_API_SERVER_URL: "https://127.0.0.1:1",
         PLEX_TOKEN: "",
-        // Only the `set: "auto"` branch reaches this, and it has no profile to find here.
-        PROFILE_WAIT_SECONDS: "1",
         PROVIDERS_PATH: path.join(dir, "providers.yaml"),
         PROVIDERS_SECRETS_PATH: path.join(
           dir,
@@ -814,7 +811,7 @@ async function main(): Promise<void> {
       JSON.stringify(bogus.map((message) => message.error)),
     )
 
-    // ---- 7: `set: "auto"` still routes ---------------------------------------------- //
+    // ---- 7: `set: "auto"` is refused, and says why ----------------------------------- //
     const auto = await startAndRead({
       kind: "rules",
       profile: "",
@@ -822,10 +819,13 @@ async function main(): Promise<void> {
       via: "ha",
     })
     ok(
-      'set "auto" reaches the profile-driven router',
+      'set "auto" is refused with what to do about it',
       auto.some(
-        (message) => message.awaiting === "profile",
-      ),
+        (message) =>
+          typeof message.error === "string" &&
+          message.error.includes("names no queue"),
+      ) &&
+        !auto.some((message) => message.awaiting != null),
       JSON.stringify(
         auto.map(
           (message) => message.awaiting ?? message.error,

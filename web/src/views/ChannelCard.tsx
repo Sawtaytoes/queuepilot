@@ -151,7 +151,6 @@ export function ChannelCard({
 
         openPlayMenu({
           anchor,
-          behavior: isRewatch ? "rewatch" : undefined,
           profile: parsedTier.profile,
           setId: parsedTier.set,
         })

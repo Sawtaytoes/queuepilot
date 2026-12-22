@@ -1,4 +1,4 @@
-// Product kind + add_as + auto-rewatch helpers (decision 2026-08-23-kind-is-picks-or-rules).
+// Product kind + add_as (decision 2026-08-23-kind-is-picks-or-rules).
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,6 +14,14 @@ process.env.STORE_PATH = path.join(
   SCRATCH,
   "queuepilot.sqlite",
 )
+// The store imports these as well, and copies what it imports beside the queues file. All are
+// read when the first module loads, so they are set before it.
+process.env.QUEUES_PATH = path.join(SCRATCH, "queues.yaml")
+process.env.GROUPS_PATH = path.join(SCRATCH, "groups.yaml")
+process.env.PENDING_PATH = path.join(
+  SCRATCH,
+  "pending.yaml",
+)
 
 const {
   normalizeProductKind,
@@ -21,7 +29,6 @@ const {
   isRandomOrder,
   wireKindForSet,
   kindForWrite,
-  isAutoRewatch,
 } = await import("../server/src/kind.js")
 const promote = await import("../server/src/promote.js")
 
@@ -136,14 +143,6 @@ assert.deepEqual(kindForWrite("cartoons", "rotation"), {
   kind: "rules",
 })
 
-assert.equal(isAutoRewatch({ kind: "movie" }), true)
-assert.equal(
-  isAutoRewatch({ kind: "rules", behavior: "rewatch" }),
-  true,
-)
-assert.equal(isAutoRewatch({ kind: "rules" }), false)
-assert.equal(isAutoRewatch({ kind: "cartoons" }), false)
-
 assert.equal(
   await promote.canLeadOnce("s1", "e1", 3600_000),
   true,
@@ -187,7 +186,6 @@ writeFileSync(
   "sets:\n  - id: seed\n    label: Seed\n    kind: picks\n    add_as: priority\n    source: queue\n    sections: [1]\n",
 )
 process.env.SETS_PATH = setsPath
-process.env.QUEUES_PATH = path.join(SCRATCH, "queues.yaml")
 process.env.CACHE_PATH = path.join(SCRATCH, "cache.sqlite")
 
 const sets = await import("../server/src/sets.js")
@@ -216,6 +214,14 @@ await sets.createSet({
   sections: [1],
 })
 
+// `auto` is what a start says when it names no queue, so no queue may be given that id: every
+// start of it would be refused.
+await sets.createSet({
+  kind: "picks",
+  label: "Auto",
+  sections: [1],
+})
+
 const lanes = async () => {
   const reg = await sets.getRegistry()
   return new Map(reg.sets.map((set) => [set.id, set]))
@@ -229,6 +235,8 @@ assert.equal(byId.get("priority_q")?.length_default, 1)
 assert.equal(byId.get("random_q")?.add_as, "random")
 assert.equal(byId.get("legacy_ordered")?.add_as, "priority")
 assert.equal(byId.get("legacy_pool")?.add_as, "random")
+assert.equal(byId.has("auto"), false)
+assert.equal(byId.get("auto_2")?.label, "Auto")
 
 // Every created set stores the product kind, never a legacy spelling.
 for (const set of byId.values())

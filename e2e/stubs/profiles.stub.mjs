@@ -47,7 +47,3 @@ export async function waitForProfile({
   record("wait_for_profile", match)
   return match // signed in as requested, by default
 }
-
-export function setForProfile() {
-  return null
-}

@@ -139,9 +139,8 @@ sets:
     source: queue
     sections: [11]
   # The legacy per-tier sets (younger/older) are kept for the soak, marked superseded so
-  # they stay readable ({set:"younger"} still plays) but are hidden from every picker and
-  # skipped by the set:"auto" router. New installs land already-migrated to the function
-  # channels below. (Migration: 2026-07-23-live-tier-migration-to-function-channels.)
+  # they stay readable ({set:"younger"} still plays) but are hidden from every picker.
+  # New installs land already-migrated to the function channels below. (Migration: 2026-07-23-live-tier-migration-to-function-channels.)
   - id: younger
     label: Younger Kids
     kind: rules
@@ -170,8 +169,8 @@ sets:
     user_uuid: 2222222222222222
     watch_count_accounts: [22222222]
     superseded_by: shows_shorts,movies
-  # The function channels (cards send set:"auto"; the Shield's signed-in profile picks the
-  # tier binding). Named by FUNCTION, not by profile — each carries both tiers as profiles[].
+  # The function channels (a card names the channel, and its profile picks the tier
+  # binding). Named by FUNCTION, not by profile — each carries both tiers as profiles[].
   - id: shows_shorts
     label: Shows & Shorts
     kind: rules

@@ -84,8 +84,10 @@ Choose one playback mode:
 For the `client` path, see [how playback reaches a Shield or Android TV](plex-on-android-tv.md).
 It shows the temporary Plex play queue, the Companion command, and ADB's separate role.
 
-Profile-aware NFC cards can also use `set: "auto"`. Mount the Plex Media Server log directory
-read-only so `PMS_LOG_PATH` points at `Plex Media Server.log`. Set `SHIELD_IP` to the player.
+Every NFC card or button names its queue: `set` is the queue's set id. A start with no `set`, or
+with `set: "auto"`, is refused. A queue can require a Plex profile, and QueuePilot can check it in
+the Plex server's log: mount the Plex Media Server log directory read-only so `PMS_LOG_PATH`
+points at `Plex Media Server.log`, and set `SHIELD_IP` to the player.
 Automatic profile switching is optional and off by default. To use it, set `ADB_ENABLED=true`,
 enable network ADB on the player, approve the connection once on the player, and persist the
 approved private key at `/config/.android/adbkey`.

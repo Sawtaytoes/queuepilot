@@ -1354,11 +1354,13 @@ The audit is `GET /api/account-audit` and `queuepilot/cmd/queue/account-audit`, 
 a read with no timer**, and this repo publishes on neither — same posture as the seasonal reset
 ([decision](docs/decisions/2026-09-08-the-reset-is-exposed-on-the-api-and-mqtt-without-a-home-assistant-automation.md)).
 
-**Still open:** the `set: "auto"` path resolves through `waitForProfile({match: null})`, the
-PMS-log detector that cannot match on this deployment, because the Shield's requests reach PMS
-through the reverse proxy's address. Do not "fix" it by pointing the regular expression at the
-proxy — that address is shared with QueuePilot's own managed-token calls, so the detector would
-confirm whatever the gate just asked for.
+⚠️ **A start names its queue; `set: "auto"` and a missing `set` are refused.** They used to pick
+a queue from the profile Plex was signed into, which nothing here can read while the player is
+idle: the Shield's requests reach PMS through the reverse proxy's address. The refusal comes
+first, so it cancels nothing and touches no player. Do not bring it back by pointing the
+regular expression at the proxy — that address is shared with QueuePilot's own managed-token
+calls, so the detector would confirm whatever the gate just asked for
+([decision](docs/decisions/2026-12-22-a-start-names-its-queue-and-set-auto-is-refused.md)).
 
 ## People on a queue
 
@@ -1886,10 +1888,9 @@ nobody is reading. Four rules:
   on purpose. **Never rename an id to agree with a label** — that breaks the cardboard, and it
   is settled in the workspace root's
   `2026-08-25-a-queues-label-is-authoritative-its-id-is-historical`.
-- **`set: "auto"` is still a live path.** The UC remote's screen buttons send it, and the
-  profile-driven branch resolves an id the card does not carry — `channelFor()` first, then
-  `PROFILE_SET_MAP`. A rotation set carrying `superseded_by` is skipped by `channelFor`, which
-  is why the two tier pools are reachable by name and not by an auto scan.
+- **A start that names no queue is refused, and the state topic says so.** That is `set: "auto"`,
+  an empty `set`, and no `set` at all (`server/src/namedSet.ts`). A rotation set carrying
+  `superseded_by` is still reachable by name.
 
 **A preset card is an ADDRESS**, not a form: `/tonight/go?activity=…&people=…&guests=…`. It
 runs the same draw the Go button runs (`web/src/lib/tonightDraw.ts` — one function, two
