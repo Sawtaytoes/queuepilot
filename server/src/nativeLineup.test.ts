@@ -56,7 +56,7 @@ describe("a queue's lineup seed", () => {
     expect(lineupSeed("mix")).toBe(seed)
     expect(keptLineupSeed("mix")).toBe(seed)
     expect(keptLineupSeed("other")).toBeNull()
-    retireLineupSeed("mix")
+    retireLineupSeed("mix", seed)
     expect(keptLineupSeed("mix")).toBeNull()
   })
 
@@ -65,8 +65,13 @@ describe("a queue's lineup seed", () => {
       .mockReturnValueOnce(0.25)
       .mockReturnValueOnce(0.5)
     const first = lineupSeed("mix")
-    retireLineupSeed("mix")
-    expect(lineupSeed("mix")).not.toBe(first)
+    retireLineupSeed("mix", first)
+    const second = lineupSeed("mix")
+    expect(second).not.toBe(first)
+    // A refill, an older plan, and a late report of the first sitting leave the new one alone.
+    for (const stale of [null, undefined, first])
+      retireLineupSeed("mix", stale)
+    expect(lineupSeed("mix")).toBe(second)
   })
 })
 

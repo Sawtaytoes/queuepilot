@@ -675,18 +675,17 @@ async function startSessionOnDevice(
   // The lineup the TV guide and full queue showed, when one did: drawn under the queue's kept
   // seed, so a card or a scan plays what the TV promised (nativeLineup.ts). Nothing shown means
   // no seed, and the draw is as random as it always was.
-  const res = await drawWithSeed(
-    keptLineupSeed(setName),
-    () =>
-      provider.buckets({
-        setName,
-        cfg,
-        binding,
-        token: tok,
-        kind,
-        lastMovieRk: SESSION.lastMovieRk,
-        only,
-      }),
+  const drawnSeed = keptLineupSeed(setName)
+  const res = await drawWithSeed(drawnSeed, () =>
+    provider.buckets({
+      setName,
+      cfg,
+      binding,
+      token: tok,
+      kind,
+      lastMovieRk: SESSION.lastMovieRk,
+      only,
+    }),
   )
   if (isSuperseded()) return { cancelled: true }
 
@@ -1092,8 +1091,9 @@ async function startSessionOnDevice(
     ledItems,
     dispatchedAt,
   )
-  // The shown lineup has been handed off, so the TV's next read draws a new order.
-  retireLineupSeed(setName)
+  // The shown lineup has been handed off, so the TV's next read draws a new order. A seed a TV
+  // first kept during the handoff is not this sitting's, and it stays.
+  retireLineupSeed(setName, drawnSeed)
   return {
     ok: true,
     playback: result,

@@ -130,9 +130,10 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   `layout` is `grid` only when movies outnumber episodes. The lineup is the first window a
   plain start plays (2000 items, then `max_items`), and a lineup item is never dropped by the
   2000-item cap. A lineup item that no listed copy holds is added to one `type: "lineup"`
-  group with `entryKey: null`, which offers no start. The lineup is drawn under a seed kept for
-  the TV's device ID for 10 minutes, and that TV's next plain start draws under the same seed,
-  so it plays the same lineup unless the queue or its history changed (`nativeLineup.ts`). A seasonal reset that
+  group with `entryKey: null`, which offers no start. The lineup is drawn under the
+  queue's one seed, which every TV, the guide, and the next start share until a sitting drawn
+  under it starts playing. So a start plays the same lineup unless the queue or its history
+  changed (`nativeLineup.ts`). A seasonal reset that
   is due runs before the draw, as at a start. `isRestartPending` is true when nothing is lined up
   and the queue restarts when it runs out, so the next start begins a new round. A lineup
   item's `section` is the window the engine stamped on it.
@@ -146,9 +147,9 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
   end: "length"|"queue"|"infinite"|"more"}, items: [...full-queue item fields, entryKey]} | null,
   error: string | null}], people, timeZone}`. The queues, their order, and the people rule are exactly
   `/native/queues`'s. Each row's `items` are what a plain start plays first, in play order: the
-  same first window and the same seed as the full queue (`nativeLineup.ts`), so a plain start
-  within 10 minutes plays the row unless the queue or its history changed, and a later full
-  queue for that queue replaces the seed. `playbackLength` is the queue's Playback Length
+  same first window and the same seed as the full queue (`nativeLineup.ts`), so the full
+  queue lists the row, and a plain start plays it, unless the queue or its history changed.
+  `playbackLength` is the queue's Playback Length
   (null for infinite); `unit` says whether it counts whole entries (an ordered Picks queue) or
   items. `end` is how the sitting ends after the listed items: `length` (the Playback Length
   is reached: "Stops after this movie", "Stops after N episodes"), `queue` (the queue has
@@ -169,14 +170,14 @@ refusal is 400/404/409 with `{error}`, a locked queue is 423; anything else is 4
 - `GET /api/native/guide/:setId` → one queue's guide row: `{id, guide, error}`, where `guide`
   and `error` are exactly what `/native/guide` gives that queue. A queue that is locked,
   unavailable, or unknown, or whose Plex read failed, is `200` with `guide: null` and its
-  `error`; a caller outside the household is `403`. The draw keeps its seed for this TV, as
-  the whole guide's does. **This is how a TV should fill Home** (no released TV calls either
+  `error`; a caller outside the household is `403`. The draw runs under the queue's one seed,
+  as the whole guide's does. **This is how a TV should fill Home** (no released TV calls either
   guide route yet): read `/native/queues?people=` and draw every queue's title and faces at
   once, then ask for each queue's row in screen order, three at a time, the visible rows
   first. The first row then appears after one queue's draw instead of after every queue's.
   When the TV asks for the same queue's row again, it shows only the newest request's answer:
-  an older answer that arrives late was drawn under a seed the server no longer keeps, so a
-  start would not play it. The whole guide stays for TVs that call it.
+  an older answer that arrives late can predate a play or an edit, so a start might not play
+  it. The whole guide stays for TVs that call it.
   Decision: `docs/decisions/2026-12-08-the-tv-guide-fills-its-rows-one-queue-at-a-time.md`.
 - `GET /api/native/history?days=30` (1–365) →
   `{profile: {uuid, name}, hiddenLockedQueues, sittingGapMinutes: 75, since, queues: [{setId, title,

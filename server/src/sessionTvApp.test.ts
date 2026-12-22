@@ -827,7 +827,18 @@ test("a Plex start with no lineup shown draws as it always did", async () => {
   const random = vi
     .spyOn(Math, "random")
     .mockReturnValue(0.75)
-  await startSession({ set: "holiday", target: tvThree })
+  ctl.handoff.mockImplementationOnce(async () => {
+    // A TV opens Home while the handoff is still on its way.
+    lineupSeed("holiday")
+    return { played: true, playQueueID: 73 }
+  })
+  vi.useFakeTimers()
+  expect(
+    await startSession({ set: "holiday", target: tvThree }),
+  ).toMatchObject({ ok: true })
   expect(ctl.draws).toEqual([0.75])
+  // This sitting never drew under that seed, so what the TV shows stays.
+  expect(keptLineupSeed("holiday")).not.toBeNull()
+  vi.useRealTimers()
   random.mockRestore()
 })

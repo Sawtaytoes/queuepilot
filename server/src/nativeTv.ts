@@ -133,6 +133,11 @@ export interface NativePlan {
   ledItems?: Record<string, string[]>
   /** Led entries already recorded with `promote.recordHandoffLeads` during this sitting. */
   recordedLeads?: string[]
+  /**
+   * The lineup seed this start drew under (`nativeLineup.ts`), retired when it starts playing.
+   * Null on a refill, and absent on a plan written before 2026-12-22: neither retires one.
+   */
+  drawnSeed?: number | null
   cursor: number
   sequence: number
   // eslint-disable-next-line @typescript-eslint/naming-convention -- a field stored in SQLite
@@ -871,6 +876,7 @@ async function planForQueue(
     led,
     ledItems,
     recordedLeads: [],
+    drawnSeed: seed,
     cursor: 0,
     sequence: 0,
     started: false,
@@ -1117,7 +1123,8 @@ export async function nativeEvent(
         // The queue's shown lineup has started playing, so the next guide row, full queue, and
         // start draw a new order. Retired at the sitting's first "playing" only: backing out of
         // a start before anything plays keeps the lineup the TV showed.
-        if (!plan.started) retireLineupSeed(plan.setId)
+        if (!plan.started)
+          retireLineupSeed(plan.setId, plan.drawnSeed)
         plan.started = true
         const entryKey = item.queueEntryKey
         const recorded = plan.recordedLeads ?? []

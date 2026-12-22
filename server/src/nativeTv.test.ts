@@ -1316,6 +1316,42 @@ describe("native TV full queue, item start, and watched marks", () => {
     }
   })
 
+  test("a refill and a late start leave alone the lineup a TV shows now", async () => {
+    const draws = drawnLineup()
+    fixture.routing = {
+      ...fixture.routing,
+      watch: {
+        ...fixture.routing.watch,
+        length: 2,
+        max_items: 1,
+      },
+    }
+    const plan = await createNativePlan("watch", tvA)
+    const late = await createNativePlan("watch", tvB)
+    await nativeEvent(plan.id, plan.sessionKey, event())
+    // The first sitting plays, so Home now shows a new lineup.
+    await nativeFullQueue("watch", tvB)
+    const shown = draws.at(-1)
+    expect(shown).not.toBe(draws[0])
+    // The other TV's start, drawn under the old seed, reports late.
+    await nativeEvent(late.id, late.sessionKey, event())
+    // The first sitting goes on to its second window.
+    await nativeEvent(plan.id, plan.sessionKey, {
+      ...event(2),
+      state: "ended",
+      positionMs: 30000,
+    })
+    const refill = await continueNativePlan(
+      plan.id,
+      plan.sessionKey,
+    )
+    if (!("sessionKey" in refill))
+      throw new Error("the sitting did not refill")
+    await nativeEvent(refill.id, refill.sessionKey, event())
+    await nativeFullQueue("watch", tvB)
+    expect(draws.at(-1)).toBe(shown)
+  })
+
   test("lays a queue out as a grid only when movies outnumber episodes", () => {
     const of = (movies: number, episodes: number) =>
       layoutFor([

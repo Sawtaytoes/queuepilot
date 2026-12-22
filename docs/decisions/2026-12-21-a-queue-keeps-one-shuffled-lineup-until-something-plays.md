@@ -34,7 +34,11 @@ items in the same order.
    every read, so an edit, a watched mark, or a play elsewhere changes the lineup as it always
    did. Only the random choices are fixed. Nothing that a read saw is reused, and a refill still
    draws without the seed.
-5. **The seed lives in memory.** A restart or a deploy draws a new order.
+5. **A sitting retires only the seed it drew under** (`NativePlan.drawnSeed`). A refill draws
+   without a seed and retires none. A start whose `playing` report arrives after another sitting
+   played, and a Plex handoff during which a TV first shows the queue, leave the newer lineup
+   alone.
+6. **The seed lives in memory.** A restart or a deploy draws a new order.
 
 ## Context
 
@@ -69,4 +73,6 @@ each read drew a new random order, and a start played the order of whichever rea
   retiring it after a successful handoff, and a start with no shown lineup drawing as before.
   The first test fails without the `session.ts` change.
 - `server/src/nativeLineup.test.ts` covers one seed per queue, kept until retired, and a new
-  seed after a retire.
+  seed after a retire. It also covers a stale or missing seed that retires nothing.
+- An independent review found that a refill or a late report could retire a newer seed.
+  `nativeTv.test.ts` and `sessionTvApp.test.ts` cover both, and the Plex handoff.

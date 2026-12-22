@@ -12,7 +12,7 @@
  *   seed, shared by every TV and every read: a guide row, the full queue, and a start all draw
  *   under it, so they draw the same order. The engine still reads the queue, its history, and
  *   Plex afresh each time, so an edit or a watched item changes the answer and nothing a read
- *   saw reaches the write side. The seed is retired when the queue's sitting starts playing
+ *   saw reaches the write side. The seed is retired when a sitting drawn under it starts playing
  *   (`retireLineupSeed`), and the next read draws a new one. It lives in memory: a restart
  *   draws a new order.
  */
@@ -63,11 +63,19 @@ export function keptLineupSeed(
 }
 
 /**
- * `setId`'s sitting started playing: the next read draws a new order. Without this, a shuffled
- * entry, which keeps its watched items, and a random pool would lead with the same pick again.
+ * A sitting of `setId` that drew under `drawnSeed` started playing: the next read draws a new
+ * order. Without this, a shuffled entry, which keeps its watched items, and a random pool would
+ * lead with the same pick again.
+ *
+ * Only the seed that sitting drew under is retired. A refill (which draws without one), or a
+ * start whose "playing" report arrives late, must not drop the newer lineup a TV now shows.
  */
-export function retireLineupSeed(setId: string): void {
-  seeds.delete(setId)
+export function retireLineupSeed(
+  setId: string,
+  drawnSeed: number | null | undefined,
+): void {
+  if (drawnSeed != null && seeds.get(setId) === drawnSeed)
+    seeds.delete(setId)
 }
 
 /** Tests only: start from no kept seeds. */
