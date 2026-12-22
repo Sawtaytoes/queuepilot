@@ -308,8 +308,8 @@ try {
         (await box("Grace").isChecked()) &&
         !(await box("Linus").isChecked()),
     )
-    // Cancelled and reopened in the SAME page: the boxes are uncontrolled, so without a
-    // remount they keep the abandoned choice while the form holds the stored one.
+    // Cancelled and reopened in the SAME page: the boxes are uncontrolled, so this is where an
+    // abandoned choice would show if they ever mounted before the form is seeded.
     await page
       .locator(`${group} label`, { hasText: "Grace" })
       .click()

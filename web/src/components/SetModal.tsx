@@ -1065,9 +1065,10 @@ export function SetModal() {
                     Plays outside QueuePilot that count
                   </legend>
                   <div className="libs">
-                    {/* Keyed on `lengthSeed` too: Charcuterie's Checkbox seeds `isChecked`
-                        on mount only, and the first render of a reopened modal still holds
-                        the LAST modal's choice, so the seed has to mount the boxes again. */}
+                    {/* Keyed on `lengthSeed`, the form seeding being this control's second
+                        writer: Charcuterie's Checkbox reads `isChecked` on mount only. The
+                        overlay mounts its content after the seed today, so this does not
+                        depend on that order. */}
                     {historyProfileOptions.map((option) => (
                       <Checkbox
                         isChecked={watchHistoryProfiles.includes(
