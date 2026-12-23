@@ -23,7 +23,7 @@ import {
 /**
  * Live updates: the server pushes a ping whenever queues.yaml / sets.yaml change
  * (another tab, the Python prune after a scan, an SMB hand-edit) and the app
- * re-fetches itself — there is no Refresh button, and `channels-test` asserts
+ * re-fetches itself — there is no Refresh button, and `queues-page-test` asserts
  * `#refresh` does not exist.
  *
  * Everything here is deferred while `uiBusy()`; see `state/busy.ts` for why.

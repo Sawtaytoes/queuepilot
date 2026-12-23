@@ -302,8 +302,7 @@ export function Header({
             pushed right with `margin-left: auto`. The h1 has `flex:1; min-width:0` and
             ellipsises, so it yields to this width. In the Narrow View the whole cluster is
             `display:none` and the right popover below mirrors it — the header is far too
-            tight in the Narrow View to carry it inline (that was the 300px-tall header bug).
-            `ui-test` reads `#gslot-wide #tools`, so that id and its child stay put. */}
+            tight in the Narrow View to carry it inline (that was the 300px-tall header bug). */}
           <div className="chrome">
             {/* Charcuterie `IconButton`s, and this pair is the component's OWN worked example:
               its docstring names "plex-channels renders raw glyphs (`↶`, `↷`, `▶`, `⚙`, `≡`)
@@ -413,7 +412,7 @@ export function Header({
           forced the header ~300px tall. Here it shares the full-width row with `#sub`,
           each on ONE ellipsised line (full text on hover via a `Tooltip`), so the header
           height is stable no matter the message. Kept as two elements so `#sub` always
-          carries its own text (channels-test reads it) independent of any active toast. */}
+          carries its own text (queues-page-test reads it) independent of any active toast. */}
         <div className="infoline">
           <p className="sub" hidden={isSubHidden} id="sub">
             {sub}

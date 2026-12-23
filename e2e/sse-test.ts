@@ -1,41 +1,44 @@
-import { chromium } from "./playwright.js"
-import { readFileSync, writeFileSync } from "node:fs"
-import { testWindow } from "./testWindow.js"
-const ok = (name: string, isPass: boolean) => {
-  console.log(`${isPass ? "PASS" : "FAIL"} ${name}`)
-  if (!isPass) process.exitCode = 1
-}
-const browser = await chromium.launch()
-const page = await browser.newPage(testWindow.page)
-await page.goto("http://localhost:18768/queues", {
-  waitUntil: "domcontentloaded",
+// A change made outside the app reaches an open page by itself.
+//
+// The queue file is edited by hand, as over a network share. It brings a stub Plex, and runs once in
+// each test window:
+//   E2E_WINDOW=narrow server/node_modules/.bin/tsx e2e/sse-test.ts
+import { readFile, writeFile } from "node:fs/promises"
+import path from "node:path"
+
+import {
+  eventually,
+  ok,
+  withPages,
+} from "./pages-harness.js"
+
+const PORT = Number(process.env.WEB_PORT || 18828)
+
+await withPages(PORT, async ({ base, dir, page }) => {
+  const count = page.locator('.shelf[data-set="bob"] .sec')
+  await page.goto(`${base}/queues`, {
+    waitUntil: "domcontentloaded",
+  })
+  await count.waitFor({ timeout: 30000 })
+  const before = Number(await count.innerText())
+  ok(
+    "the queue has its fixture titles",
+    before === 5,
+    before,
+  )
+
+  const file = path.join(dir, "queues.yaml")
+  const yaml = await readFile(file, "utf8")
+  await writeFile(
+    file,
+    yaml.replace(
+      /^bob:\n/m,
+      'bob:\n- {ratingKey: "823", title: "Quiet Ferry (2020)"}\n',
+    ),
+  )
+  await eventually(
+    "a title added to the file shows on the open page, without a reload",
+    async () => Number(await count.innerText()) === 6,
+    30000,
+  )
 })
-await page.waitForSelector('.shelf[data-set="bob"]')
-const before = await page.textContent(
-  '.shelf[data-set="bob"] .sec',
-)
-// External hand-edit: put a title at the top of the bob queue, like an SMB edit would.
-const queuesYaml = readFileSync(
-  "/tmp/queues-ui.yaml",
-  "utf8",
-)
-writeFileSync(
-  "/tmp/queues-ui.yaml",
-  queuesYaml.replace(
-    /^bob:\n/m,
-    'bob:\n- "The Terminator (1984)"\n',
-  ),
-)
-await page.waitForFunction(
-  (beforeCount) =>
-    document.querySelector('.shelf[data-set="bob"] .sec')
-      ?.textContent === String(Number(beforeCount) + 1),
-  before,
-  { timeout: 30000 },
-)
-ok(
-  `live update: bob ${before} -> ${Number(before) + 1} without reload`,
-  true,
-)
-await browser.close()
-console.log("done")

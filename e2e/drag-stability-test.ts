@@ -12,7 +12,7 @@
 //
 // WHY THIS IS A GATE AND NOT A SCREENSHOT. Every symptom is in the TIME domain. A still frame
 // of a janky drag and a smooth one are identical; so are the final order, the saved YAML and
-// every assertion the existing drag suites make — `homedrag-test` and `ui-test` both passed
+// every assertion of the scripts that check where a tile lands — the two of that time passed
 // throughout. What separates them is the PATH the tile took to get there, which is why this
 // records the index over time and counts reversals.
 //

@@ -37,7 +37,7 @@ import { ClearIcon } from "./ClearIcon"
  * and suppresses the synthetic change event when the new value equals the tracked
  * one — so re-entering the SAME query (`fill('#gsearch', 'toy tinkers')` twice, the
  * second time after the box already held it) fires nothing at all, and the search
- * silently never runs. `ui-test` catches exactly that, and it is a real behaviour
+ * silently never runs. `queues-page-test` catches exactly that, and it is a real behaviour
  * too: the vanilla box re-searched on any input event, identical text or not.
  */
 

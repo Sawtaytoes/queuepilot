@@ -34,6 +34,7 @@ The claim of each of these does not depend on the window, so it must hold in all
 | `collection-reorder-test` | |
 | `drag-stability-test` | The limit follows how far the tile was carried: in the phone's one column it reaches the bottom edge, and the page scrolls more slots past it |
 | `history-profiles-ui-test` | |
+| `kbd-undo-test` | |
 | `lane-drag-test` | A lane below the window is reached by holding the tile at the edge. The last section has a fixed size; see below |
 | `moved-tile-stays-test` | |
 | `pending-dismiss-test` | |
@@ -44,10 +45,14 @@ The claim of each of these does not depend on the window, so it must hold in all
 | `play-reorder-test` | The first drag is vertical on the phone and sideways elsewhere, and the drag handle shows only there |
 | `playback-length-modal-test` | |
 | `pool-editor-keeps-blocked-test` | |
+| `queues-page-test` | The phone has no pen beside the name, so the heading itself is pressed to rename |
 | `routing-test` | |
+| `rules-page-test` | |
 | `section-ui-test` | |
 | `shared-plex-search-ui-test` | On the phone, the results open right under the box and over the filters, to stay above the keyboard, so the script closes them first. Elsewhere they must open below the filters |
 | `shelf-remove-test` | The ✕ always shows for a finger, and Undo is in the actions menu |
+| `shelf-tile-drag-test` | On the phone the other queue is below the window, so the tile is held at the edge until the page has scrolled there |
+| `sse-test` | |
 | `tile-lane-test` | |
 | `tile-menu-test` | Has touch in every window, because a touch hold is what it tests |
 | `tonight-preset-test` | |
@@ -73,7 +78,6 @@ CI does not run these, so a green CI run says nothing about them.
 
 | Script | Window | Why |
 | --- | --- | --- |
-| `kbd-undo-test`, `ui-test`, `homedrag-test`, `channels-test`, `sse-test` | `E2E_WINDOW` | CI runs them only when the `PLEX_TOKEN` secret is set, and it is not set. `kbd-undo-test` and `sse-test` pass in all four. The other three also fail on the version of `main` before the windows came in: they look for controls that the page no longer has |
 | `verify-members`, `verify-pr4-cutover`, `verify-preview-dedupe`, `verify-profile-bindings`, `verify-shorts-pool`, `verify-start-modal`, `verify-ui`, `live-smoke` | Their own fixed sizes | Each one checked a single pull request by hand against one real library. They run only by hand |
 | `shot-*`, `shots`, `borrowed-class-audit` | Their own sizes | They take pictures or list classes, and they claim nothing |
 

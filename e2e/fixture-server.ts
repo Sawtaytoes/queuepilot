@@ -54,6 +54,8 @@ export async function waitReady(
 export async function startFixtureServer(
   port: number,
   files: FixtureFiles,
+  /** For a script that brings its own stub Plex. */
+  plexUrl = "https://127.0.0.1:1",
 ): Promise<FixtureServer> {
   const dir = await fs.mkdtemp(
     path.join(tmpdir(), "qp-fixture-"),
@@ -105,7 +107,7 @@ export async function startFixtureServer(
       MQTT_USER: "",
       NODE_TLS_REJECT_UNAUTHORIZED: "0",
       PENDING_PATH: path.join(dir, "pending.yaml"),
-      PLEX_API_SERVER_URL: "https://127.0.0.1:1",
+      PLEX_API_SERVER_URL: plexUrl,
       PLEX_TOKEN: "",
       PROVIDERS_PATH: path.join(dir, "providers.yaml"),
       PROVIDERS_SECRETS_PATH: path.join(

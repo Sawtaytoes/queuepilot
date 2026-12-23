@@ -357,7 +357,7 @@ export async function load() {
    * (`/library/sections`) that already degrades to an empty library list when Plex is
    * down. Leaving it in phase 2 painted a landing page with an empty Dynamic group
    * for as long as `/api/queues` took, and those rows then popped in — reintroducing
-   * the shift this phase exists to remove. `e2e/ui-test.mjs` catches it.
+   * the shift this phase exists to remove.
    *
    * Phase 1 is best-effort as a whole: if it throws, phase 2 still renders the page
    * exactly as it did before any of this existed.

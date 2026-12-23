@@ -1,0 +1,20 @@
+# Invented titles. The keys are the ones `e2e/stubs/plex-title-library.mjs` answers for.
+bob:
+- {ratingKey: "801", title: "Copper Kettle (2020)"}
+- {ratingKey: "802", title: "Drift Harbor (2020)"}
+- {ratingKey: "803", title: "Early Lanterns (2020)"}
+- {ratingKey: "804", title: "Fallow Field (2020)"}
+- {ratingKey: "805", title: "Glass Orchard (2020)"}
+
+bob_alice:
+- {ratingKey: "806", title: "Hollow Bell (2020)"}
+- {ratingKey: "807", title: "Ivory Coastline (2020)"}
+
+bob_anime:
+- {ratingKey: "831", title: "Amber Circuit (2020)"}
+- {ratingKey: "832", title: "Bright Tides (2020)"}
+
+family_anime:
+- {ratingKey: "832", title: "Bright Tides (2020)"}
+
+bob_docs: []

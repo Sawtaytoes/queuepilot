@@ -77,12 +77,15 @@ export function ChannelFilters({
   const [audio, setAudio] = useState(
     channel.audio_language || "",
   )
-  const [showSections, setShowSections] = useState<
-    number[]
-  >([])
-  const [itemSections, setItemSections] = useState<
-    number[]
-  >([])
+  // Seeded HERE and not only in the effect below. A checkbox reads `isChecked` once, when it is
+  // first drawn, so a selection that arrives one effect later never shows: every library read as
+  // unchecked on a page load, while a Save still sent the right ones.
+  const [showSections, setShowSections] = useState(
+    () => libSelection(channel).show,
+  )
+  const [itemSections, setItemSections] = useState(
+    () => libSelection(channel).item,
+  )
 
   // Re-seed when the channel row or the profile key changes. `binding` and `stored` are read
   // when it does, and a change to either alone does not re-seed.
@@ -195,7 +198,7 @@ export function ChannelFilters({
 
       {/* F5: the 7 fieldsets scroll inside here; `#ch-save` stays OUTSIDE as the aside's
           pinned footer, always on screen. Every fieldset id and `.showsonly` is untouched,
-          so channels-test / verify-pr4-cutover keep passing. */}
+          so rules-page-test / verify-pr4-cutover keep passing. */}
       <div className="chfilters-scroll">
         <fieldset>
           <legend>Allowed ratings</legend>
