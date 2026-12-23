@@ -1065,11 +1065,6 @@ ul.grid .empty {
     /* The search box owns its line — it is the point of this bar. */
     flex-basis: 100%;
   }
-  .add > .results {
-    /* On a phone the list stays right under the box. The filters take a row each, so below them
-       it would open behind the on-screen keyboard. A tap outside the box closes it. */
-    top: 54px;
-  }
 }
 .results {
   list-style: none;
@@ -1088,6 +1083,13 @@ ul.grid .empty {
   background: var(--color-surface-overlay);
   display: none;
   z-index: 8;
+}
+@media (max-width: 760px) {
+  .add > .results {
+    /* On a phone the list stays right under the box. The filters take a row each, so below them
+       it would open behind the on-screen keyboard. A tap outside the box closes it. */
+    top: 54px;
+  }
 }
 .results.open {
   display: block;
