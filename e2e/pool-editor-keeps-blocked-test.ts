@@ -19,6 +19,7 @@ import {
 } from "./stubs/server-process.mjs"
 import { promises as fs } from "node:fs"
 import type { ChildProcess } from "node:child_process"
+import { testWindow } from "./testWindow.js"
 
 const PORT = 18784
 const QUEUES = "/tmp/queues-poolblock.yaml"
@@ -142,9 +143,7 @@ try {
       excludesOf(before).length === 1,
   )
 
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 950 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )

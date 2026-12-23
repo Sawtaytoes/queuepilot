@@ -1696,6 +1696,16 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
   server/node_modules/.bin/tsx e2e/tonight-preset-test.ts  # a preset card lands on the result card
 ```
 
+**Each browser script whose claim does not depend on the window runs in all four windows.** It
+opens `testWindow.page` (`e2e/testWindow.ts`), `E2E_WINDOW` picks the window, and
+`server/node_modules/.bin/tsx e2e/four-windows.ts <script>…` runs a script in all of them. CI does
+it in the `windows` job, one runner per window; the other gates are the `gates` job, and `ci` is
+the one result that branch protection and the deploy read. A new script goes into the `windows`
+job and into the list in [`docs/browser-test-windows.md`](docs/browser-test-windows.md), which also
+says why a few scripts keep a size of their own. ⚠️ **Never pin a script to one window to make it
+pass.** Fix the page, or make the script do the step the way a person does in that window
+([decision](docs/decisions/2026-12-22-browser-scripts-run-in-four-windows-on-four-runners.md)).
+
 The three browser gates that need a SHARED SERVER (`narrow-scroll`, `drag-stability`,
 `routing`) start their own in `ci.yml` with their own `WEB_PORT` and fixture paths. Run them by
 hand the same way — a bare `tsx e2e/narrow-scroll-test.ts` answers `ERR_CONNECTION_REFUSED`,
@@ -1710,7 +1720,7 @@ exactly this reason.
 
 The Playwright browser suites are gated on the `PLEX_TOKEN` secret and are **skipped on every
 PR**; the no-Plex browser gates always run, which is why picker/layout/routing claims belong
-there rather than in the gated block. All eighteen of them, in the order `ci.yml` runs them:
+there rather than in the gated block:
 
 | Gate | What it pins |
 | --- | --- |
@@ -1722,6 +1732,7 @@ there rather than in the gated block. All eighteen of them, in the order `ci.yml
 | `actions-menu-test.ts` | the Actions menu — the toolbar lost a button, the confirm names the count, and only the confirm writes |
 | `pending-dismiss-test.ts` | Pending Dismiss removes the pressed card immediately and keeps it absent after reload |
 | `calendar-view-test.ts` | the calendar view — which queues are listed, one column, and a date that reaches the SET |
+| `section-ui-test.ts` | the section tag, its row in the entry sheet, the modal, and the write |
 | `routing-test.ts` | the client router and the server's SPA fallback, together |
 | `pick-contract-test.ts` | the `pick.ts` ↔ `SelectListbox` contract |
 | `pool-editor-keeps-blocked-test.ts` | a pool edit does not drop Blocked |
@@ -1768,9 +1779,7 @@ in a 384px window. `.strip` (the poster carousel) and `text-overflow: ellipsis` 
 deliberate exceptions. A full-page screenshot per route and window is attached to the report
 (CI uploads it as `playwright-smoke-report`), compared against nothing. ⚠️ `@playwright/test` is
 pinned `~1.62.1` to the SAME Playwright as the harnesses, so the two never want different
-browser revisions — bump them together. ⚠️ The `tsx` harnesses in the table above still open
-their own fixed sizes; each is an interaction test at the size its gesture was written for, and
-moving one to the four windows is a per-harness change with its own triage, not a config flip.
+browser revisions — bump them together.
 
 `group-create-test.ts` is **deleted**, not forgotten. It pinned "a new queue joins the group
 on screen", and there is no group on screen any more — the landing filters by PEOPLE and a

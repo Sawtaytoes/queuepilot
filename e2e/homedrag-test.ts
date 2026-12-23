@@ -3,6 +3,7 @@ import {
   type BoundingBox,
   type Page,
 } from "./playwright.js"
+import { testWindow } from "./testWindow.js"
 const ok = (name: string, isPass: boolean) => {
   console.log(`${isPass ? "PASS" : "FAIL"} ${name}`)
   if (!isPass) process.exitCode = 1
@@ -38,9 +39,7 @@ async function boxOf(
   return box
 }
 const browser = await chromium.launch()
-const page = await browser.newPage({
-  viewport: { width: 1500, height: 950 },
-})
+const page = await browser.newPage(testWindow.page)
 page.on("pageerror", (error) =>
   console.log("PAGEERROR", error.message),
 )

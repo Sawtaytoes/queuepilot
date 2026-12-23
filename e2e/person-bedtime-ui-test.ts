@@ -10,7 +10,7 @@
 //      12:05 AM as `00:05`.
 //   3. **The row names the bedtime**, so the roster shows who has one without opening a row.
 //   4. **"No bedtime" clears it**, and a person with none is offered no such button.
-//   5. **The Narrow View never scrolls sideways** with the panel open.
+//   5. **Nothing is wider than the window** with the panel open, the modal and the panel included.
 //
 // The cast is the landing fixture's invented Ada, Grace and Linus. Plex is unreachable on purpose.
 //
@@ -28,6 +28,10 @@ import {
   killServer,
   REPO_ROOT,
 } from "./stubs/server-process.mjs"
+import {
+  sidewaysOverflow,
+  testWindow,
+} from "./testWindow.js"
 
 const PORT = Number(process.env.BEDTIME_PORT ?? 18803)
 const isShooting = process.argv.includes("--shots")
@@ -86,9 +90,7 @@ const openEditor = async (page: Page) => {
 let patches = 0
 
 try {
-  const context = await browser.newContext({
-    viewport: { height: 1000, width: 1420 },
-  })
+  const context = await browser.newContext(testWindow.page)
   await context.addInitScript(darkInit)
   const page = await context.newPage()
   page.on("request", (request) => {
@@ -208,60 +210,46 @@ try {
     .waitFor()
   assert.equal(await bedtimeOf("ada"), null)
   console.log("PASS No bedtime clears it")
-  await context.close()
 
-  // ── 5. the Narrow View ───────────────────────────────────────────────────────────────── //
+  // ── 5. it fits the window ────────────────────────────────────────────────────────────── //
+  // With a bedtime again: that is the panel at its widest, with "No bedtime" as a third button.
   await fetch(`${server.base}/api/people/ada`, {
     body: JSON.stringify({ bedtime: "20:30" }),
     headers: { "Content-Type": "application/json" },
     method: "PATCH",
   })
-  const narrowContext = await browser.newContext({
-    deviceScaleFactor: 3.75,
-    hasTouch: true,
-    isMobile: true,
-    viewport: { height: 824, width: 384 },
-  })
-  await narrowContext.addInitScript(darkInit)
-  const narrow = await narrowContext.newPage()
-  await openEditor(narrow)
-  await narrow
+  await openEditor(page)
+  await page
     .getByRole("button", {
       name: "Bedtime 8:30 PM for Ada",
     })
     .click()
-  await narrow.waitForSelector(
+  await page.waitForSelector(
     '[data-testid="bedtimepanel-ada"]',
   )
-  await narrow.waitForTimeout(400)
-  const overflow = await narrow.evaluate(() => {
+  await page.waitForTimeout(400)
+  assert.equal(await sidewaysOverflow(page), "")
+  const overflow = await page.evaluate(() => {
     const modal = document.querySelector("#peoplemodal")
     const panel = document.querySelector(
       '[data-testid="bedtimepanel-ada"]',
     )
-    const box = panel?.getBoundingClientRect()
     return {
-      document:
-        document.documentElement.scrollWidth -
-        document.documentElement.clientWidth,
       modal: modal
         ? modal.scrollWidth - modal.clientWidth
         : 0,
-      panelRight: box ? box.right : 0,
+      panelRight: panel?.getBoundingClientRect().right ?? 0,
       width: window.innerWidth,
     }
   })
   assert.ok(
-    overflow.document <= 0 &&
-      overflow.modal <= 0 &&
+    overflow.modal <= 0 &&
       overflow.panelRight <= overflow.width,
-    `the Narrow View scrolls sideways: ${JSON.stringify(overflow)}`,
+    `the open panel is wider than its modal or the window: ${JSON.stringify(overflow)}`,
   )
-  await shoot(narrow, "narrow")
-  console.log(
-    "PASS the Narrow View does not scroll sideways",
-  )
-  await narrowContext.close()
+  await shoot(page, testWindow.name)
+  console.log("PASS nothing is wider than the window")
+  await context.close()
 
   console.log("person-bedtime-ui-test: all checks passed")
 } finally {

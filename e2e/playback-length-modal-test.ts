@@ -24,6 +24,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { testWindow } from "./testWindow.js"
 
 const PORT = parseInt(process.env.WEB_PORT || "19341", 10)
 const BASE = `http://localhost:${PORT}`
@@ -155,9 +156,7 @@ try {
   await waitReady(`${BASE}/api/sets`)
 
   const browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 1000 },
-  })
+  const page = await browser.newPage(testWindow.page)
 
   try {
     // 1. Create a new Picks queue, switch Type to random, verify Playback length moves to 12

@@ -160,11 +160,14 @@ export function useGridDrag(
         // The pointer may have been cancelled in the same frame as the hold timer. The
         // window listeners still own the gesture, so capture is useful but not required.
       }
-      // BEFORE the dragging class lands: the class lifts the tile (scale/rotate on .thumb) but
+      // BEFORE the dragging mark lands: the mark lifts the tile (scale/rotate on .thumb) but
       // not its slot, and capturing first keeps the snapshot free of any of the drag's own
       // styling.
       captureSlots()
-      press.card.classList.add("dragging")
+      // An ATTRIBUTE, not a class. React owns the tile's `class`, and it rewrites the whole
+      // value when the full list arrives behind the first paint (`pending` becomes the tile's
+      // real state). A class added here by hand was lost at that moment, under a live drag.
+      press.card.dataset.dragging = "true"
       document.body.classList.add("gdrag") // enables the sibling glide transition
     }
 
@@ -178,12 +181,40 @@ export function useGridDrag(
       if (press?.card.hasPointerCapture?.(press.pointerId))
         press.card.releasePointerCapture(press.pointerId)
 
+      // React does not manage the mark, so it comes off here, on every way a press can end. Left
+      // on, the tile would look lifted for good, and every later drag would skip it.
+      if (press) delete press.card.dataset.dragging
+
       document.body.classList.remove("gdrag")
       window.removeEventListener("pointermove", onMove)
       window.removeEventListener("pointerup", onUp)
       window.removeEventListener("pointercancel", onUp)
       press = null
       busy.gridPress = false
+    }
+
+    /** End a press that will not drop, and put a tile it moved back where React last drew it. */
+    const abandonPress = () => {
+      if (press?.hasMoved) {
+        const { card, nextSibling, parent } = press
+
+        // React may have drawn the lanes again under the drag. A tile it took off the page must
+        // stay off: putting it back would leave a copy that nothing removes. And a tile it now
+        // uses for another queue is already in that queue's place.
+        if (
+          card.isConnected &&
+          parent?.isConnected &&
+          card.dataset.set === currentSet
+        )
+          parent.insertBefore(
+            card,
+            nextSibling?.parentNode === parent
+              ? nextSibling
+              : null,
+          )
+      }
+
+      endPress()
     }
 
     function onMove(event: PointerEvent) {
@@ -334,7 +365,7 @@ export function useGridDrag(
       // An empty lane's slot names no tile — the card simply goes in it.
       const others = [
         ...lane.querySelectorAll<HTMLElement>(
-          "li.tile:not(.dragging)",
+          "li.tile:not([data-dragging])",
         ),
       ]
       const bestTile = best.tile
@@ -367,7 +398,7 @@ export function useGridDrag(
       // one lane and opens one in the other, so the tiles that move are in both.
       const moving = [
         ...grid.querySelectorAll<HTMLElement>(
-          "li.tile:not(.dragging)",
+          "li.tile:not([data-dragging])",
         ),
       ]
 
@@ -487,8 +518,6 @@ export function useGridDrag(
 
         return
       }
-
-      card.classList.remove("dragging")
 
       // A stationary touch hold only armed the drag. It did not move anything, so it must
       // not save the existing order or open the tile menu as a second gesture.
@@ -729,20 +758,9 @@ export function useGridDrag(
         return
       }
 
-      if (press) {
-        // Put the node back where React last rendered it before dropping the press, the
-        // same restore `onUp` does. With the pick-up deferred a still finger is never
-        // dragging by now, so this is a belt-and-braces branch, not the common path.
-        if (press.isDragging) {
-          press.card.classList.remove("dragging")
-          press.parent?.insertBefore(
-            press.card,
-            press.nextSibling,
-          )
-        }
-
-        endPress()
-      }
+      // With the pick-up deferred a still finger is never dragging by now, so putting the
+      // tile back is a belt-and-braces branch here, not the common path.
+      if (press) abandonPress()
 
       if ((event.target as HTMLElement).closest(".thumb"))
         event.preventDefault()
@@ -766,7 +784,9 @@ export function useGridDrag(
         true,
       )
       grid.removeEventListener("contextmenu", onContextMenu)
-      endPress()
+      // Not only an unmount: this effect runs again when the registry changes the queue's lane
+      // or makes it a filtered one, and that can happen under a live drag.
+      abandonPress()
     }
   }, [currentSet, gridRef, isReorderable, setLane])
 }

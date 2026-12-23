@@ -173,12 +173,12 @@ try {
   await page.waitForTimeout(120) // let the FLIP transition be visibly in-flight
   const state = await page.evaluate(() => ({
     dragging: !!document.querySelector(
-      "#grid li.tile.dragging",
+      "#grid li.tile[data-dragging]",
     ),
     gdrag: document.body.classList.contains("gdrag"),
     liftedTransform: (() => {
       const thumb = document.querySelector(
-        "#grid li.tile.dragging .thumb",
+        "#grid li.tile[data-dragging] .thumb",
       )
       return thumb
         ? getComputedStyle(thumb).transform
@@ -186,7 +186,7 @@ try {
     })(),
     siblingTransition: (() => {
       const sibling = document.querySelector(
-        "#grid li.tile:not(.dragging)",
+        "#grid li.tile:not([data-dragging])",
       )
       return sibling
         ? getComputedStyle(sibling).transitionProperty

@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises"
 import { chromium } from "./playwright.js"
 import { readerHandoff } from "../server/src/providers/readerHandoff.js"
 
+// Opens all four test windows itself: the page has no app behind it, so one run covers them.
 const server = createServer((req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8")
   if (req.url?.startsWith("/fixture-reader")) {

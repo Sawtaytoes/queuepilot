@@ -84,9 +84,8 @@ jobs:
       reportLink: run
     secrets: inherit
 
-  ci:
+  gates:
     needs: [changes]
-    # Skipped, not absent: this still posts its status context.
     if: ${{ needs.changes.outputs.isDocsOnly != 'true' }}
     runs-on: ubuntu-latest
     # A CI job that stops making progress must FAIL, not sit there.
@@ -679,19 +678,6 @@ jobs:
       - name: The roster editor (offline)
         run: $TSX e2e/roster-editor-test.ts
 
-      # THE PEOPLE-GROUP EDITOR GATE. This drives the saved-group form in a browser, because the
-      # route tests cannot see whether New resets the form, whether Create is reachable, or whether
-      # the Rule picker can change an all-optional group into a counted rule.
-      - name: The people-group editor (offline)
-        run: $TSX e2e/people-group-editor-test.ts
-
-      # THE BEDTIME FORM GATE. A person's bedtime is set in the people editor with three pickers,
-      # and nothing is written until Save; 8:30 PM is stored as `20:30` and 12:05 AM as `00:05`;
-      # "No bedtime" clears it; and the Narrow View does not scroll sideways with the panel open.
-      # The HTTP contract is `peopleBedtimeRoutes.test.ts`.
-      - name: The bedtime form (offline)
-        run: $TSX e2e/person-bedtime-ui-test.ts
-
       # THE WP-4e GATE. The board-game provider stopped speaking HTTP; this is what says the
       # same queue still produces the same lineup. One invented shelf is expressed TWICE — as
       # hand-written objects behind a real http server running the sibling app's transcribed
@@ -856,7 +842,126 @@ jobs:
           path: e2e/playwright-report/
           retention-days: 14
 
-      # Drag stability — ALWAYS runs, for the same reason as the narrow-view gate: the
+      # THE NOW PLAYING BAR FOR A QUEUEPILOT TV SITTING. Plex never names one, so the TV's own
+      # events fill the bar. A real server, broker, and page over a second player: the controls
+      # name that player, and Stop hides a sitting the TV goes on reporting as paused.
+      - name: Now playing bar — a QueuePilot TV sitting (offline)
+        run: $TSX e2e/native-now-playing-test.ts
+
+      # A warm /api/queues makes no provider call, and `?fresh=1` is the only thing that does.
+      # Browserless; its own server against a COUNTING stub Plex.
+      #
+      # It counts calls rather than timing anything on purpose — a wall-clock assertion on a
+      # shared runner is a flake, and the claim worth pinning is not "fast", it is "asked
+      # nobody". It also pins the other half: that the refresh pass picks up a change made
+      # behind the app's back, so the cached answer is safe to serve rather than merely quick
+      # (decision `2026-08-26-a-provider-read-is-cached-and-the-page-revalidates-after-it-paints`).
+      - name: A warm page makes no provider call (stub Plex, counting)
+        run: $TSX e2e/provider-cache-test.ts
+
+      # Browser e2e (Playwright) — GATED on the PLEX_TOKEN secret. These suites
+      # import chromium from `e2e/playwright.ts` and drive a Chromium browser,
+      # and the shared server they hit talks to Plex. We can't call e2e/run.sh
+      # directly (it `source`s the sandbox-only /mnt/.../agentic/.env), so we
+      # replicate its per-suite loop inline: fresh server + fixture files per
+      # suite. Playwright is installed at the repo ROOT because that is the first
+      # entry in `e2e/playwright.ts`'s lookup list — it resolves the package at
+      # runtime through `createRequire`, so it is never a typecheck dependency
+      # (the `e2e typecheck` step above runs long before this install).
+      - name: Browser e2e (Playwright, gated on PLEX_TOKEN secret)
+        if: env.PLEX_TOKEN != ''
+        env:
+          QUEUES_PATH: /tmp/queues-ui.yaml
+          SETS_PATH: /tmp/sets-ui.yaml
+          WEB_PORT: '18768'
+          NODE_TLS_REJECT_UNAUTHORIZED: '0'
+        run: |
+          # suites assert the degraded no-broker path — keep MQTT unset
+          unset MQTT_HOST MQTT_PORT MQTT_USER MQTT_PASS
+          fail=0
+          for t in kbd-undo-test ui-test homedrag-test channels-test sse-test; do
+            echo "=== $t ==="
+            rm -rf /tmp/sets-ui.yaml /tmp/sets-ui.yaml.lock /tmp/queues-ui.yaml.lock /tmp/.history.json
+            cp e2e/fixtures/queues.fixture.yaml /tmp/queues-ui.yaml
+            "$TSX" server/src/index.ts >/tmp/web-e2e.log 2>&1 &
+            SRV=$!; sleep 1.5
+            "$TSX" "e2e/$t.ts" || fail=$((fail+1))
+            kill $SRV 2>/dev/null || true; wait $SRV 2>/dev/null || true
+          done
+          echo "browser suites failed: $fail"; exit $fail
+
+  # THE BROWSER SCRIPTS WHOSE CLAIM DOES NOT DEPEND ON THE WINDOW, once in each of the fleet's
+  # four windows. One runner per window, side by side: in one job the four passes would add
+  # about 18 minutes to every run. `E2E_WINDOW` picks the window (`e2e/testWindow.ts`). A script
+  # about one certain size stays in `gates`. The list, with the reasons, is
+  # `docs/browser-test-windows.md`.
+  windows:
+    name: windows (${{ matrix.window }})
+    needs: [changes]
+    if: ${{ needs.changes.outputs.isDocsOnly != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # Every window reports, so one run shows whether a fault is in one window or in all.
+      fail-fast: false
+      matrix:
+        window: [narrow, tall, wide, ultrawide]
+    env:
+      E2E_WINDOW: ${{ matrix.window }}
+      TSX: server/node_modules/.bin/tsx
+      PNPM: pnpm
+    steps:
+      # The setup is the same as in `gates`, and the reasons for each step are there.
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Install (pnpm workspaces)
+        run: |
+          npm install --global --force --allow-scripts=pnpm pnpm@12.9.1
+          pnpm_global_bin="$(npm prefix --global)/bin"
+          export PATH="$pnpm_global_bin:$PATH"
+          echo "$pnpm_global_bin" >> "$GITHUB_PATH"
+          $PNPM install --frozen-lockfile --store-dir ~/.local/share/pnpm/store
+
+      - name: Resolve the pinned Playwright version
+        id: pw
+        run: echo "version=$(node -p "require('./e2e/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      - name: Install chromium
+        timeout-minutes: 15
+        run: |
+          PW=e2e/node_modules/.bin/playwright
+          DEBIAN_FRONTEND=noninteractive timeout 300 "$PW" install-deps chromium \
+            || echo "playwright install-deps failed or timed out (apt mirror?) — continuing; the runner image ships chromium's libs"
+          timeout 600 "$PW" install chromium
+
+      - name: Web build
+        run: $PNPM --filter queuepilot-web run build
+
+      # THE PEOPLE-GROUP EDITOR GATE. This drives the saved-group form in a browser, because the
+      # route tests cannot see whether New resets the form, whether Create is reachable, or whether
+      # the Rule picker can change an all-optional group into a counted rule.
+      - name: The people-group editor (offline)
+        run: $TSX e2e/people-group-editor-test.ts
+
+      # THE BEDTIME FORM GATE. A person's bedtime is set in the people editor with three pickers,
+      # and nothing is written until Save; 8:30 PM is stored as `20:30` and 12:05 AM as `00:05`;
+      # "No bedtime" clears it; and the open panel fits the window.
+      # The HTTP contract is `peopleBedtimeRoutes.test.ts`.
+      - name: The bedtime form (offline)
+        run: $TSX e2e/person-bedtime-ui-test.ts
+
+      # Drag stability — ALWAYS runs, for the same reason as the narrow-view gate in `gates`: the
       # PLEX_TOKEN-gated browser suites are skipped on every PR, and `homedrag-test` /
       # `ui-test` live there. Neither would have caught this anyway.
       #
@@ -865,8 +970,6 @@ jobs:
       # is the PATH the tile takes, so this records its index over time and counts direction
       # reversals. Against the unfixed code: 17 reversals, 22 re-inserts, 196 style writes for
       # one drag. After: 0, 2 and 16.
-      #
-      # Reuses the chromium the narrow-view step installed — keep it AFTER that step.
       - name: Drag stability (browser, no Plex needed)
         env:
           QUEUES_PATH: /tmp/queues-drag.yaml
@@ -888,8 +991,6 @@ jobs:
       # captured at grab, after a drag that deliberately never re-renders. It spawns its own
       # server (its two queues need different fixtures from the shared one) and needs no
       # Plex, so it runs on every PR rather than in the PLEX_TOKEN-gated block.
-      #
-      # Reuses the chromium the narrow-view step installed — keep it AFTER that step.
       - name: Lane drag — promote and demote (browser, no Plex needed)
         run: $TSX e2e/lane-drag-test.ts
 
@@ -899,10 +1000,13 @@ jobs:
       # draws the circle. tsc cannot read CSS, Biome sees a string, and axe passes an
       # invisible glyph — asking the browser what it painted is the only check there is.
       # Spawns its own server, needs no Plex.
-      #
-      # Reuses the chromium the narrow-view step installed — keep it AFTER that step.
       - name: Tile chrome — the select mark paints, and the lane button moves (browser, no Plex needed)
         run: $TSX e2e/tile-lane-test.ts
+
+      # A SECTION of one item: the tag on its tile, its row in the entry sheet, the modal, and
+      # the write. Its own server, no Plex.
+      - name: Section editor — the tag, the row, the modal, and the write (browser, no Plex needed)
+        run: $TSX e2e/section-ui-test.ts
 
       # The entry-level Shuffle picker is a different axis from the Random pool lane. This
       # gate opens the real entry sheet, changes the picker, and pins the tag, neutral
@@ -919,16 +1023,8 @@ jobs:
       # cannot (the lane moves, the start point, Skip) and a long press is one gesture, not
       # two — the hold used to arm the reorder drag AND pop the menu over the picked-up tile.
       # Same shape as the step above: its own server, no Plex, so it runs on every PR.
-      #
-      # Reuses the chromium the narrow-view step installed — keep it AFTER that step.
       - name: Tile menu — lane rows, and a long press that is not also a drag
         run: $TSX e2e/tile-menu-test.ts
-
-      # THE NOW PLAYING BAR FOR A QUEUEPILOT TV SITTING. Plex never names one, so the TV's own
-      # events fill the bar. A real server, broker, and page over a second player: the controls
-      # name that player, and Stop hides a sitting the TV goes on reporting as paused.
-      - name: Now playing bar — a QueuePilot TV sitting (offline)
-        run: $TSX e2e/native-now-playing-test.ts
 
       # THE ACTIONS MENU. The queue's two destructive actions sit in one menu — `Remove all
       # completed` MOVED off the toolbar and `Mark all unwatched` is new — and each row is
@@ -937,8 +1033,6 @@ jobs:
       # assertion that matters most is a NEGATIVE — choosing a row must write nothing until
       # the confirm's own button is pressed. Same shape as the two steps above: its own
       # server, no Plex, so it runs on every PR.
-      #
-      # Reuses the chromium the narrow-view step installed — keep it AFTER that step.
       - name: Actions menu — the confirm names the count, and only the confirm writes
         run: $TSX e2e/actions-menu-test.ts
 
@@ -954,34 +1048,30 @@ jobs:
       # fixture holding every combination of the two settings at once, and needs no Plex. It
       # pins the four product rules a re-implementation drops — a queue with no dates is
       # absent, the list is ONE COLUMN, a rotation pool is offered no reset date, and a date
-      # changed here reaches the SET — plus the Narrow View's geometry and the ban on a timer.
-      #
-      # Reuses the chromium the narrow-view step installed — keep it AFTER that step.
+      # changed here reaches the SET — plus the page's fit in the window and the ban on a timer.
       - name: Calendar view — the second editor for date-based settings (browser, no Plex needed)
         timeout-minutes: 15
         run: $TSX e2e/calendar-view-test.ts
 
       # Playback length in SetModal and DynModal: creating a random picks queue or switching
       # Type/Behavior must move an untouched Playback length to the new default instead of
-      # stamping `length: 1` onto disk. Reuses the chromium installed above.
+      # stamping `length: 1` onto disk.
       - name: Playback length modal defaults (browser, no Plex needed)
         timeout-minutes: 15
         run: $TSX e2e/playback-length-modal-test.ts
 
       # Outside plays that count: the queue editor's Plex Home profile boxes. Pins that they
       # show only on a queue keeping its own history, store an inclusive list by the name the
-      # profile gate uses, leave the file sparse, and are refused on a rotation pool. Reuses
-      # the chromium installed above.
+      # profile gate uses, leave the file sparse, and are refused on a rotation pool.
       - name: Outside plays that count — editor profile boxes (browser, no Plex needed)
         timeout-minutes: 15
         run: $TSX e2e/history-profiles-ui-test.ts
 
       # Path routing: the client router and the server's SPA fallback, pinned together.
-      # ALWAYS runs, like the narrow-view gate above and for the same reason — the
+      # ALWAYS runs, like the narrow-view gate in `gates` and for the same reason — the
       # PLEX_TOKEN-gated suites below are skipped on every PR, so a routing regression
       # would otherwise reach main unchallenged. It needs no token (URLs and header chrome
-      # render on the degraded no-Plex path) and reuses the chromium the step above
-      # installed, so keep it AFTER that step.
+      # render on the degraded no-Plex path).
       #
       # What it exists to catch: `hasSpaFallback` reads like tidiness and was deliberately
       # `false` for the whole hash-routing era. Flip it back and lint, typecheck, the unit
@@ -1014,8 +1104,7 @@ jobs:
       # Runs a `vite` dev server on its own port against a dependency-free
       # harness page (web/e2e-harness/) that mounts the real component. The
       # page is dev-only: vite.config.ts names one build entry, so it is not
-      # in dist/. Reuses the chromium the narrow-view step above installed —
-      # keep it AFTER that step.
+      # in dist/.
       - name: pick.ts picker contract (browser, no Plex needed)
         run: $TSX e2e/pick-contract-test.ts
 
@@ -1048,17 +1137,6 @@ jobs:
       # (decision `2026-08-26-a-collection-re-order-is-invisible-so-the-panel-re-reads`).
       - name: A re-ordered collection reaches the panel (browser, stub Plex)
         run: $TSX e2e/collection-reorder-test.ts
-
-      # A warm /api/queues makes no provider call, and `?fresh=1` is the only thing that does.
-      # Browserless; its own server against a COUNTING stub Plex.
-      #
-      # It counts calls rather than timing anything on purpose — a wall-clock assertion on a
-      # shared runner is a flake, and the claim worth pinning is not "fast", it is "asked
-      # nobody". It also pins the other half: that the refresh pass picks up a change made
-      # behind the app's back, so the cached answer is safe to serve rather than merely quick
-      # (decision `2026-08-26-a-provider-read-is-cached-and-the-page-revalidates-after-it-paints`).
-      - name: A warm page makes no provider call (stub Plex, counting)
-        run: $TSX e2e/provider-cache-test.ts
 
       # The shelf's ✕. Browser, no Plex, its own server and temp files.
       #
@@ -1128,33 +1206,20 @@ jobs:
       - name: A play records who played (browser, no Plex needed)
         run: $TSX e2e/board-game-play-test.ts
 
-      # Browser e2e (Playwright) — GATED on the PLEX_TOKEN secret. These suites
-      # import chromium from `e2e/playwright.ts` and drive a Chromium browser,
-      # and the shared server they hit talks to Plex. We can't call e2e/run.sh
-      # directly (it `source`s the sandbox-only /mnt/.../agentic/.env), so we
-      # replicate its per-suite loop inline: fresh server + fixture files per
-      # suite. Playwright is installed at the repo ROOT because that is the first
-      # entry in `e2e/playwright.ts`'s lookup list — it resolves the package at
-      # runtime through `createRequire`, so it is never a typecheck dependency
-      # (the `e2e typecheck` step above runs long before this install).
-      - name: Browser e2e (Playwright, gated on PLEX_TOKEN secret)
-        if: env.PLEX_TOKEN != ''
+  # THE ONE RESULT. Branch protection requires a check named `ci`, and `docker-deploy.yml` reads
+  # the job of that name, so it must fail when any window or gate did.
+  #
+  # `always()`, because a job whose `needs` failed is SKIPPED by default, and GitHub accepts a
+  # skipped required check. A docs-only change still skips it, which is what the deploy reads.
+  ci:
+    needs: [changes, gates, windows]
+    if: ${{ always() && needs.changes.outputs.isDocsOnly != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every gate and every window passed
         env:
-          QUEUES_PATH: /tmp/queues-ui.yaml
-          SETS_PATH: /tmp/sets-ui.yaml
-          WEB_PORT: '18768'
-          NODE_TLS_REJECT_UNAUTHORIZED: '0'
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          # suites assert the degraded no-broker path — keep MQTT unset
-          unset MQTT_HOST MQTT_PORT MQTT_USER MQTT_PASS
-          fail=0
-          for t in kbd-undo-test ui-test homedrag-test channels-test sse-test; do
-            echo "=== $t ==="
-            rm -rf /tmp/sets-ui.yaml /tmp/sets-ui.yaml.lock /tmp/queues-ui.yaml.lock /tmp/.history.json
-            cp e2e/fixtures/queues.fixture.yaml /tmp/queues-ui.yaml
-            "$TSX" server/src/index.ts >/tmp/web-e2e.log 2>&1 &
-            SRV=$!; sleep 1.5
-            "$TSX" "e2e/$t.ts" || fail=$((fail+1))
-            kill $SRV 2>/dev/null || true; wait $SRV 2>/dev/null || true
-          done
-          echo "browser suites failed: $fail"; exit $fail
+          echo "changes, gates, windows: $RESULTS"
+          [ "$RESULTS" = "success success success" ]

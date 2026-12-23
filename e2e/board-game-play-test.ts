@@ -26,6 +26,10 @@ import {
   stopBoardGameServer,
 } from "./board-game-play-harness.js"
 import { chromium } from "./playwright.js"
+import {
+  sidewaysOverflow,
+  testWindow,
+} from "./testWindow.js"
 
 const PORT = 18847
 const ok = (
@@ -55,9 +59,7 @@ const rows = <T>(sql: string): T[] => {
 }
 
 try {
-  const page = await browser.newPage({
-    viewport: { width: 1440, height: 1100 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )
@@ -117,8 +119,10 @@ try {
           .length,
     )
     ok(
-      "and it is a GRID at this width, not a column of full-width rows",
-      columns > 1,
+      testWindow.isNarrow
+        ? "and it is one column on the phone"
+        : "and it is a GRID at this width, not a column of full-width rows",
+      testWindow.isNarrow ? columns === 1 : columns > 1,
       `columns=${columns}`,
     )
   }
@@ -479,33 +483,16 @@ try {
     )
   }
 
-  // ── 7. The Narrow View ──────────────────────────────────────────────────────────── //
+  // ── 7. It fits the window ─────────────────────────────────────────────────────────── //
   {
-    await page.setViewportSize({ width: 390, height: 900 })
     await openCollection()
     await page.waitForTimeout(400)
 
-    const overflow = await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth -
-        document.documentElement.clientWidth,
-    )
+    const overflow = await sidewaysOverflow(page)
     ok(
-      "the Narrow View does not scroll sideways",
-      overflow <= 0,
-      `overflow=${overflow}px`,
-    )
-
-    const columns = await page.$eval(
-      "#collection-grid",
-      (el) =>
-        getComputedStyle(el).gridTemplateColumns.split(" ")
-          .length,
-    )
-    ok(
-      "and the shelf is one column there",
-      columns === 1,
-      `columns=${columns}`,
+      "nothing is wider than the window",
+      overflow === "",
+      overflow,
     )
   }
 } finally {

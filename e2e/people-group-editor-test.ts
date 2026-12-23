@@ -13,6 +13,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { testWindow } from "./testWindow.js"
 
 const PORT = 18802
 const env = {
@@ -73,9 +74,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
 
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 1000 },
-  })
+  const context = await browser.newContext(testWindow.page)
   await context.addInitScript(() => {
     try {
       localStorage.setItem("charcuterie-scheme", "dark")

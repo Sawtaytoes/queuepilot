@@ -38,6 +38,7 @@ import {
   spawnServer,
 } from "./stubs/server-process.mjs"
 import { defined } from "../server/src/defined.js"
+import { testWindow } from "./testWindow.js"
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -115,9 +116,7 @@ try {
   await waitReady(`${BASE}/api/queues`)
 
   const browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 1000 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )

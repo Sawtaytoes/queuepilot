@@ -21,7 +21,7 @@
 //   6. the Add control offers exactly the queues that are NOT on the calendar, and adding one
 //      opens a row for it — otherwise a queue could only get its first date from the Set
 //      editor;
-//   7. the Narrow View does not scroll sideways with four pickers on a row;
+//   7. nothing is wider than the window with four pickers on a row;
 //   8. NO TIMER, anywhere in the feature. Both settings are evaluated on a read and that is
 //      the decision in both records, so the view is grepped the way
 //      `seasonal-reset-test.ts` §6b greps the three server modules.
@@ -42,6 +42,10 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import {
+  sidewaysOverflow,
+  testWindow,
+} from "./testWindow.js"
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -174,9 +178,7 @@ try {
   }
 
   const browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 1100 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )
@@ -493,42 +495,25 @@ try {
     '[data-testid="calendar-bob-season-end-day"]',
   )
 
-  // ── 7. The Narrow View does not scroll sideways ──────────────────────────────────────── //
-  const narrow = await browser.newPage({
-    viewport: { width: 390, height: 844 },
-  })
-  narrow.on("pageerror", (error) =>
-    console.log("PAGEERROR", error.message),
-  )
-  await narrow.goto(`${BASE}/calendar`, {
-    waitUntil: "domcontentloaded",
-  })
-  await narrow.waitForSelector("#calendar-rows", {
-    timeout: 30000,
-  })
-  await settle(narrow)
-  const overflow = await narrow.evaluate(() => ({
-    client: document.documentElement.clientWidth,
-    scroll: document.documentElement.scrollWidth,
-  }))
+  // ── 7. It fits the window ────────────────────────────────────────────────────────────── //
+  const overflow = await sidewaysOverflow(page)
   check(
-    "the Narrow View does not scroll horizontally",
-    overflow.scroll <= overflow.client,
-    `${overflow.scroll} > ${overflow.client}`,
+    "nothing is wider than the window",
+    overflow === "",
+    overflow,
   )
-  const narrowTracks = await narrow.$eval(
+  const endTracks = await page.$eval(
     "#calendar-rows",
     (ul) =>
       getComputedStyle(ul).gridTemplateColumns.split(" ")
         .length,
   )
   check(
-    "…and the list is still one column",
-    narrowTracks === 1,
-    `${narrowTracks} tracks`,
+    "…and the list is one column",
+    endTracks === 1,
+    `${endTracks} tracks`,
   )
 
-  await narrow.close()
   await browser.close()
 } finally {
   killServer(srv)

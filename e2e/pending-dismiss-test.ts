@@ -15,6 +15,7 @@ import {
   SETS_YAML,
   startStubPlex,
 } from "./stubs/plex-pending-libraries.mjs"
+import { testWindow } from "./testWindow.js"
 
 const PORT = Number(process.env.WEB_PORT ?? 18908)
 const PLEX_PORT = Number(
@@ -70,9 +71,7 @@ const server = spawnServer({
 try {
   await waitReady(`${BASE}/api/pending`)
   const browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1280, height: 800 },
-  })
+  const page = await browser.newPage(testWindow.page)
   const before = (await fetch(`${BASE}/api/pending`).then(
     (response) => response.json(),
   )) as {

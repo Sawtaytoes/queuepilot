@@ -19,6 +19,7 @@
 // Needs no Plex token: every assertion is about URLs, the router and the header chrome,
 // all of which render on the degraded no-Plex path.
 import { chromium } from "./playwright.js"
+import { testWindow } from "./testWindow.js"
 
 const PORT = process.env.WEB_PORT || 18768
 const BASE = `http://localhost:${PORT}`
@@ -78,9 +79,7 @@ for (const path of [
 
 // --- 2. The CLIENT half ------------------------------------------------------------- //
 const browser = await chromium.launch()
-const page = await browser.newPage({
-  viewport: { width: 1280, height: 800 },
-})
+const page = await browser.newPage(testWindow.page)
 page.on("pageerror", (error) =>
   console.log("PAGEERROR", error.message),
 )
@@ -593,8 +592,16 @@ ok(
     waitUntil: "domcontentloaded",
   })
   await page.waitForSelector("a.open")
-  // Picks starts collapsed. Expand it so this ROUTING check has a long page to scroll.
+  // Picks starts collapsed. Expand it so this ROUTING check has a long page to scroll. In the
+  // taller windows the fixture's shelves still fit, so one of them is made taller than any
+  // window: the claim is about the scroll position, not about how many shelves there are.
   await page.click("#collapseall")
+  await page
+    .locator("#shelves .shelf")
+    .first()
+    .evaluate((shelf) => {
+      ;(shelf as HTMLElement).style.minHeight = "150vh"
+    })
   await page.locator("main").evaluate((main) => {
     main.scrollTop = main.scrollHeight
   })

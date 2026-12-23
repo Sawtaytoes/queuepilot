@@ -27,6 +27,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { clickUndo, testWindow } from "./testWindow.js"
 
 const PORT = parseInt(
   process.env.WEB_PORT_MEMBERS || "18785",
@@ -160,9 +161,7 @@ try {
   await storeMembers(["701", "702"])
 
   browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 1200 },
-  })
+  const page = await browser.newPage(testWindow.page)
   const pageErrors: string[] = []
   page.on("pageerror", (error) =>
     pageErrors.push(String(error)),
@@ -804,12 +803,7 @@ try {
     "the members are read after the save",
     () => membersReads > readsBefore,
   )
-  await page.waitForSelector("#undo:not([disabled])", {
-    timeout: 15000,
-  })
-  await page.evaluate(() =>
-    document.querySelector<HTMLElement>("#undo")?.click(),
-  )
+  await clickUndo(page)
   await waitUntil("the undo is answered", () => isUndone)
   await waitForQuiet()
   ok(

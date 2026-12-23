@@ -32,6 +32,7 @@ import {
   startTonightServer,
   stopTonightServer,
 } from "./tonight-harness.js"
+import { testWindow } from "./testWindow.js"
 
 const PORT = 18845
 const ok = (
@@ -49,9 +50,7 @@ const server = await startTonightServer(PORT)
 const browser = await chromium.launch()
 
 try {
-  const page = await browser.newPage({
-    viewport: { width: 1420, height: 1100 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )

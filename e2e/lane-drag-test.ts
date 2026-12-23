@@ -31,6 +31,8 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { defined } from "../server/src/defined.js"
+import { testWindow } from "./testWindow.js"
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -104,9 +106,7 @@ try {
   await waitReady(`${BASE}/api/queues`)
 
   const browser = await chromium.launch()
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 1100 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )
@@ -158,6 +158,45 @@ try {
       )
       await page.waitForTimeout(16)
     }
+    await page.mouse.up()
+    await page.waitForTimeout(700)
+  }
+
+  /**
+   * Pick a tile up and carry it to a drop strip that may be below the window. A tall list puts
+   * the pool's strip past the bottom edge, so the tile is held there and the page scrolls under
+   * it, exactly as a person reaches a lane they cannot see yet.
+   */
+  const carryTo = async (
+    from: [number, number],
+    selector: string,
+  ) => {
+    const { height } = defined(testWindow.page.viewport)
+    const isInView = (point: [number, number]) =>
+      point[1] > 0 && point[1] < height - 80
+    let target = defined(await centreOf(selector))
+    if (isInView(target)) return dragTo(from, target)
+
+    await page.mouse.move(from[0], from[1])
+    await page.mouse.down()
+    await page.mouse.move(from[0], height / 2, {
+      steps: 8,
+    })
+    await page.mouse.move(from[0], height - 6, {
+      steps: 8,
+    })
+    for (
+      let attempt = 0;
+      attempt < 100 && !isInView(target);
+      attempt += 1
+    ) {
+      await page.waitForTimeout(100)
+      target = defined(await centreOf(selector))
+    }
+    await page.mouse.move(target[0], target[1], {
+      steps: 12,
+    })
+    await page.waitForTimeout(100)
     await page.mouse.up()
     await page.waitForTimeout(700)
   }
@@ -308,12 +347,20 @@ try {
   })
   await page.waitForTimeout(1500)
 
-  const poolStrip = await centreOf(
-    'ul.grid[data-lane="random"] .dropstrip',
-  )
-  const firstOrdered = await centreOf(
-    "#grid-priority li.tile .thumb",
-  )
+  const poolStripSelector =
+    'ul.grid[data-lane="random"] .dropstrip'
+  const poolStrip = await centreOf(poolStripSelector)
+  // On the phone the filters push the first poster below the window, so it is scrolled to first.
+  // The press is on the poster's lower corner: the middle can hold the ▶, which owns its press.
+  const firstOrdered = (await page.evaluate(() => {
+    const poster = document.querySelector(
+      "#grid-priority li.tile .thumb",
+    )
+    if (!poster) return null
+    poster.scrollIntoView({ block: "center" })
+    const box = poster.getBoundingClientRect()
+    return [box.x + 10, box.bottom - 10]
+  })) as [number, number] | null
   assert.ok(
     poolStrip && firstOrdered,
     "need a pool strip and an ordered tile",
@@ -326,7 +373,7 @@ try {
   )
 
   writes.length = 0
-  await dragTo(firstOrdered, poolStrip)
+  await carryTo(firstOrdered, poolStripSelector)
 
   const demote = writes.find((write) =>
     write.url.includes("/placement"),
@@ -347,6 +394,8 @@ try {
     `patched ${demote?.url.split("/items/")[1]}, dragged ${demotedKey}`,
   )
 
+  // Fixed at 390x640 in every window: the claim is that the page scrolls under a held tile, so
+  // the list must be taller than the window, and in the ultrawide window it is not.
   // ── TOUCH: the number owns its hold, and a poster hold always becomes a drag ───────────
   await page.setViewportSize({ width: 390, height: 640 })
   await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {
@@ -440,7 +489,7 @@ try {
       (element) =>
         element
           .closest("li.tile")
-          ?.classList.contains("dragging") === true,
+          ?.hasAttribute("data-dragging") === true,
     ),
     "the tile was not dragging after the 200 ms hold",
   )
@@ -463,7 +512,7 @@ try {
         (element) =>
           element
             .closest("li.tile")
-            ?.classList.contains("dragging") === true,
+            ?.hasAttribute("data-dragging") === true,
       )),
     "the Play / lane menu opened over the drag",
   )

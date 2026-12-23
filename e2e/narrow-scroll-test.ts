@@ -47,6 +47,7 @@ const ok = (name: string, isPass: boolean) => {
 
 // 390px is the reported width (iPhone 14/15 CSS width); 320px is the narrowest screen
 // still in the wild and the one a fixed `min-width` breaks first.
+// Fixed on purpose: the claim is about phones narrower than the `narrow` test window.
 const WIDTHS = [390, 320]
 
 const browser = await chromium.launch()

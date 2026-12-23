@@ -3,6 +3,7 @@
 // Port is overridable (WEB_PORT) so this suite can run on a private port outside run.sh.
 import { chromium } from "./playwright.js"
 import { readOptions } from "./pick.js"
+import { testWindow } from "./testWindow.js"
 const PORT = process.env.WEB_PORT || 18768
 const BASE = `http://localhost:${PORT}`
 const ok = (name: string, isPass: boolean) => {
@@ -20,9 +21,7 @@ interface QueuesResponse {
 }
 
 const browser = await chromium.launch()
-const page = await browser.newPage({
-  viewport: { width: 1400, height: 900 },
-})
+const page = await browser.newPage(testWindow.page)
 page.on("pageerror", (error) =>
   console.log("PAGEERROR", error.message),
 )
@@ -448,7 +447,8 @@ await page.waitForFunction(
 )
 ok("delete removes shelf", true)
 
-// 12. Narrow View: toolbar re-mounts into content.
+// 12. Narrow View: toolbar re-mounts into content. A fixed size, because the claim is about
+// crossing the breakpoint in an open page.
 await page.setViewportSize({ width: 480, height: 900 })
 await page.waitForTimeout(200)
 ok(

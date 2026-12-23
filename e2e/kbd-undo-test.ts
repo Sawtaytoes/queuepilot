@@ -1,12 +1,15 @@
 import { chromium } from "./playwright.js"
+import {
+  clickRedo,
+  clickUndo,
+  testWindow,
+} from "./testWindow.js"
 const ok = (name: string, isPass: boolean) => {
   console.log(`${isPass ? "PASS" : "FAIL"} ${name}`)
   if (!isPass) process.exitCode = 1
 }
 const browser = await chromium.launch()
-const page = await browser.newPage({
-  viewport: { width: 1400, height: 950 },
-})
+const page = await browser.newPage(testWindow.page)
 page.on("pageerror", (error) =>
   console.log("PAGEERROR", error.message),
 )
@@ -63,7 +66,9 @@ ok(
 )
 
 // Header search keyboard: Enter opens Add-to menu, arrows walk it, Enter adds.
-await page.click("#back")
+// The phone has no Back button in the header; there it is the browser's own Back.
+if (testWindow.isNarrow) await page.goBack()
+else await page.click("#back")
 await page.waitForSelector("#home:not([hidden]) .shelf")
 await page.fill("#gsearch", "duel")
 await page.waitForSelector("#gresults.open li", {
@@ -110,7 +115,7 @@ const kcount = await page.textContent(
   '.shelf[data-set="bob"] .sec',
 )
 isHoldingQueues = true
-await page.click("#undo")
+await clickUndo(page)
 await page.waitForFunction(
   (countText) =>
     document.querySelector('.shelf[data-set="bob"] .sec')
@@ -132,7 +137,7 @@ await page.waitForFunction(
   undefined,
   { timeout: 15000 },
 )
-await page.click("#redo")
+await clickRedo(page)
 await page.waitForFunction(
   (countText) =>
     document.querySelector('.shelf[data-set="bob"] .sec')

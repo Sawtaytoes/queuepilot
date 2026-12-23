@@ -37,6 +37,7 @@ import {
   readOptions,
   readOptionValues,
 } from "./pick.js"
+import { testWindow } from "./testWindow.js"
 
 // Its own port, unrelated to WEB_PORT: this suite deliberately does not use
 // the shared app server, so it cannot collide with one that is running.
@@ -145,7 +146,7 @@ const waitForServer = async () => {
 await waitForServer()
 
 const browser = await chromium.launch()
-const page = await browser.newPage()
+const page = await browser.newPage(testWindow.page)
 
 // A harness that throws is a broken gate, not a passing one.
 page.on("pageerror", (error) =>

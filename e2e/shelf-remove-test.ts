@@ -30,6 +30,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
+import { clickUndo, testWindow } from "./testWindow.js"
 
 const PORT = 18792
 const QUEUES = "/tmp/queues-shelfremove.yaml"
@@ -133,9 +134,7 @@ try {
     }
   }
 
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 950 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )
@@ -207,11 +206,14 @@ try {
   const firstRemove = page
     .locator(`${shelf} li.tile .remove`)
     .first()
+  // A finger cannot hover, so on the phone the ✕ is always there (`@media (hover: none)`).
   ok(
-    "the ✕ is invisible at rest",
+    testWindow.isNarrow
+      ? "the ✕ is visible at rest, for a finger"
+      : "the ✕ is invisible at rest",
     (await firstRemove.evaluate(
       (element) => getComputedStyle(element).opacity,
-    )) === "0",
+    )) === (testWindow.isNarrow ? "1" : "0"),
   )
   await page.locator(`${shelf} li.tile`).first().hover()
   await page.waitForTimeout(400)
@@ -290,16 +292,7 @@ try {
   // Nothing in the client does this: `undoSnapshot` middleware snapshots the YAML before every
   // mutating request, so the ✕ joins undo by being a DELETE. Asserting it here is what stops a
   // future "optimistic-only" shortcut that skips the request from looking correct on screen.
-  await page.waitForFunction(
-    () => {
-      const undo =
-        document.querySelector<HTMLButtonElement>("#undo")
-      return undo !== null && !undo.disabled
-    },
-    undefined,
-    { timeout: 20000 },
-  )
-  await page.click("#undo")
+  await clickUndo(page)
   await page.waitForFunction(
     () =>
       document.querySelectorAll(

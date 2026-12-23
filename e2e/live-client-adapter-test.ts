@@ -2,6 +2,8 @@
 // committed synthetic corpus's replay client (same surface as live, sync values) so CI needs
 // no Plex. Proves: (1) engine functions accept awaitable clients, (2) formatBuckets keeps the
 // preview payload shape the web UI reads, (3) signature helpers are stable.
+import "./scratchConfig.js"
+
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { PlexClient } from "../server/src/types.js"

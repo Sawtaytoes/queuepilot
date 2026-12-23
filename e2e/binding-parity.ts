@@ -12,6 +12,8 @@
 //
 // The golden is a CONTRACT, not a snapshot to refresh: if this gate fails, Node changed
 // behaviour — fix Node, don't re-record. Run locally: server/node_modules/.bin/tsx e2e/binding-parity.ts
+import "./scratchConfig.js"
+
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"

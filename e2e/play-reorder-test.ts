@@ -5,10 +5,10 @@
 // "I also have no way to reorder these items").
 //
 // Since 2026-08-19 the landing is ONE wrapped grid rather than three per-kind shelves, so the
-// gesture moves in two axes and this suite drives both: a SIDEWAYS drag on the wide viewport,
-// where four cards share a grid row (the case the old midpoint-on-Y test could not tell apart
-// — every card in a row has the same Y midpoint), and a vertical one in the Narrow View, where
-// the grid collapses to a single column.
+// gesture moves in two axes and the four test windows drive both: a SIDEWAYS drag wherever cards
+// share a grid row (the case the old midpoint-on-Y test could not tell apart — every card in a
+// row has the same Y midpoint), and a vertical one on the phone, where the grid collapses to a
+// single column.
 //
 // Self-contained and NO PLEX: its own server, its own temp files, an unroutable Plex. The
 // landing renders from sets.yaml + a queues payload that degrades gracefully, and the claim
@@ -21,6 +21,7 @@ import {
 import { promises as fs } from "node:fs"
 import type { ChildProcess } from "node:child_process"
 import { defined } from "../server/src/defined.js"
+import { testWindow } from "./testWindow.js"
 
 const PORT = 18787
 const SETS = "/tmp/sets-playreorder.yaml"
@@ -117,11 +118,7 @@ try {
       "q_alpha,pool_mid,q_beta,q_gamma",
   )
 
-  // The navigation rail owns 16rem now. Use a genuinely wide view so all four cards still
-  // share one row and this remains the sideways-drag case it claims to cover.
-  const page = await browser.newPage({
-    viewport: { width: 1800, height: 950 },
-  })
+  const page = await browser.newPage(testWindow.page)
   page.on("pageerror", (error) =>
     console.log("PAGEERROR", error.message),
   )
@@ -148,13 +145,22 @@ try {
   // handle there, and an always-reserved gutter for a hover-only control is what this replaced.
   // It is still in the DOM (CSS decides, not React), so assert the COMPUTED style, which is
   // the thing that actually stopped indenting every name.
+  //
+  // A coarse pointer KEEPS it. Whole-card touch dragging would need `touch-action: none` on the
+  // card, which is the surface the page scrolls by, so there the glyph is the handle.
+  const handleDisplays = await page.$$eval(
+    "#playgrid .rowdrag",
+    (els) => els.map((el) => getComputedStyle(el).display),
+  )
   ok(
-    "no drag gutter on a fine pointer",
-    await page.$$eval("#playgrid .rowdrag", (els) =>
-      els.every(
-        (el) => getComputedStyle(el).display === "none",
+    testWindow.isNarrow
+      ? "a coarse pointer gets a handle to grab"
+      : "no drag gutter on a fine pointer",
+    handleDisplays.length > 0 &&
+      handleDisplays.every(
+        (display) =>
+          (display === "none") !== testWindow.isNarrow,
       ),
-    ),
   )
   ok(
     "every card says which kind it is",
@@ -165,9 +171,10 @@ try {
     ).join(",") === "picks,rules,picks,picks",
   )
 
-  // All four cards share one grid row at this width — so this is the SIDEWAYS drag, and the
-  // one a Y-midpoint test cannot resolve: alpha, pool_mid, beta and gamma all have the same
-  // Y midpoint, so the old hook would have swapped with whichever came first in the DOM.
+  // Past the phone the first two cards share one grid row — so this is the SIDEWAYS drag, and
+  // the one a Y-midpoint test cannot resolve: cards in a row have the same Y midpoint, so the
+  // old hook would have swapped with whichever came first in the DOM. The phone has one column,
+  // so there the same gesture is the vertical one.
   const rowTops = await page.$$eval(
     "#playgrid li[data-set]",
     (els) =>
@@ -176,8 +183,12 @@ try {
       ),
   )
   ok(
-    "the first two cards really share one grid row (else this tests nothing)",
-    rowTops[0] === rowTops[1],
+    testWindow.isNarrow
+      ? "the phone really is one column (else this tests nothing)"
+      : "the first two cards really share one grid row (else this tests nothing)",
+    testWindow.isNarrow
+      ? new Set(rowTops).size === 4
+      : rowTops[0] === rowTops[1],
   )
 
   const drag = async (setId: string, ontoId: string) => {
@@ -245,29 +256,15 @@ try {
     (await gridOrder())[0] === "pool_mid",
   )
 
-  // ---- the Narrow View: one column, so the same gesture is vertical ----
-  await page.setViewportSize({ width: 390, height: 900 })
-  await page.waitForTimeout(400)
-  const colTops = await page.$$eval(
-    "#playgrid li[data-set]",
-    (els) =>
-      els.map((el) =>
-        Math.round(el.getBoundingClientRect().top),
-      ),
-  )
-  ok(
-    "the Narrow View really is one column (else this tests nothing)",
-    new Set(colTops).size === 4,
-  )
-
-  const beforeNarrow = await gridOrder()
+  // ---- and the whole length of the grid, last card to first ----
+  const beforeLong = await gridOrder()
   await drag(
-    beforeNarrow[3] as string,
-    beforeNarrow[0] as string,
+    beforeLong[3] as string,
+    beforeLong[0] as string,
   )
   ok(
-    "a vertical drag reorders in the Narrow View too",
-    (await gridOrder())[0] === beforeNarrow[3],
+    "a drag from the last card to the first reorders too",
+    (await gridOrder())[0] === beforeLong[3],
   )
 
   // ---- what a whole-card drag must NOT eat ----
@@ -275,7 +272,6 @@ try {
   // The card holds a link and a button, and making the card grabbable is exactly the change
   // that could swallow them. A press on either is deliberately not a drag, so both still
   // behave — this is the assertion that keeps "the whole card is the handle" honest.
-  await page.setViewportSize({ width: 1800, height: 950 })
   await page.goto(`http://localhost:${PORT}/overview`, {
     waitUntil: "domcontentloaded",
   })
@@ -323,35 +319,6 @@ try {
       (els) => els.length,
     )) > 0,
   )
-
-  // ---- a coarse pointer keeps the handle ----
-  //
-  // Whole-card touch dragging would need `touch-action: none` on the card, which is the
-  // surface the page scrolls by. So the glyph survives there, and CSS is what decides.
-  const touch = await browser.newContext({
-    hasTouch: true,
-    isMobile: true,
-    viewport: { width: 390, height: 844 },
-  })
-  const tp = await touch.newPage()
-  await tp.goto(`http://localhost:${PORT}/overview`, {
-    waitUntil: "domcontentloaded",
-  })
-  await tp.waitForSelector("#playgrid li[data-set]", {
-    timeout: 20000,
-  })
-  ok(
-    "a coarse pointer still gets a handle to grab",
-    await tp.$$eval(
-      "#playgrid .rowdrag",
-      (els) =>
-        els.length > 0 &&
-        els.every(
-          (el) => getComputedStyle(el).display !== "none",
-        ),
-    ),
-  )
-  await touch.close()
 } finally {
   await browser.close()
   if (server) killServer(server)

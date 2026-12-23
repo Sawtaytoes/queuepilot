@@ -254,7 +254,8 @@ export function useHomeDrags(
       if (!hpress) return
 
       hpress.isDragging = true
-      hpress.card.classList.add("dragging")
+      // An attribute, because React rewrites the tile's class (see `useGridDrag`).
+      hpress.card.dataset.dragging = "true"
       document.body.classList.add("hdrag") // disables strip snap/smooth while dragging
     }
 
@@ -268,6 +269,7 @@ export function useHomeDrags(
 
     const endHomePress = () => {
       if (hpress?.holdTimer) clearTimeout(hpress.holdTimer)
+      if (hpress) delete hpress.card.dataset.dragging
 
       document.body.classList.remove("hdrag")
       window.removeEventListener("pointermove", onHomeMove)
@@ -363,7 +365,7 @@ export function useHomeDrags(
 
       const tiles = [
         ...target.querySelectorAll<HTMLElement>(
-          "li.tile:not(.dragging)",
+          "li.tile:not([data-dragging])",
         ),
       ]
 
@@ -430,8 +432,6 @@ export function useHomeDrags(
       if (hiddenEmpty) hiddenEmpty.style.display = ""
 
       if (!isDragging) return // a plain tap on a Home poster does nothing
-
-      card.classList.remove("dragging")
 
       const strip = card.closest<HTMLElement>(".strip")
 
