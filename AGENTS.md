@@ -1657,6 +1657,7 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
   server/node_modules/.bin/tsx e2e/lane-drag-test.ts     # dragging across the lane divider
 PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
   server/node_modules/.bin/tsx e2e/tile-menu-test.ts     # the tile menu + the long press
+  server/node_modules/.bin/tsx e2e/moved-tile-stays-test.ts  # a move survives an early question's late answer
 PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers \
   server/node_modules/.bin/tsx e2e/pending-dismiss-test.ts # Dismiss removes the card now and after reload
 server/node_modules/.bin/tsx e2e/pick-contract-test.ts   # the picker contract

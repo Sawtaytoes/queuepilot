@@ -1,6 +1,8 @@
 import {
   api,
   apiConditional,
+  forgetTag,
+  markRead,
   NOT_MODIFIED,
 } from "../lib/api"
 import type {
@@ -56,11 +58,13 @@ export function refreshData() {
  * actually moved.
  */
 async function refreshOne<TResponse>(
-  read: () => Promise<TResponse | typeof NOT_MODIFIED>,
+  url: string,
+  ask: () => Promise<TResponse | typeof NOT_MODIFIED>,
   commit: (value: TResponse) => void,
 ): Promise<boolean> {
   try {
-    const value = await read()
+    const read = markRead()
+    const value = await ask()
 
     // A `304`: this endpoint genuinely has not moved. That is B8 layer 1 (conditional GET),
     // which is what makes an SSE storm nearly free — the common event is a `now-playing`
@@ -70,8 +74,11 @@ async function refreshOne<TResponse>(
     if (value === NOT_MODIFIED) return false
 
     // The fetch may have taken seconds — a gesture may have STARTED meanwhile, and
-    // committing now would replace the DOM under the drag. Defer to the retry timer.
-    if (uiBusy()) {
+    // committing now would replace the DOM under the drag. Or this page has WRITTEN meanwhile,
+    // and the answer does not know it: committing would put a moved tile back. Defer both to
+    // the retry timer, which asks again.
+    if (uiBusy() || read.isOutdated()) {
+      forgetTag(url)
       isLivePending = true
 
       return false
@@ -112,6 +119,7 @@ export async function liveRefresh({
     // The registry FIRST in reading order because it is the one that returns immediately;
     // both are in flight at once, so this is documentation, not scheduling.
     refreshOne<SetsResponse>(
+      "/api/sets",
       () =>
         isForced
           ? api<SetsResponse>("GET", "/api/sets")
@@ -119,6 +127,7 @@ export async function liveRefresh({
       (reg) => setState({ reg }),
     ),
     refreshOne<QueuesResponse>(
+      "/api/queues",
       () =>
         isForced
           ? api<QueuesResponse>("GET", "/api/queues")

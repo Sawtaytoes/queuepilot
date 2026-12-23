@@ -13,6 +13,10 @@ import { spawn } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
+// A path that a harness does not name must not fall back to a real `/config`. Harnesses pass
+// `...process.env` on to the server, so a default set here reaches it.
+import "../scratchConfig.ts"
+
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 /** The repo root — e2e/stubs/ is two levels down. */

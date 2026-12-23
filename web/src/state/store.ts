@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react"
 
 import { defined } from "../../../shared/defined"
 import { isSupersededTier } from "../../../shared/queueTitle"
-import { api, writeCount } from "../lib/api"
+import { api, askUntilCurrent, markRead } from "../lib/api"
 import type {
   NowState,
   QueuesResponse,
@@ -180,10 +180,12 @@ export async function refreshHistoryButtons() {
 export async function fetchAll(): Promise<
   [QueuesResponse, SetsResponse]
 > {
-  return Promise.all([
-    api<QueuesResponse>("GET", "/api/queues"),
-    api<SetsResponse>("GET", "/api/sets"),
-  ])
+  return askUntilCurrent(() =>
+    Promise.all([
+      api<QueuesResponse>("GET", "/api/queues"),
+      api<SetsResponse>("GET", "/api/sets"),
+    ]),
+  )
 }
 
 /**
@@ -301,7 +303,7 @@ export async function revalidate(): Promise<void> {
   // What the page had written when this question was ASKED. The answer describes the files as
   // they were at that moment, and this pass is slow enough — about seven seconds — that a
   // promote, a demote, a remove or a rename can happen inside it.
-  const askedAt = writeCount()
+  const read = markRead()
 
   try {
     const data = await api<QueuesResponse>(
@@ -317,7 +319,7 @@ export async function revalidate(): Promise<void> {
     // clobbering race", which the conditional GET handles there and cannot handle here
     // (`?fresh=1` re-reads the providers, so it never 304s).
     // (decision `2026-08-27-a-revalidate-never-overwrites-a-write-it-did-not-see`)
-    if (writeCount() !== askedAt) return
+    if (read.isOutdated()) return
 
     // And never mid-gesture, for the reason `state/live.ts` gives: committing a whole payload
     // replaces the DOM under a drag.
@@ -360,10 +362,12 @@ export async function load() {
   let hasPhase1 = false
 
   try {
-    const [shelves, reg] = await Promise.all([
-      api<ShelvesResponse>("GET", "/api/shelves"),
-      api<SetsResponse>("GET", "/api/sets"),
-    ])
+    const [shelves, reg] = await askUntilCurrent(() =>
+      Promise.all([
+        api<ShelvesResponse>("GET", "/api/shelves"),
+        api<SetsResponse>("GET", "/api/sets"),
+      ]),
+    )
 
     setState({
       data: shelvesAsQueues(shelves),
@@ -381,10 +385,15 @@ export async function load() {
   }
 
   try {
-    // Phase 1 already has the registry, so don't ask for it twice.
+    // Phase 1 already has the registry, so don't ask for it twice. The page is usable while this
+    // read is out, so somebody can move a tile in it: `askUntilCurrent` never commits an answer
+    // to a question asked before that move
+    // (decision `2026-12-22-no-read-puts-back-what-the-page-has-written-since`).
     const [data, reg] = hasPhase1
       ? [
-          await api<QueuesResponse>("GET", "/api/queues"),
+          await askUntilCurrent(() =>
+            api<QueuesResponse>("GET", "/api/queues"),
+          ),
           defined(getState().reg, "the phase-1 registry"),
         ]
       : await fetchAll()

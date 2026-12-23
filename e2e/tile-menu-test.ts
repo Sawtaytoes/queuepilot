@@ -486,8 +486,8 @@ try {
     `menu=${released.menu} sheet=${released.sheet} writes=${writes.length}`,
   )
 
-  // The page is still reading the queue after its load, and that answer would land on top of the
-  // move below.
+  // Let the page finish reading first, so that only the click can redraw a tile below. A move
+  // during a read is `moved-tile-stays-test`.
   await waitForReads()
   // The menu remains available to a mouse right-click. Open it before the lane-row checks.
   await page.mouse.move(grab[0], grab[1])
@@ -542,9 +542,7 @@ try {
   await page.waitForTimeout(300)
   const hasMovedAtOnce = await isInPool()
   sendWrites()
-  // Then the page reads the queue again. It can get an older answer first, with the tile back in
-  // its old lane, and the new one some seconds later. So the check below waits until those reads
-  // are over, however long they take on this machine.
+  // Then the page reads the queue again, however long that takes on this machine.
   await waitForReads(clickedAt)
 
   const placementWrite = writes.find((write) =>

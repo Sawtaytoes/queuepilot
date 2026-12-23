@@ -35,6 +35,7 @@ The claim of each of these does not depend on the window, so it must hold in all
 | `drag-stability-test` | The limit follows how far the tile was carried: in the phone's one column it reaches the bottom edge, and the page scrolls more slots past it |
 | `history-profiles-ui-test` | |
 | `lane-drag-test` | A lane below the window is reached by holding the tile at the edge. The last section has a fixed size; see below |
+| `moved-tile-stays-test` | |
 | `pending-dismiss-test` | |
 | `people-group-editor-test` | |
 | `per-entry-shuffle-ui-test` | |

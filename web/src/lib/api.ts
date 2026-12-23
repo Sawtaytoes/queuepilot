@@ -5,34 +5,73 @@
  * toast. Keeping that shape means the error strings the user sees are unchanged.
  */
 /**
- * How many WRITES this page has made, ever.
- *
- * A background pass that swaps a whole payload in — phase 3's `revalidate()` — asked the
- * server a question whose answer is only true of the files as they were when the request
- * went OUT. That pass takes about seven seconds, so a promote made while it is in flight is
- * already missing from the answer when it arrives, and committing it paints the entry back
- * where it was: the screen undid a move the FILE had kept, about a second after the tap.
- *
- * A caller reads this before its fetch and again after, and drops the payload if the number
- * moved. It counts at CALL time rather than on completion, so a write still in flight counts
- * too — that is the same race one beat earlier.
- *
- * The live path solves the same problem two other ways, and neither one covers this pass: the
- * conditional GET 304s when the YAML has not moved (`?fresh=1` always reads the providers, so
- * it always answers 200), and `uiBusy()` defers a commit landing mid-gesture (a tap on a menu
- * row is not a gesture and leaves nothing busy).
+ * COMMANDS, which change no queue: they start or steer something. Starting a television can take
+ * many seconds, and no read of the queues waits for it or is out of date because of it.
  */
-let writes = 0
+const COMMANDS =
+  /^\/api\/(play|control|tonight\/pick|board-games\/pick|tv-lock\/pin)$/
 
-export const writeCount = () => writes
+/** How many writes this page has started, ever, and the ones with no answer yet. */
+let writes = 0
+const openWrites = new Set<Promise<unknown>>()
+
+/**
+ * Mark the moment a question is ASKED. Its answer describes the files as they were then, however
+ * late it arrives. `isOutdated()` says whether this page has written since, or was still writing
+ * at that moment. Such an answer must not go on screen: it would undo a move that the file kept.
+ *
+ * A write counts from its CALL, not from its answer. One that is still open is the same race one
+ * beat earlier.
+ */
+export const markRead = () => {
+  const writesBefore = writes
+  const isWriting = openWrites.size > 0
+
+  return {
+    isOutdated: () => isWriting || writes !== writesBefore,
+  }
+}
+
+/**
+ * Ask until the answer is one this page has not written past. Without a write it asks once and
+ * waits for nothing else. After one it lets the write end and asks again, so the page always gets
+ * its full answer.
+ */
+export async function askUntilCurrent<T>(
+  ask: () => Promise<T>,
+): Promise<T> {
+  for (;;) {
+    const read = markRead()
+    const answer = await ask()
+
+    if (!read.isOutdated()) return answer
+
+    await Promise.allSettled(openWrites)
+  }
+}
 
 export async function api<T = unknown>(
   method: string,
   url: string,
   body?: unknown,
 ): Promise<T> {
-  if (method !== "GET") writes += 1
+  const call = send<T>(method, url, body)
 
+  if (method !== "GET" && !COMMANDS.test(url)) {
+    writes += 1
+    const end = () => openWrites.delete(call)
+    openWrites.add(call)
+    void call.then(end, end)
+  }
+
+  return call
+}
+
+async function send<T>(
+  method: string,
+  url: string,
+  body?: unknown,
+): Promise<T> {
   const res = await fetch(url, {
     body: body ? JSON.stringify(body) : undefined,
     headers: body
@@ -71,6 +110,14 @@ export const NOT_MODIFIED = Symbol("not-modified")
  * untouched so every other call site is unchanged.
  */
 const etags = new Map<string, string>()
+
+/**
+ * Forget a URL's tag, because its answer did not go on screen. With the tag kept, the next
+ * conditional read says "nothing changed" about something the page never showed.
+ */
+export const forgetTag = (url: string) => {
+  etags.delete(url)
+}
 
 export async function apiConditional<T = unknown>(
   url: string,
