@@ -697,6 +697,36 @@ export const absorbTitle = (
   ).run({ id: fromId })
 }
 
+/**
+ * A game that a rule has just made has no settings of its own. It starts with those of the title
+ * it is made from, so a note or a cover does not leave the screen, and a game that somebody took
+ * off the shelf stays off it.
+ */
+export const startWithSettings = (
+  db: SqliteDatabase,
+  gameId: string,
+  fromIds: readonly string[],
+): void => {
+  const settings = fromIds.map((id) =>
+    prepareChecked<StoredRow>(
+      db,
+      "SELECT * FROM board_game_overrides WHERE game_id = :id",
+    ).get({ id }),
+  )
+  const first = settings.find((row) => row !== undefined)
+  if (!first) return
+  const isOffShelf = settings.every(
+    (row) => row?.is_excluded === 1,
+  )
+  insertRow(db, "board_game_overrides", {
+    ...first,
+    game_id: gameId,
+    ...(first.is_excluded === 1 && !isOffShelf
+      ? { is_excluded: null, is_excluded_source: null }
+      : {}),
+  })
+}
+
 /** The name of the box that IS the title. An import that empties a game merges it to where that box goes. */
 export const mainBoxLabel = (
   db: SqliteDatabase,

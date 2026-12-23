@@ -312,6 +312,48 @@ describe("the base game of an owned edition arrives", () => {
     expect(recordOf(db, EDITION)).toEqual(FULL)
   })
 
+  test("also when it was confirmed before it was bought", () => {
+    const db = shelf([BASE])
+    confirmSeparate(db, "Lantern: Deluxe")
+    applyBoardGameSync([BASE, DELUXE], db)
+    expect(layout(db)).toEqual({
+      lantern: ["Lantern"],
+      [EDITION]: ["Lantern: Deluxe"],
+    })
+  })
+
+  test("a base that already has a game goes back to it, and not to the edition", () => {
+    const twin = row("Lantern!", 100037)
+    const db = shelf([BASE, twin])
+    expect(labels(db, "lantern-2")).toEqual(["Lantern!"])
+    fill(db, "lantern-2")
+    saveBoardGameMerge(
+      "lantern-2",
+      { listingBggId: 100037 },
+      db,
+    )
+    const storm = row("Zeppelin Storm", 100039)
+    applyBoardGameSync([BASE, twin, storm], db)
+    saveBoardGameMerge(
+      "lantern-2",
+      { fromIds: ["zeppelin-storm"] },
+      db,
+    )
+    db.exec(
+      "DELETE FROM board_game_groupings WHERE box_label = 'Lantern!'",
+    )
+    confirmSeparate(db, "Lantern!: Deluxe")
+    const deluxe = row("Lantern!: Deluxe", 100038)
+    applyBoardGameSync([BASE, storm, deluxe], db)
+    db.exec("DELETE FROM board_game_grouping_reviews")
+    applyBoardGameSync([twin, storm, deluxe], db)
+    expect(labels(db, "lantern-2")).toEqual([
+      "Lantern!",
+      "Zeppelin Storm",
+    ])
+    expect(recordOf(db, "lantern-2")).toEqual(FULL)
+  })
+
   test("a game that only shares its first word is not an edition", () => {
     const db = shelf([row("Lantern Duel", 100034)])
     fill(db, "lantern-duel")
@@ -398,6 +440,24 @@ describe("a box is sold", () => {
       "Lantern",
       "Lantern: Storm",
     ])
+  })
+
+  test("nor does the edition of a new game that differs by a symbol join the sold base", () => {
+    const db = shelf([BASE, STORM])
+    fill(db, "lantern")
+    applyBoardGameSync(
+      [
+        STORM,
+        row("Lantern!", 100037),
+        row("Lantern!: Deluxe", 100038),
+      ],
+      db,
+    )
+    expect(layout(db)).toEqual({
+      lantern: ["Lantern", "Lantern: Storm"],
+      "lantern-2": ["Lantern!", "Lantern!: Deluxe"],
+    })
+    expect(recordOf(db, "lantern")).toEqual(FULL)
   })
 
   test("a new game that differs by a symbol does not get the records of the sold one", () => {
@@ -498,6 +558,93 @@ describe("a listing gets another name", () => {
     ]).toEqual(["lighthouse deluxe"])
   })
 
+  const plays = (db: SqliteDatabase, id: string) =>
+    logBoardGamePlay({ gameId: id, personIds: ["ada"] }, db)
+
+  test("to the name of a merged box that was sold: the two do not mix", () => {
+    const ox = row("Ox", 100061)
+    const db = shelf([DELUXE, DUEL, ox])
+    fill(db, EDITION)
+    plays(db, "ox")
+    saveBoardGameMerge(
+      "quarry-duel",
+      { fromIds: ["ox"] },
+      db,
+    )
+    // An owner rule for the edition's own box too.
+    saveBoardGameMerge(EDITION, { name: "The Big One" }, db)
+    applyBoardGameSync([DELUXE, DUEL], db)
+    applyBoardGameSync([row("Ox", 100031), DUEL], db)
+    expect(recordOf(db, EDITION)).toEqual(FULL)
+    expect(labels(db, EDITION)).toEqual(["Lantern: Deluxe"])
+    expect(
+      prepareChecked(
+        db,
+        "SELECT id FROM board_game_merged_titles",
+      ).all({}),
+    ).toEqual([{ id: "ox" }])
+  })
+
+  test("to the name of a box with no listing: each game keeps its own", () => {
+    const taken = row("Ox", 100031)
+    for (const rows of [
+      [taken, row("Ox", null)],
+      [taken],
+    ]) {
+      const db = shelf([DELUXE, row("Ox", null)])
+      fill(db, EDITION)
+      plays(db, "ox")
+      applyBoardGameSync(rows, db)
+      expect(recordOf(db, EDITION)).toEqual(FULL)
+      expect(recordOf(db, "ox")?.players).toEqual([["ada"]])
+    }
+  })
+
+  test("two listings to one name: no game is merged", () => {
+    const db = shelf([DELUXE, DUEL])
+    fill(db, EDITION)
+    plays(db, "quarry-duel")
+    applyBoardGameSync(
+      [row("Ox", 100031), row("Ox", 100002)],
+      db,
+    )
+    expect(recordOf(db, EDITION)).toEqual(FULL)
+    expect(recordOf(db, "quarry-duel")?.players).toEqual([
+      ["ada"],
+    ])
+  })
+
+  test("a box of another listing with the old name keeps it", () => {
+    const db = shelf([DELUXE, DUEL])
+    fill(db, EDITION)
+    db.prepare(
+      "UPDATE board_game_boxes SET label = 'Lantern: Deluxe' WHERE game_id = 'quarry-duel'",
+    ).run()
+    plays(db, "quarry-duel")
+    applyBoardGameSync([RENAMED], db)
+    expect(labels(db, "quarry-duel")).toEqual([
+      "Lantern: Deluxe",
+    ])
+    expect(recordOf(db, EDITION)).toEqual(FULL)
+    expect(recordOf(db, "quarry-duel")?.players).toEqual([
+      ["ada"],
+    ])
+  })
+
+  test("two listings that pass a name on lose nothing", () => {
+    const db = shelf([DELUXE, DUEL])
+    fill(db, EDITION)
+    plays(db, "quarry-duel")
+    applyBoardGameSync(
+      [row("Quarry Duel", 100031), row("Ox", 100002)],
+      db,
+    )
+    expect(recordOf(db, EDITION)).toEqual(FULL)
+    expect(recordOf(db, "quarry-duel")?.players).toEqual([
+      ["ada"],
+    ])
+  })
+
   test("a box with no listing: the old one is sold, and keeps its records", () => {
     const db = shelf([row("Lantern: Deluxe", null), DUEL])
     fill(db, EDITION)
@@ -578,13 +725,7 @@ describe("a rule moves every box of a game", () => {
       "all-lanterns": ["Lantern", "Lantern: Deluxe"],
       "quarry-duel": ["Quarry Duel"],
     })
-    // The settings wait in the merge record, as they do for a merge in the editor.
-    expect(recordOf(db, "all-lanterns")).toEqual({
-      ...FULL,
-      cover: "/images/deluxe-600.webp",
-      maxPlayers: 4,
-      notes: null,
-    })
+    expect(recordOf(db, "all-lanterns")).toEqual(FULL)
     expect(
       prepareChecked(
         db,
@@ -623,6 +764,72 @@ describe("a rule moves every box of a game", () => {
       knownBy: ["ada"],
       players: [["ada", "grace"]],
     })
+  })
+
+  test("a game that is already there keeps its own settings", () => {
+    const db = shelf([DELUXE, DUEL])
+    fill(db, EDITION)
+    prefixRule(db, "lantern", "quarry-duel", "Quarry Duel")
+    applyBoardGameSync([DELUXE, DUEL], db)
+    expect(recordOf(db, "quarry-duel")).toMatchObject({
+      knownBy: ["ada"],
+      maxPlayers: 4,
+      notes: null,
+      players: [["ada", "grace"]],
+      tags: ["Cozy"],
+    })
+  })
+
+  const takeOff = (db: SqliteDatabase, id: string) =>
+    db
+      .prepare(
+        `INSERT INTO board_game_overrides (game_id, is_excluded, is_excluded_source, updated_at)
+         VALUES (?, 1, 'owner', ?)`,
+      )
+      .run(id, NOW)
+
+  test.each([
+    ["every one", ["quarry", "quarry-2"], true],
+    ["one of them", ["quarry"], false],
+  ] as const)(
+    "a new game is off the shelf when the owner took off %s",
+    (_name, ids, isOff) => {
+      const rows = [
+        row("Quarry!", 100041),
+        row("Quarry?", 100042),
+      ]
+      const db = shelf(rows)
+      for (const id of ids) takeOff(db, id)
+      prefixRule(db, "quarry", "quarries", "Quarries")
+      for (let night = 0; night < 2; night += 1) {
+        applyBoardGameSync(rows, db)
+        expect(labels(db, "quarries")).toHaveLength(2)
+        expect(isExcluded(db, "quarries")).toBe(isOff)
+      }
+    },
+  )
+
+  test("a rule that sends a game away and then back", () => {
+    const db = shelf([DELUXE, DUEL])
+    fill(db, EDITION)
+    prefixRule(
+      db,
+      "lantern",
+      "all-lanterns",
+      "All Lanterns",
+    )
+    applyBoardGameSync([DELUXE, DUEL], db)
+    db.prepare(
+      "UPDATE board_game_groupings SET game_id = ?, game_name = 'Lantern: Deluxe'",
+    ).run(EDITION)
+    for (let night = 0; night < 2; night += 1) {
+      applyBoardGameSync([DELUXE, DUEL], db)
+      expect(layout(db)).toEqual({
+        [EDITION]: ["Lantern: Deluxe"],
+        "quarry-duel": ["Quarry Duel"],
+      })
+      expect(recordOf(db, EDITION)).toEqual(FULL)
+    }
   })
 
   test("a rule that moves some boxes leaves the game and its records", () => {
@@ -665,6 +872,49 @@ describe("a rule moves every box of a game", () => {
   })
 })
 
+test("a way to play of a game that a rule moves names its box there", () => {
+  const twin = row("Lantern: Deluxe!", 100036)
+  const db = shelf([twin])
+  prefixRule(db, "lantern", "all-lanterns", "All Lanterns")
+  applyBoardGameSync([twin], db)
+  db.exec("DELETE FROM board_game_groupings")
+  applyBoardGameSync([twin, DELUXE], db)
+  const [home] = listBoardGames(db).filter((game) =>
+    game.boxes.some(
+      (box) => box.label === "Lantern: Deluxe",
+    ),
+  )
+  const { id } = defined(home)
+  expect(id).not.toBe("all-lanterns")
+  db.prepare(
+    "INSERT INTO board_game_modules (id, game_id, name, box_id, created_at) VALUES ('way', ?, 'Solo', ?, ?)",
+  ).run(id, boxId(db, id, "Lantern: Deluxe"), NOW)
+  prefixRule(db, "lantern", "all-lanterns", "All Lanterns")
+  applyBoardGameSync([twin, DELUXE], db)
+  expect(
+    defined(getBoardGame("all-lanterns", db)).modules,
+  ).toMatchObject([
+    { boxId: boxId(db, "all-lanterns", "Lantern: Deluxe") },
+  ])
+})
+
+test("a box whose id another game's box has gets another id", () => {
+  const db = shelf([])
+  prefixRule(db, "2", "foo--bar", "Two")
+  applyBoardGameSync([row("2", 100051)], db)
+  prefixRule(db, "bar", "foo", "Foo")
+  const rows = [
+    row("Foo", 100052),
+    row("Bar", 100053),
+    row("Bar", 100054),
+  ]
+  applyBoardGameSync(rows, db)
+  expect(layout(db)).toEqual({
+    foo: ["Bar", "Bar", "Foo"],
+    "foo--bar": ["2"],
+  })
+})
+
 test("a way to play keeps its box when the import builds the boxes again", () => {
   const db = shelf([BASE, STORM])
   // An id that the import does not make, as a box has after some merges.
@@ -680,6 +930,58 @@ test("a way to play keeps its box when the import builds the boxes again", () =>
   ).toMatchObject([
     { boxId: boxId(db, "lantern", "Lantern: Storm") },
   ])
+})
+
+describe("the open question whether a box is its own game", () => {
+  const open = (db: SqliteDatabase) =>
+    prepareChecked<{ box_label: string; status: string }>(
+      db,
+      `SELECT box_label, status FROM board_game_grouping_reviews
+        WHERE reviewed_at IS NULL ORDER BY box_label`,
+    )
+      .all({})
+      .map((one) => [one.box_label, one.status])
+
+  test.each([
+    [
+      "a longer title",
+      [BASE, row("Lantern: Night", 100034)],
+      [["Lantern: Night", "possibleEdition"]],
+    ],
+    [
+      "a title that differs by a symbol",
+      [row("Quarry!", 100041), row("Quarry?", 100042)],
+      [["Quarry?", "distinctAfterNormalizing"]],
+    ],
+    ["two titles with nothing in common", [BASE, DUEL], []],
+  ])(
+    "%s: it stays open on every sync",
+    (_name, rows, asked) => {
+      const db = shelf(rows)
+      for (const order of [
+        rows,
+        [...rows].reverse(),
+        rows,
+      ]) {
+        expect(open(db)).toEqual(asked)
+        applyBoardGameSync(order, db)
+      }
+      expect(open(db)).toEqual(asked)
+    },
+  )
+
+  test("two editions and their base ask about both editions", () => {
+    const rows = [
+      DELUXE,
+      row("Lantern: Anniversary", 100033),
+    ]
+    const db = shelf(rows)
+    applyBoardGameSync([...rows, BASE], db)
+    expect(open(db)).toEqual([
+      ["Lantern: Anniversary", "possibleEdition"],
+      ["Lantern: Deluxe", "possibleEdition"],
+    ])
+  })
 })
 
 describe("a title with no box left", () => {
@@ -809,6 +1111,38 @@ describe("a title with no box left", () => {
     ).run(EDITION)
     expect(isKept(db)).toBe(true)
   })
+
+  test.each([
+    ["import", 1],
+    ["manual", 0],
+  ])(
+    "a new box does not take over a title from %s",
+    (source, plays) => {
+      const db = bare()
+      if (plays) fill(db, EDITION)
+      db.prepare(
+        "UPDATE board_games SET source = ? WHERE id = ?",
+      ).run(source, EDITION)
+      const before = getBoardGame(EDITION, db)
+      applyBoardGameSync(
+        [DUEL, row("Lantern Deluxe!", 100043)],
+        db,
+      )
+      expect(getBoardGame(EDITION, db)).toMatchObject({
+        bggId: before?.bggId,
+        boxes: [],
+        name: "Lantern: Deluxe",
+      })
+      expect(labels(db, `${EDITION}-2`)).toEqual([
+        "Lantern Deluxe!",
+      ])
+      // The box with its own name does come back to it.
+      applyBoardGameSync([DUEL, DELUXE], db)
+      expect(labels(db, EDITION)).toEqual([
+        "Lantern: Deluxe",
+      ])
+    },
+  )
 
   test("goes when it holds only what the server wrote", () => {
     const db = bare()

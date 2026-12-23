@@ -48,6 +48,7 @@ import {
   absorbTitle,
   mainBoxLabel,
   renameBox,
+  startWithSettings,
 } from "./boardgameMerge.js"
 import { loadGroupingRules } from "./boardgameRules.js"
 import { asBggText } from "./boardgames.js"
@@ -157,43 +158,71 @@ const merge = (rows: SourceRow[]) => {
 
 /**
  * Boxes whose listing has a new name upstream: the one label of a listing that left the
- * collection, and the one that is new to it. When more than one could be meant, none is.
+ * collection, and the one that is new to it. When more than one could be meant, none is: a name
+ * that another box, a rule, or a merge record already has can be another box.
  */
 const renamedBoxes = (
   rows: readonly SourceRow[],
   db: SqliteDatabase,
 ): { from: string; to: string }[] => {
   const boxes = prepareChecked<{
-    bgg_id: string
+    bgg_id: string | null
     label: string
   }>(
     db,
-    "SELECT DISTINCT bgg_id, label FROM board_game_boxes WHERE bgg_id IS NOT NULL",
+    "SELECT DISTINCT bgg_id, label FROM board_game_boxes",
   ).all({})
-  const known = new Set(boxes.map((box) => box.label))
+  const known = new Set(
+    prepareChecked<{ label: string }>(
+      db,
+      `SELECT label FROM board_game_boxes
+       UNION SELECT box_label FROM board_game_groupings WHERE box_label IS NOT NULL
+       UNION SELECT main_box_label FROM board_game_merged_titles
+       UNION SELECT value FROM board_game_merged_titles, json_each(record, '$.boxLabels')`,
+    )
+      .all({})
+      .map((box) => box.label),
+  )
   const present = new Set(rows.map((row) => row.name))
+  const isOnlyListing = (
+    name: string,
+    bggId: string,
+    all: readonly {
+      bgg_id: string | null
+      label: string
+    }[],
+  ) =>
+    all.every(
+      (box) => box.label !== name || box.bgg_id === bggId,
+    )
+  const arrived = rows.map((row) => ({
+    bgg_id: asBggText(row.bggId),
+    label: row.name,
+  }))
   return [
-    ...new Set(rows.map((row) => asBggText(row.bggId))),
+    ...new Set(arrived.map((row) => row.bgg_id)),
   ].flatMap((bggId) => {
+    if (bggId === null) return []
     const gone = boxes.filter(
       (box) =>
         box.bgg_id === bggId && !present.has(box.label),
     )
     const added = new Set(
-      rows
+      arrived
         .filter(
           (row) =>
-            asBggText(row.bggId) === bggId &&
-            !known.has(row.name),
+            row.bgg_id === bggId && !known.has(row.label),
         )
-        .map((row) => row.name),
+        .map((row) => row.label),
     )
     const [from] = gone
     const [to] = added
     return from &&
       to &&
       gone.length === 1 &&
-      added.size === 1
+      added.size === 1 &&
+      isOnlyListing(from.label, bggId, boxes) &&
+      isOnlyListing(to, bggId, arrived)
       ? [{ from: from.label, to }]
       : []
   })
@@ -208,6 +237,8 @@ const renamedBoxes = (
 const absorbEmptiedTitles = (
   db: SqliteDatabase,
   assignments: ReadonlyMap<string, string>,
+  /** The games there were before this import. */
+  knownIds: ReadonlySet<string>,
   now: string,
 ): void => {
   const titles = Map.groupBy(
@@ -219,6 +250,7 @@ const absorbEmptiedTitles = (
     (box) => box.game_id,
   )
   const filled = new Set(assignments.values())
+  const emptied = new Map<string, string[]>()
   for (const [gameId, boxes] of titles) {
     if (filled.has(gameId)) continue
     const isEmptied = boxes.every(
@@ -229,6 +261,15 @@ const absorbEmptiedTitles = (
       mainBoxLabel(db, gameId) ?? "",
     )
     if (isEmptied && intoId !== undefined)
+      emptied.set(intoId, [
+        ...(emptied.get(intoId) ?? []),
+        gameId,
+      ])
+  }
+  for (const [intoId, gameIds] of emptied) {
+    if (!knownIds.has(intoId))
+      startWithSettings(db, intoId, gameIds)
+    for (const gameId of gameIds)
       absorbTitle(db, intoId, gameId, now)
   }
 }
@@ -375,16 +416,6 @@ const writeRows = (
        FROM board_game_boxes ORDER BY id`,
   )
 
-  /** Ways to play name a box by its id, and a rebuild gives a box another one. */
-  const moduleBoxes = prepareChecked<{
-    id: string
-    label: string
-  }>(
-    db,
-    `SELECT m.id, b.label FROM board_game_modules m
-       JOIN board_game_boxes b ON b.id = m.box_id`,
-  ).all({})
-
   /**
    * Drop only the UNANSWERED prompts, and only for box labels THIS import actually saw.
    *
@@ -425,6 +456,15 @@ const writeRows = (
   ]
 
   clearReviews.run(JSON.stringify(importedBoxLabels))
+
+  const knownIds = new Set(
+    prepareChecked<{ id: string }>(
+      db,
+      "SELECT id FROM board_games",
+    )
+      .all({})
+      .map((game) => game.id),
+  )
 
   for (const game of grouping.games) {
     const gameRows = game.boxNames.flatMap(
@@ -491,9 +531,46 @@ const writeRows = (
 
   // Every title exists now, so one that a rule has just emptied can be merged into the title
   // that got its boxes.
-  absorbEmptiedTitles(db, grouping.assignments, now)
+  absorbEmptiedTitles(
+    db,
+    grouping.assignments,
+    knownIds,
+    now,
+  )
+
+  /** Ways to play name a box by its id, and a rebuild gives a box another one. */
+  const moduleBoxes = prepareChecked<{
+    id: string
+    label: string
+  }>(
+    db,
+    `SELECT m.id, b.label FROM board_game_modules m
+       JOIN board_game_boxes b ON b.id = m.box_id`,
+  ).all({})
 
   const boxesBefore = boxKeepsakes.all({})
+  for (const game of grouping.games)
+    deleteImportedBoxes.run({ game_id: game.id })
+  // A merge moves boxes onto the surviving title. This import makes them again there, so the copy
+  // that another title still has goes.
+  const assignedElsewhere = prepareChecked(
+    db,
+    "DELETE FROM board_game_boxes WHERE label = :label AND game_id != :game_id",
+  )
+  for (const label of importedBoxLabels) {
+    const gameId = grouping.assignments.get(label)
+    if (gameId)
+      assignedElsewhere.run({ game_id: gameId, label })
+  }
+  /** Ids that are taken, also by the boxes of games that are not in this import. */
+  const usedBoxIds = new Set(
+    prepareChecked<{ id: string }>(
+      db,
+      "SELECT id FROM board_game_boxes",
+    )
+      .all({})
+      .map((box) => box.id),
+  )
   for (const game of grouping.games) {
     // From this title first, and else from the title that a rule took the box out of.
     const keepsakes = new Map(
@@ -507,13 +584,9 @@ const writeRows = (
       ].map((box) => [box.label, box]),
     )
 
-    deleteImportedBoxes.run({ game_id: game.id })
-
     // `boxNames` lists a title once per physical copy and `rowsByName` already returns every
     // copy — so iterate the DISTINCT titles, or each copy is inserted copies-many times and
     // collides on its own id.
-    const usedBoxIds = new Set<string>()
-
     for (const boxName of new Set(game.boxNames)) {
       const boxRows = rowsByName.get(boxName) ?? []
       boxRows.forEach((row, copyIndex) => {
@@ -565,19 +638,6 @@ const writeRows = (
       reason: review.reason,
       status: review.status,
     })
-  }
-
-  // A merge moves boxes onto the surviving title. The next import recreates them there but
-  // would leave the old title's copy behind unless every box whose label this run assigned
-  // somewhere else is dropped.
-  const assignedElsewhere = prepareChecked(
-    db,
-    "DELETE FROM board_game_boxes WHERE label = :label AND game_id != :game_id",
-  )
-  for (const label of importedBoxLabels) {
-    const gameId = grouping.assignments.get(label)
-    if (gameId)
-      assignedElsewhere.run({ game_id: gameId, label })
   }
 
   const pointModule = prepareChecked(

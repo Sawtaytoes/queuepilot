@@ -130,6 +130,8 @@ export interface GroupingRules {
    * new to the shelf is matched by its name.
    */
   currentGames?: ReadonlyMap<string, CurrentGame>
+  /** Game id → name, for the games that have no box. Only a box with that very name joins one. */
+  gamesWithoutBox?: ReadonlyMap<string, string>
 }
 
 export const NO_GROUPING_RULES: GroupingRules = {
@@ -313,16 +315,13 @@ export const groupBoxes = (
     ...[...(rules.currentGames?.values() ?? [])].map(
       (game) => game.id,
     ),
+    ...(rules.gamesWithoutBox?.keys() ?? []),
   ])
   const isMissingFrom = (name: string, id: string) =>
-    placed.get(id)?.name === name
+    (placed.get(id)?.name ??
+      rules.gamesWithoutBox?.get(id)) === name
 
-  /**
-   * Two titles differing ONLY in a symbol are different games — and stripping punctuation is
-   * exactly what `slugify` does. Without this the second one silently becomes a box of the
-   * first and disappears from the pool.
-   */
-  const uniqueId = (name: string): string => {
+  const freeId = (name: string): string => {
     const base = slugify(name) || "game"
     let id = base
     for (
@@ -332,6 +331,16 @@ export const groupBoxes = (
       suffix += 1
     )
       id = `${base}-${suffix}`
+    return id
+  }
+
+  /**
+   * Two titles differing ONLY in a symbol are different games — and stripping punctuation is
+   * exactly what `slugify` does. Without this the second one silently becomes a box of the
+   * first and disappears from the pool.
+   */
+  const uniqueId = (name: string): string => {
+    const id = freeId(name)
     usedIds.add(id)
     return id
   }
@@ -406,7 +415,7 @@ export const groupBoxes = (
   }
   // The names of the games that stay come first. A game can be named after a box that is not on
   // the shelf today, and when that box is back it finds its game by this.
-  for (const { name } of [...byLengthAsc, ...expansions]) {
+  for (const { name } of byLengthAsc) {
     const home = homes.get(name)
     if (home) register(home.name, home.id)
   }
@@ -523,21 +532,22 @@ export const groupBoxes = (
         box.name,
       )
       // The question whether it is a box of another title stays open until somebody answers it.
-      const twinId = standaloneNames.get(normalized)
-      const nearId =
-        twinId ??
-        longestPrefixMatch(normalized, standaloneNames)
-          ?.gameId
+      const isTwin =
+        standaloneNames.get(normalized) !== home.id
+      const nearId = longestPrefixMatch(
+        normalized,
+        standaloneNames,
+      )?.gameId
       if (
         home.name === box.name &&
-        nearId !== undefined &&
-        nearId !== home.id &&
+        (isTwin ||
+          (nearId !== undefined && nearId !== home.id)) &&
         !rules.confirmedSeparate.has(normalized)
       )
         reviews.push(
-          twinId === undefined
-            ? possibleEdition(box.name)
-            : distinctTitle(box.name),
+          isTwin
+            ? distinctTitle(box.name)
+            : possibleEdition(box.name),
         )
       register(box.name, home.id)
       continue
@@ -579,7 +589,10 @@ export const groupBoxes = (
       const remainder = normalized
         .slice(parent.prefix.length)
         .trim()
-      if (EDITION_MARKER.test(remainder)) {
+      if (
+        EDITION_MARKER.test(remainder) &&
+        !rules.confirmedSeparate.has(normalized)
+      ) {
         addGame(
           {
             gameId: parent.gameId,
@@ -593,7 +606,7 @@ export const groupBoxes = (
 
     const editionGameId = isMissingFrom(
       box.name,
-      slugify(box.name),
+      freeId(box.name),
     )
       ? undefined
       : editionGameOf(box.name)
@@ -630,7 +643,6 @@ export const groupBoxes = (
     originalName,
     gameId,
   ] of standaloneOriginals) {
-    if (!games.has(gameId)) continue
     const franchise = franchiseOf(originalName)
     const set =
       franchiseIndex.get(franchise) ?? new Set<string>()
@@ -680,11 +692,7 @@ export const groupBoxes = (
 
     const parent = longestPrefixMatch(
       normalized,
-      new Map(
-        [...standaloneNames].filter(([, gameId]) =>
-          games.has(gameId),
-        ),
-      ),
+      standaloneNames,
     )
     if (parent) {
       addGame(
