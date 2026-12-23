@@ -132,7 +132,7 @@ export function LoggedPlay({
                   setKnown((prev) =>
                     isChecked
                       ? prev.filter((id) => id !== value)
-                      : [...prev, value],
+                      : [...new Set([...prev, value])],
                   )
                   setProblem(
                     `Could not save that: ${(error as Error).message}`,

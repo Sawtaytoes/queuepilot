@@ -35,7 +35,7 @@ export function RunningGameBar() {
   if (!running) return null
 
   const isPaused = running.pausedAt !== null
-  const state = `${running.playId} ${running.pausedAt}`
+  const state = `${running.playId} ${running.pauses.length} ${running.pausedAt} ${isForgotten}`
 
   const togglePause = async () => {
     setIsBusy(true)

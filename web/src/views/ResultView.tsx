@@ -167,6 +167,8 @@ export function ResultView({
 
     return () => {
       isCancelled = true
+      // A read for these cards must not write over the next pick.
+      gamesRead.current += 1
     }
   }, [gameId])
 
