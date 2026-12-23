@@ -273,6 +273,8 @@ export interface Response {
   url(): string
   status(): number
   ok(): boolean
+  /** By lower-case name. */
+  headers(): Record<string, string>
   text(): Promise<string>
   json(): Promise<unknown>
   /** The request this answered — how a `waitForResponse` predicate reads the METHOD, which

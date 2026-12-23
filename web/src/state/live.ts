@@ -1,6 +1,9 @@
 import {
   api,
   apiConditional,
+  forgetTag,
+  isWriting,
+  markRead,
   NOT_MODIFIED,
 } from "../lib/api"
 import type {
@@ -28,14 +31,32 @@ import {
 
 let isLivePending = false
 
+/**
+ * A forced refresh is still to come: it had to wait, or its answer was lost. The retry timer knows
+ * only that something is pending, so without this it asks with the last tag, and the server says
+ * "nothing changed" about a page that shows something else.
+ */
+let isFullReadOwed = false
+
+/**
+ * Leaves a refresh to the retry timer. Both flags are set in the same moment, because another
+ * refresh can start between two moments, and it takes the flags that it finds.
+ */
+const askAgain = ({
+  isFullRead,
+}: {
+  isFullRead: boolean
+}) => {
+  isLivePending = true
+  isFullReadOwed ||= isFullRead
+}
+
 /** Background refresh — MUST go through the same guard as the SSE live updates. */
 export function refreshData() {
-  isLivePending = true
-
   // A click / explicit refresh has to re-read Kavita. The ETag only covers YAML
   // + cache generation, so a conditional GET would 304 and leave "Ch 35" sitting
   // after you marked it read in Kavita.
-  if (!uiBusy()) void liveRefresh({ isForced: true })
+  void liveRefresh({ isForced: true })
 }
 
 /**
@@ -56,11 +77,15 @@ export function refreshData() {
  * actually moved.
  */
 async function refreshOne<TResponse>(
-  read: () => Promise<TResponse | typeof NOT_MODIFIED>,
+  url: string,
+  isFullRead: boolean,
   commit: (value: TResponse) => void,
 ): Promise<boolean> {
   try {
-    const value = await read()
+    const read = markRead()
+    const value = isFullRead
+      ? await api<TResponse>("GET", url)
+      : await apiConditional<TResponse>(url)
 
     // A `304`: this endpoint genuinely has not moved. That is B8 layer 1 (conditional GET),
     // which is what makes an SSE storm nearly free — the common event is a `now-playing`
@@ -70,9 +95,12 @@ async function refreshOne<TResponse>(
     if (value === NOT_MODIFIED) return false
 
     // The fetch may have taken seconds — a gesture may have STARTED meanwhile, and
-    // committing now would replace the DOM under the drag. Defer to the retry timer.
-    if (uiBusy()) {
-      isLivePending = true
+    // committing now would replace the DOM under the drag. Or this page has WRITTEN meanwhile,
+    // and the answer does not know it: committing would put a moved tile back. Defer both to
+    // the retry timer, which asks again.
+    if (uiBusy() || read.isOutdated()) {
+      forgetTag(url)
+      askAgain({ isFullRead })
 
       return false
     }
@@ -86,7 +114,7 @@ async function refreshOne<TResponse>(
     // line one failed fetch left the tab stale until the next SSE event or a tab focus, and
     // a config edit produces exactly ONE `data` event. Hence: mark it pending and let the
     // timer come back for it.
-    isLivePending = true
+    askAgain({ isFullRead })
 
     return false
   }
@@ -97,13 +125,18 @@ export async function liveRefresh({
 }: {
   isForced?: boolean
 } = {}) {
-  if (uiBusy()) {
-    isLivePending = true
+  // An answer asked for while this page writes cannot be used, so do not ask for it. The retry
+  // timer comes back when the write has ended.
+  if (uiBusy() || isWriting()) {
+    askAgain({ isFullRead: isForced })
 
     return
   }
 
+  const isFullRead = isForced || isFullReadOwed
+
   isLivePending = false
+  isFullReadOwed = false
 
   // `force` is the other half of the conditional-GET story: Kavita has no webhook, so
   // marking a chapter read there never bumps the ETag. Tab-focus and an explicit refresh
@@ -112,17 +145,13 @@ export async function liveRefresh({
     // The registry FIRST in reading order because it is the one that returns immediately;
     // both are in flight at once, so this is documentation, not scheduling.
     refreshOne<SetsResponse>(
-      () =>
-        isForced
-          ? api<SetsResponse>("GET", "/api/sets")
-          : apiConditional<SetsResponse>("/api/sets"),
+      "/api/sets",
+      isFullRead,
       (reg) => setState({ reg }),
     ),
     refreshOne<QueuesResponse>(
-      () =>
-        isForced
-          ? api<QueuesResponse>("GET", "/api/queues")
-          : apiConditional<QueuesResponse>("/api/queues"),
+      "/api/queues",
+      isFullRead,
       (data) => setState({ data }),
     ),
     // Group audience data is still used by the queue trays and profile resolution. It lives
