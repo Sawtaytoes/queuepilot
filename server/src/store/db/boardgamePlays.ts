@@ -39,6 +39,7 @@ import type {
   Play,
 } from "../../boardgames/types.js"
 import type { SqliteDatabase } from "../sqlite.js"
+import { forgetMergedClaim } from "./boardgameMerge.js"
 import { bookOfRecord, prepareChecked } from "./open.js"
 
 /** One sitting, as a caller states it. `personIds` is REQUIRED — see this file's header. */
@@ -142,6 +143,7 @@ export function setBoardGameKnownHow(
       game_id: claim.gameId,
       person_id: claim.personId,
     })
+    forgetMergedClaim(claim.gameId, claim.personId, db)
     return
   }
 

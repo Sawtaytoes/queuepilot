@@ -78,6 +78,9 @@ import {
 // is removed — is enforced by SQLite's foreign key, not by app code an older image lacks. A
 // rollback therefore keeps working and simply shows initials; bumping would refuse the file for
 // no protection at all.
+// `board_game_merged_titles` (2026-12-22) does not move it either, for the same reason: an older
+// image never reads it, and the survivor of a merge is an ordinary game to that image. A rollback
+// loses the way back from a merge until the next roll forward, and no row.
 export const SCHEMA_VERSION = 9
 
 /** A `:name` in the SQL, matched over our own statements only — see the header. */

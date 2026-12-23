@@ -9,7 +9,7 @@
  * many seconds, and no read of the queues waits for it or is out of date because of it.
  */
 const COMMANDS =
-  /^\/api\/(play|control|tonight\/pick|board-games\/pick|tv-lock\/pin)$/
+  /^\/api\/(play|control|tonight\/pick|board-games\/pick|board-games\/[^/]+\/boxes\/[^/]+\/art|tv-lock\/pin)$/
 
 /** How many writes this page has started, ever, and the ones with no answer yet. */
 let writes = 0

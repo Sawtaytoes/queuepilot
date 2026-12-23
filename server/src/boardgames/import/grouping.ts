@@ -113,6 +113,8 @@ export interface GroupingRules {
    * and a review list that never shrinks is a review list nobody reads.
    */
   confirmedSeparate: ReadonlySet<string>
+  /** Box name → the id of the game it is in today. A box that is its own game keeps that id. */
+  currentGameIds?: ReadonlyMap<string, string>
 }
 
 export const NO_GROUPING_RULES: GroupingRules = {
@@ -236,16 +238,50 @@ export const groupBoxes = (
     (box) => box.kind === "expansion",
   )
 
-  // Pass 1 — standalones become games, SHORTEST name first, so a base game is already
-  // registered by the time an edition of it comes looking for one to attach to.
-  const byLengthAsc = [...standalones].sort(
-    (left, right) =>
-      normalize(left.name).length -
-      normalize(right.name).length,
-  )
-
   /** Every game id handed out, so two titles cannot share one. */
   const usedIds = new Set<string>()
+
+  /** The id a box has today, when it is an id its own name makes: the slug, or a numbered one. */
+  const ownIdOf = (name: string): string | undefined => {
+    const id = rules.currentGameIds?.get(name)
+    const base = slugify(name) || "game"
+    return id?.startsWith(base) &&
+      /^(-\d+)?$/.test(id.slice(base.length))
+      ? id
+      : undefined
+  }
+
+  // Pass 1 — standalones become games, SHORTEST name first, so a base game is already
+  // registered by the time an edition of it comes looking for one to attach to.
+  // Of two names that differ only by a symbol, the first one read gets the expansions of both. So
+  // the one that was first at the last import is read first again, whatever the order of the rows.
+  const byLengthAsc = standalones
+    .map((box) => ({
+      box,
+      length: normalize(box.name).length,
+      ownId: ownIdOf(box.name) ?? "~",
+    }))
+    .sort(
+      (left, right) =>
+        left.length - right.length ||
+        (left.ownId < right.ownId
+          ? -1
+          : left.ownId > right.ownId
+            ? 1
+            : 0),
+    )
+    .map(({ box }) => box)
+
+  /**
+   * Ids that belong to a box which has not been read yet. Without this a new box whose name
+   * differs by a symbol takes the id of an older game, and gets its plays or its other boxes.
+   */
+  const reservedIds = new Set([
+    ...rules.owner.map((row) => row.gameId),
+    ...standalones.flatMap(
+      (box) => ownIdOf(box.name) ?? [],
+    ),
+  ])
 
   /**
    * Two titles differing ONLY in a symbol are different games — and stripping punctuation is
@@ -254,13 +290,20 @@ export const groupBoxes = (
    */
   const uniqueId = (name: string): string => {
     const base = slugify(name) || "game"
-    if (!usedIds.has(base)) {
-      usedIds.add(base)
-      return base
-    }
-    let suffix = 2
-    while (usedIds.has(`${base}-${suffix}`)) suffix += 1
-    const id = `${base}-${suffix}`
+    const ownId = ownIdOf(name)
+    const isFree = (id: string) =>
+      !usedIds.has(id) &&
+      (!reservedIds.has(id) ||
+        rules.owner.some(
+          (row) =>
+            row.gameId === id && row.gameName === name,
+        ))
+    let id = base
+    if (ownId !== undefined && !usedIds.has(ownId))
+      id = ownId
+    else
+      for (let suffix = 2; !isFree(id); suffix += 1)
+        id = `${base}-${suffix}`
     usedIds.add(id)
     return id
   }
@@ -271,6 +314,9 @@ export const groupBoxes = (
   const standaloneTitles = new Map<string, string>()
   /** Original standalone title → game id, for the franchise lookup. */
   const standaloneOriginals = new Map<string, string>()
+
+  /** Games whose name an owner row has already set. */
+  const ownerNamed = new Set<string>()
 
   const applyOwner = (boxName: string): boolean => {
     const owner = ownerByLabel.get(boxName)
@@ -284,6 +330,16 @@ export const groupBoxes = (
       },
       boxName,
     )
+    // The owner's name and listing win over whatever a rule or a box title set first. Boxes are
+    // read shortest title first, so a box bought after a rename can reach the game before any
+    // box the owner's row names, and the rename would be lost on that sync.
+    const game = games.get(owner.gameId)
+    if (game && !ownerNamed.has(owner.gameId)) {
+      ownerNamed.add(owner.gameId)
+      game.name = owner.gameName
+      if (owner.listingBggId != null)
+        game.listingBggId = owner.listingBggId
+    }
     // Index the physical box AND the name the owner gave the combined game, so an expansion of
     // the merged title can find the merge even when no box is titled that.
     standaloneNames.set(normalize(boxName), owner.gameId)
@@ -421,9 +477,10 @@ export const groupBoxes = (
     franchiseIndex.set(franchise, set)
   }
 
-  for (const box of expansions) {
-    if (applyOwner(box.name)) continue
-
+  // The ruled ones first: another expansion can find its game through the name of one.
+  const isUnruled = (box: SourceBox) =>
+    !applyOwner(box.name)
+  for (const box of expansions.filter(isUnruled)) {
     const rule = ruleFor(box.name)
     if (rule) {
       const target = games.get(rule.gameId)

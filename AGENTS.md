@@ -527,11 +527,19 @@ bite, and four of them bite silently.
   ([decision](docs/decisions/2026-08-23-the-collections-grouping-rules-are-rows-not-source.md)).
   The absorbed app kept a hand-curated table of the owner's rulings about his own shelf inside
   `import/grouping.ts`. They are answers about one household, so they are data: they seed from
-  `<config>/board-game-grouping-seed.yaml` and are edited from a screen after that. The shape
+  `<config>/board-game-grouping-seed.yaml` and the Merge editor on each Collection card writes
+  the rest. The shape
   is documented by `server/src/store/migrate/board-game-grouping-seed.example.yaml`, whose
   titles are invented. **Do not vendor the real table into this repo**, and do not add a
   `reason` column — each ruling has a dated decision record in the private workspace repo, and
   a column would be a second, worse copy of the argument.
+- **A merge is written in ONE place, `store/db/boardgameMerge.ts`, and it must stay reversible**
+  ([decision](docs/decisions/2026-12-22-a-merge-remembers-what-each-title-brought.md)).
+  `board_game_merged_titles` records what each merged title brought, and a split reads it to give
+  the plays, claims, tags, links, and ways to play back. **A new table that hangs off
+  `board_games` must be added to `FACT_TABLES` or moved by hand there**, or `ON DELETE CASCADE`
+  deletes its rows at the next merge with no error. A game id from outside (a queue entry, a URL)
+  can be a merged title's: read it through `getBoardGame()` and write with `game.id`.
 - **A `prefix` is a LITERAL and the store never compiles a pattern out of a text column.** The
   seed reader REFUSES a prefix carrying regular-expression punctuation, because a rule that
   looks like a pattern is a rule somebody expected to be executed. The match is a word boundary
@@ -572,8 +580,8 @@ bite, and four of them bite silently.
 - **The grouping SEED is NOT retired with the source file, and the two are not the same kind of
   thing.** The source file carried rows that REPLACED ours; every seed insert is
   `ON CONFLICT DO NOTHING` and can only ADD. `seedGroupingRules()` keeps reading
-  `board-game-grouping-seed.yaml` on every start, gated on its own fingerprint, because it is the
-  only way to add a grouping rule until the editing screen exists.
+  `board-game-grouping-seed.yaml` on every start, gated on its own fingerprint. An `owner` row
+  wins over every seeded one, so a changed seed cannot reverse what the Merge editor wrote.
 - **⚠️ RETIRING THE SOURCE FILE IS NOT RETIRING THE APP.** The sibling app, its host, its
   Homepage tile and its repo are all still running. That transfer is WP-10 and it is behind an
   explicit owner gate. Nothing in this repo may redirect, archive or stop it.
@@ -1753,6 +1761,7 @@ browser gates that always run:
 | `play-reorder-test.ts` | the play landing's reorder |
 | `tonight-test.ts` | the Tonight surface — the settled tiles, defaults and steps |
 | `board-game-play-test.ts` | a logged play records WHO played, never invents a known-how claim, and no card title paints over the page header |
+| `merge-editor-test.ts` | the Merge editor: a merged game brings its play, a split gives it back, and nothing is written before Save |
 
 Three of them — `drag-stability`, `lane-drag` and `shelf-remove` — were missing from this
 list while running in CI the whole time. A gate this file does not name is a gate nobody

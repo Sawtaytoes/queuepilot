@@ -6,9 +6,8 @@
 // answer the question the app actually asks: the three reads the board-game provider makes
 // today over HTTP, answered from the book of record instead. WP-4e is what swaps the
 // transport — `providers/board-game-picker.ts` does not change, and that is the proof the
-// seam was right. Nothing here writes a collection row; the writers (the sync, the enrichment,
-// the Collection screen) are WP-4d's, and until they land the source app is still the one
-// editing this data.
+// seam was right. Nothing here writes a collection row. The writers are `boardgameSync.ts` and
+// `boardgameImport.ts`, `boardgameEnrich.ts`, and `boardgameMerge.ts` for the Collection screen.
 //
 // ── The three layers become one object here, and nowhere else ────────────────────────────
 //
@@ -379,12 +378,37 @@ export function listBoardGames(
   )
 }
 
-/** One title, or null. */
+/**
+ * The id a game answers to now. A title that was merged into another one resolves to the
+ * survivor, so a queue entry made before the merge still opens a game and still counts plays.
+ *
+ * A LIVE game always wins over a merged title with the same id. One hop is enough: a merge
+ * points every title already under the absorbed game at the new survivor.
+ */
+export const resolveBoardGameId = (
+  id: string,
+  db: SqliteDatabase = bookOfRecord(),
+): string =>
+  prepareChecked<{ id: string }>(
+    db,
+    `SELECT COALESCE(
+       (SELECT id FROM board_games WHERE id = :id),
+       (SELECT into_game_id FROM board_game_merged_titles WHERE id = :id),
+       :id
+     ) AS id`,
+  ).get({ id })?.id ?? id
+
+/** One title, or null. The id may be one a merge retired — the answer is then the survivor. */
 export const getBoardGame = (
   id: string,
   db: SqliteDatabase = bookOfRecord(),
-): Game | null =>
-  listBoardGames(db).find((game) => game.id === id) ?? null
+): Game | null => {
+  const liveId = resolveBoardGameId(id, db)
+  return (
+    listBoardGames(db).find((game) => game.id === liveId) ??
+    null
+  )
+}
 
 /**
  * The search behind the queue's "add a game" box, and it answers an EMPTY term with nothing.
@@ -531,10 +555,8 @@ export const unresolvedPersonIds = (
  * Point every board-game row that names `fromId` at `toId` instead. Returns how many moved.
  *
  * Called from the people import, inside its transaction, once per confirmed person who carries
- * a source-app id. `UPDATE OR REPLACE` rather than `UPDATE`: both tables are keyed on the
- * person, so re-keying two source ids onto one human would otherwise hit the primary key. The
- * survivor is the row already under the new id, which is the right one — a claim the household
- * has already stated here outranks one being carried in.
+ * a source-app id. Both tables are keyed on the person, so one human under two ids would hit the
+ * primary key: a claim under both keeps the NEWER date, and a play names the person once.
  */
 export function rekeyBoardGamePerson(
   fromId: string,
@@ -544,10 +566,17 @@ export function rekeyBoardGamePerson(
   if (fromId === "" || toId === "" || fromId === toId)
     return 0
 
+  prepareChecked(
+    db,
+    `INSERT INTO board_game_known_how (person_id, game_id, confirmed_at)
+     SELECT :to, game_id, confirmed_at FROM board_game_known_how WHERE person_id = :from
+     ON CONFLICT (person_id, game_id) DO UPDATE SET
+       confirmed_at = MAX(confirmed_at, excluded.confirmed_at)`,
+  ).run({ from: fromId, to: toId })
   const known = prepareChecked(
     db,
-    "UPDATE OR REPLACE board_game_known_how SET person_id = :to WHERE person_id = :from",
-  ).run({ from: fromId, to: toId })
+    "DELETE FROM board_game_known_how WHERE person_id = :from",
+  ).run({ from: fromId })
 
   const played = prepareChecked(
     db,

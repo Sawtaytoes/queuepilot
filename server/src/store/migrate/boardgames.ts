@@ -45,8 +45,8 @@
 // THE SEED IS NOT RETIRED WITH IT, and that distinction is the point. The source file is a
 // second BOOK OF RECORD — it carries rows that replace ours. `board-game-grouping-seed.yaml`
 // is not: every insert it makes is `ON CONFLICT DO NOTHING`, so it can only ever ADD a rule
-// and can never take one back. Retiring it too would leave the owner with no way at all to
-// add a grouping rule, because the screen that WP-4b's decision promises does not exist yet.
+// and can never take one back, and an owner's rule from the Merge editor wins over all of them.
+// It is also the only way to add a PREFIX rule: the editor's rules name one box each.
 // So after retirement the boot hook runs `seedGroupingRules()` — the seed half alone, gated on
 // its own fingerprint, touching none of the twelve tables' contents.
 //

@@ -1,4 +1,5 @@
-import { Badge, Card } from "@charcuterie/ui"
+import { Badge, Button, Card } from "@charcuterie/ui"
+import { Merge } from "lucide-react"
 import { MarkPlayed } from "../components/MarkPlayed"
 import { Poster } from "../components/Poster"
 import {
@@ -24,13 +25,19 @@ import type {
  */
 export function GameCard({
   game,
+  isMergeOpening,
   knownHow,
   onLogged,
+  onMerge,
   people,
 }: {
   game: BoardGameCard
+  /** The merge editor for this title was asked for and is being read. */
+  isMergeOpening: boolean
   knownHow: readonly KnownHowClaim[]
   onLogged: () => void
+  /** Open the merge editor for this title. */
+  onMerge: () => void
   people: readonly Person[]
 }) {
   const known = knownHowFor(knownHow, game.id)
@@ -96,18 +103,31 @@ export function GameCard({
         </p>
       ) : null}
 
-      <MarkPlayed
-        activity="board-games"
-        defaultPersonIds={[]}
-        gameId={game.id}
-        gameName={game.name}
-        idPrefix={`bg-${game.id}`}
-        knownHow={knownHow.filter(
-          (claim) => claim.gameId === game.id,
-        )}
-        onLogged={onLogged}
-        people={people}
-      />
+      <div className="bgactions">
+        <MarkPlayed
+          activity="board-games"
+          defaultPersonIds={[]}
+          gameId={game.id}
+          gameName={game.name}
+          idPrefix={`bg-${game.id}`}
+          knownHow={knownHow.filter(
+            (claim) => claim.gameId === game.id,
+          )}
+          onLogged={onLogged}
+          people={people}
+        />
+        <Button
+          appearance="outline"
+          id={`bg-${game.id}-merge`}
+          intent="neutral"
+          isLoading={isMergeOpening}
+          onClick={onMerge}
+          size="sm"
+        >
+          <Merge aria-hidden="true" size={14} />
+          Merge
+        </Button>
+      </div>
     </Card>
   )
 }

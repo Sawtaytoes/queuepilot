@@ -56,6 +56,7 @@ import { errMessage } from "../../errors.js"
 import type { ProfileAccounts } from "../../groups.js"
 import { normalizeAccounts } from "../../people.js"
 import type { GroupRosterMember } from "../../queuePeople.js"
+import { rekeyMergedTitlePerson } from "../db/boardgameMerge.js"
 import { rekeyBoardGamePerson } from "../db/boardgames.js"
 import { bookOfRecord, prepareChecked } from "../db/open.js"
 
@@ -496,8 +497,12 @@ export function importPeople({
       // attached to a name — so a wrong one is never noticed. That is the whole reason this
       // import refuses to guess.
       if (person.board_game_picker_id) {
+        const sourceId = String(
+          person.board_game_picker_id,
+        ).trim()
+        rekeyMergedTitlePerson(sourceId, person.id, db)
         rekeyedBoardGameRows += rekeyBoardGamePerson(
-          String(person.board_game_picker_id).trim(),
+          sourceId,
           person.id,
           db,
         )

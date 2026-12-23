@@ -2286,6 +2286,7 @@ body.queue-view #tools {
 #groupsmodal,
 #poweroffmodal,
 #sectionmodal,
+#mergemodal,
 #queue-type-modal {
   background: var(--color-surface-raised);
   color: var(--color-content-primary);
@@ -2338,6 +2339,10 @@ body.queue-view #tools {
 #groupsmodal {
   width: min(980px, 92vw);
 }
+/* A list of box names with a button each, and a grid of covers. */
+#mergemodal {
+  width: min(720px, 92vw);
+}
 /* A question and two buttons — narrower than every form here, because making it form-width
    would read as "there is something to fill in". */
 #poweroffmodal {
@@ -2357,6 +2362,7 @@ body.queue-view #tools {
 #peoplemodal form,
 #groupsmodal form,
 #poweroffmodal form,
+#mergemodal form,
 #queue-type-modal form {
   position: relative;
 }
@@ -2368,6 +2374,7 @@ body.queue-view #tools {
 #peoplemodal h3,
 #groupsmodal h3,
 #poweroffmodal h3,
+#mergemodal h3,
 #queue-type-modal h3 {
   margin: 0 0 14px;
   padding-right: 28px;
@@ -2679,7 +2686,8 @@ body.queue-view #tools {
 #entrymodal .modalbtns,
 #membersmodal .modalbtns,
 #poweroffmodal .modalbtns,
-#sectionmodal .modalbtns {
+#sectionmodal .modalbtns,
+#mergemodal .modalbtns {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -2700,7 +2708,8 @@ body.queue-view #tools {
 #setmodal .modalbtns .spacer,
 #dynmodal .modalbtns .spacer,
 #poweroffmodal .modalbtns .spacer,
-#sectionmodal .modalbtns .spacer {
+#sectionmodal .modalbtns .spacer,
+#mergemodal .modalbtns .spacer {
   flex: 1;
 }
 /* EVERY FOOTER BUTTON'S SKIN IS GONE, not moved. All five `.modalbtns` are Charcuterie
@@ -5346,6 +5355,138 @@ body.rowdragging
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The two things a card on the shelf can do. The play panel takes a line of its own when it
+   opens, in the place its button was, and Merge moves under it. */
+.bgactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bgactions > .markplayed {
+  flex: 1 0 100%;
+}
+
+/* ---- The merge editor ----
+
+   LAYOUT ONLY. The buttons, the radios and the picker are Charcuterie components configured by
+   props. `.subhint` and the text boxes are scoped here because every rule for them is
+   (decision `2026-08-21-a-class-name-is-not-a-style`). */
+#mergemodal .subhint {
+  margin: 0;
+  color: var(--color-content-muted);
+  font-size: 0.86rem;
+}
+#mergemodal input {
+  display: block;
+  width: 100%;
+  background: var(--color-surface-overlay);
+  color: var(--color-content-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font: inherit;
+}
+.mergesec {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 20px;
+}
+.mergesec > ul,
+.mergesec > [role="radiogroup"],
+.mergesearch {
+  width: 100%;
+}
+.mergesec h4 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+/* One column at every width: a row is a name to read, with one button at its end
+   (decision `2026-08-25-a-text-heavy-row-list-is-one-column`). */
+.mergerows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mergerow {
+  display: flex;
+  /* The button stays on the first line, so it does not move when a note opens under the name. */
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+.mergerow[data-split] {
+  background: var(--color-surface-overlay);
+  border-color: var(--color-border-default);
+}
+.mergerow button {
+  flex: none;
+}
+.mergerowtext {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-block: 3px;
+  overflow-wrap: anywhere;
+}
+.mergerowlabel {
+  transition: color var(--duration-fast)
+    var(--ease-standard);
+}
+.mergerow[data-split] .mergerowlabel {
+  color: var(--color-content-muted);
+  text-decoration: line-through;
+}
+#mergemodal .mergerowtext .subhint {
+  transition: opacity var(--duration-fast)
+    var(--ease-standard);
+  @starting-style {
+    opacity: 0;
+  }
+}
+.mergesearch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mergesearchrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.mergesearchfield {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+/* The picture box keeps its size while the picture is on its way. */
+.mergeart {
+  display: block;
+  flex: none;
+  inline-size: 56px;
+  block-size: 56px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--color-surface-sunken);
+}
+.mergeartimg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 /* ---- The result's own row of actions ---- */
