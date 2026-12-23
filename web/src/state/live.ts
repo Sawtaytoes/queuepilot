@@ -15,6 +15,7 @@ import type {
 import { uiBusy } from "./busy"
 import { refreshPeople } from "./people"
 import {
+  forgetServerTime,
   refreshRunningGame,
   showRunningGame,
 } from "./runningGame"
@@ -204,6 +205,7 @@ export function startLiveUpdates() {
   // connection reconciles without a manual refresh. (The server also replays the current
   // `now` snapshot to a freshly-connected client; this covers the client-driven wake.)
   source.addEventListener("open", () => {
+    forgetServerTime()
     void resyncNow()
     // Reconnect after a sleep has to re-read Kavita; a 304 would keep the
     // chapter you marked read in the other tab.

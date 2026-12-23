@@ -4,6 +4,7 @@ import { knownHowLabel } from "../lib/boardGames"
 import { setClaim } from "../lib/knownHow"
 import type { ActivityId } from "../lib/tonight"
 import type { Person } from "../lib/types"
+import { noteClaimsChanged } from "../state/runningGame"
 import { setStatus } from "../state/store"
 import { CheckboxGroup } from "./CheckboxGroup"
 
@@ -59,13 +60,16 @@ export function LoggedPlay({
   const undo = async () => {
     setIsBusy(true)
     try {
-      for (const personId of created)
+      for (const personId of created) {
         setKnown(await setClaim(gameId, personId, false))
+        setCreated((prev) =>
+          prev.filter((id) => id !== personId),
+        )
+      }
       setStatus(
         `Undone — nobody's "${label.toLowerCase()}" changed.`,
         "ok",
       )
-      setCreated([])
     } catch (error) {
       setStatus(
         `Could not undo that: ${(error as Error).message}`,
@@ -73,6 +77,7 @@ export function LoggedPlay({
       )
     } finally {
       setIsBusy(false)
+      noteClaimsChanged()
     }
   }
 
@@ -98,7 +103,10 @@ export function LoggedPlay({
                   : prev.filter((id) => id !== value),
               )
               void setClaim(gameId, value, isChecked)
-                .then(setKnown)
+                .then((saved) => {
+                  setKnown(saved)
+                  noteClaimsChanged()
+                })
                 .catch((error: unknown) =>
                   setStatus(
                     `Could not save that: ${(error as Error).message}`,

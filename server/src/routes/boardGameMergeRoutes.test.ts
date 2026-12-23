@@ -260,6 +260,36 @@ test("fetches a box's picture once and keeps it", async () => {
   ).toBe(404)
 })
 
+test("a new picture of a box reaches the pages that show the game being played", async () => {
+  const { startRunningGame } = await import(
+    "../store/db/boardgameRunning.js"
+  )
+  const { sseRoutes } = await import("../sse.js")
+  startRunningGame({ gameId: "quarry-duel", personIds: [] })
+  const { game } = await read("quarry-duel")
+  const reader = (
+    await sseRoutes().request("/events")
+  ).body?.getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  const readUntil = async (words: RegExp) => {
+    while (reader && !words.test(text)) {
+      const step = await reader.read()
+      if (step.done) return
+      text += decoder.decode(step.value, { stream: true })
+    }
+  }
+  await readUntil(/"coverUrl":null/)
+  await post(
+    `/board-games/quarry-duel/boxes/${defined(game.boxes[0]).id}/art`,
+  )
+  await readUntil(/"coverUrl":"/)
+  await reader?.cancel()
+  expect(text).toMatch(
+    /"coverUrl":"\/api\/board-games\/images\/.+\.webp"/,
+  )
+})
+
 test("searches for a listing only when the server can", async () => {
   expect(
     (await api.request("/board-games/listings?q=harbour"))

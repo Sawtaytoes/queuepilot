@@ -1,7 +1,13 @@
 // The arithmetic and the words of a timed game. Every title is invented.
 //
 // The times are this device's own, so nothing here depends on the time zone of the machine.
-import { describe, expect, test } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "vitest"
 
 import {
   averagePlayLabel,
@@ -92,7 +98,9 @@ describe("the end time somebody chooses", () => {
     [2026, 7, 25, 23, 59],
   ])("%i-%i-%i %i:%i survives the pickers", (...parts) => {
     const at = new Date(...parts).getTime()
-    expect(endPartsMs(endPartsOf(at))).toBe(at)
+    expect(
+      endPartsMs(endPartsOf(at), iso(at - 1), at),
+    ).toBe(at)
   })
 
   test("offers every day since the start, and no day before it", () => {
@@ -136,5 +144,78 @@ describe("the end time somebody chooses", () => {
     expect(
       checkEnd(game, minutes(91), minutes(90)),
     ).toEqual({ problem: "That time is in the future." })
+  })
+})
+
+describe("the nights when the clocks change", () => {
+  const zone = process.env.TZ
+  beforeAll(() => {
+    process.env.TZ = "America/Chicago"
+  })
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+  const at = (text: string) => Date.parse(text)
+  const pick = (
+    day: string,
+    hour: string,
+    minute: string,
+  ) => ({ day, hour, meridiem: "AM" as const, minute })
+
+  test("an hour that comes twice is the one that lies in the game", () => {
+    const quarterPastOne = pick("2026-11-01", "1", "15")
+    // From 1:45 AM, and it is 2:00 AM after the change: only the second 1:15 is in the game.
+    expect(
+      endPartsMs(
+        quarterPastOne,
+        "2026-11-01T06:45:00Z",
+        at("2026-11-01T08:00:00Z"),
+      ),
+    ).toBe(at("2026-11-01T07:15:00Z"))
+    // It is 1:30 AM before the change: only the first one has been.
+    expect(
+      endPartsMs(
+        quarterPastOne,
+        "2026-11-01T04:00:00Z",
+        at("2026-11-01T06:30:00Z"),
+      ),
+    ).toBe(at("2026-11-01T06:15:00Z"))
+    // Both are in the game.
+    expect(
+      endPartsMs(
+        quarterPastOne,
+        "2026-11-01T04:00:00Z",
+        at("2026-11-01T15:00:00Z"),
+      ),
+    ).toBe(at("2026-11-01T07:15:00Z"))
+  })
+
+  test("an hour that the clocks skipped is not an end time", () => {
+    const started = "2026-03-08T07:30:00Z"
+    const now = at("2026-03-08T12:00:00Z")
+    const skipped = endPartsMs(
+      pick("2026-03-08", "2", "30"),
+      started,
+      now,
+    )
+    expect(skipped).toBeNull()
+    expect(
+      checkEnd(
+        { pauses: [], startedAt: started },
+        skipped,
+        now,
+      ),
+    ).toEqual({
+      problem:
+        "The clocks skipped that time. Choose another one.",
+    })
+    expect(
+      endPartsMs(
+        pick("2026-03-08", "3", "30"),
+        started,
+        now,
+      ),
+    ).toBe(at("2026-03-08T08:30:00Z"))
   })
 })

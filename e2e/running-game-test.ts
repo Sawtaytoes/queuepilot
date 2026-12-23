@@ -295,8 +295,35 @@ try {
     (await gone(page, "#running-game")) &&
       (await gone(other, "#running-game")),
   )
+  const shelfLine = "#bg-harbour-lantern"
+  ok(
+    "the card behind it says who knows the rules now",
+    (
+      await waitText(
+        page,
+        shelfLine,
+        "Knows the rules: Ada, Grace",
+      )
+    ).includes("Knows the rules: Ada, Grace"),
+  )
   await page.click("#endgame-undo")
   await gone(page, "#endgame-undo")
+  ok(
+    "and stops saying so after Undo",
+    await page
+      .waitForFunction(
+        (selector) =>
+          !document
+            .querySelector(selector)
+            ?.textContent?.includes("Knows the rules"),
+        shelfLine,
+        { timeout: 10000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      ),
+  )
   ok(
     "Undo takes back who knows the rules, as after We played this",
     claimCount() === claimsBefore,
@@ -343,6 +370,33 @@ try {
       asks ?? "",
     ) && playsOf("tidewright").length === 0,
     asks,
+  )
+  const card = await textOf(page, "#bg-tidewright-running")
+  ok(
+    "its card asks too, and shows no running clock",
+    /^Running for 14 h( 1 min)?\. When did it end\?$/.test(
+      card,
+    ),
+    card,
+  )
+  await other.goto(server.base, {
+    waitUntil: "domcontentloaded",
+  })
+  ok(
+    "and so does the front page",
+    (
+      await waitText(
+        other,
+        "#mode-landing #running-game-what",
+        "When did it end?",
+      )
+    ).startsWith("Tidewright"),
+  )
+  const frontOverflow = await sidewaysOverflow(other)
+  ok(
+    "which still fits",
+    frontOverflow === "",
+    frontOverflow,
   )
   await page.click("#running-game-end")
   await page.waitForSelector("#endgame-log")
@@ -424,6 +478,48 @@ try {
       )
     ).length > 0 &&
       (await other.$("#endgame-log")) === null,
+  )
+  await other.click("#endgame-close")
+
+  await startGame("amber-signal", [])
+  await waitText(other, "#running-game-what", "Amber")
+  await other.click("#running-game-cancel")
+  await other.waitForSelector("#cancelgame-confirm")
+  await page.click("#running-game-cancel")
+  await page.waitForSelector("#cancelgame-confirm")
+  await page.click("#cancelgame-confirm")
+  ok(
+    "and so does a Cancel",
+    (
+      await waitText(
+        other,
+        "#cancelgame-what",
+        "not running any more",
+      )
+    ).length > 0 &&
+      (await other.$("#cancelgame-confirm")) === null,
+  )
+  await other.click("#cancelgame-keep")
+
+  // ── 8. Somebody left the roster while the game ran ──────────────────────────────── //
+  await startGame("amber-signal", ["linus", "ada"])
+  const left = new DatabaseSync(server.storePath)
+  left.exec("PRAGMA busy_timeout = 5000")
+  left.exec("DELETE FROM people WHERE id = 'linus'")
+  left.close()
+  await page.click("#running-game-end")
+  await page.waitForSelector("#endgame-log")
+  await page.click("#endgame-log")
+  await page.waitForSelector("#endgame-result", {
+    timeout: 15000,
+  })
+  const known = await textOf(page, "#endgame-known-line")
+  ok(
+    "the others are still marked, and Undo is there",
+    known === "Knows the rules: Ada." &&
+      (await page.$("#endgame-undo")) !== null &&
+      playsOf("amber-signal").length === 1,
+    known,
   )
 } finally {
   await browser.close()

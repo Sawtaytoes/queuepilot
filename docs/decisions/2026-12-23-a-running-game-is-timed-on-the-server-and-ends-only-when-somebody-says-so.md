@@ -10,7 +10,8 @@
 
 1. **The server holds the start time.** "Start game" asks who is playing and stores the game, the
    people, and the time. Each page counts from there, so the time is the same after a reload, on
-   another device, and after a server restart.
+   another device, and after a server restart. A device with a wrong clock shows the right time too,
+   and the end times on offer are in the server's time.
 2. **"End game" logs one play** with those people, the end time, and the time played. It uses the
    same function as "We played this" (`logBoardGamePlay`). A second End for the same game gives the
    same play back and logs nothing more.
@@ -60,6 +61,8 @@ The play log knew when a game was played and by whom, and not how long it took.
 - The people are chosen at the start and cannot be changed at the end. A guest without a profile is
   not counted, as in the rest of the play log.
 - A logged play cannot be edited, as before.
+- In the night when the clocks go back, one hour comes twice. An end time in that hour is the one that
+  lies in the game, and the later one when both do. The page shows the play time before it is saved.
 - Marking the game played from a queue tile, or with "We played this", while the timer runs logs a
   play of its own. The timer runs on until somebody ends or cancels it.
 - An older version of the server does not know the timer. A merge of the running game on that

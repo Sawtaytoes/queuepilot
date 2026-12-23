@@ -98,38 +98,35 @@ export function CollectionView() {
   // on its own route, so no other page pays for the whole shelf. A bump of `reloadCount`
   // (a game card logged a play, or a merge was saved) loads it again, and so does the end of a
   // running game, on this page or another one.
-  const { stoppedCount } = useRunningGame()
-  useEffectOnChange(
-    `${reloadCount}:${stoppedCount}`,
-    () => {
-      let isCancelled = false
+  const { logCount } = useRunningGame()
+  useEffectOnChange(`${reloadCount}:${logCount}`, () => {
+    let isCancelled = false
 
-      void Promise.all([
-        api<BoardGamesResponse>("GET", "/api/board-games"),
-        api<PeopleResponse>("GET", "/api/people"),
-      ])
-        .then(([collection, roster]) => {
-          if (isCancelled) return
-          setGames(collection.games ?? [])
-          setKnownHow(collection.knownHow ?? [])
-          setPeople(rosterOrder(roster.people ?? []))
-          setError(null)
-        })
-        .catch((error: unknown) => {
-          if (isCancelled) return
-          setGames([])
-          setError(
-            error instanceof Error
-              ? error.message
-              : String(error),
-          )
-        })
+    void Promise.all([
+      api<BoardGamesResponse>("GET", "/api/board-games"),
+      api<PeopleResponse>("GET", "/api/people"),
+    ])
+      .then(([collection, roster]) => {
+        if (isCancelled) return
+        setGames(collection.games ?? [])
+        setKnownHow(collection.knownHow ?? [])
+        setPeople(rosterOrder(roster.people ?? []))
+        setError(null)
+      })
+      .catch((error: unknown) => {
+        if (isCancelled) return
+        setGames([])
+        setError(
+          error instanceof Error
+            ? error.message
+            : String(error),
+        )
+      })
 
-      return () => {
-        isCancelled = true
-      }
-    },
-  )
+    return () => {
+      isCancelled = true
+    }
+  })
 
   const shelf = filterCollection(games ?? [], {
     isExcludedShown,

@@ -25,6 +25,10 @@ export function durationLabel(seconds: number): string {
     .join(" ")
 }
 
+/** In an open question about a game that stopped on another page. */
+export const GAME_GONE =
+  "This game is not running any more. Somebody ended it or cancelled it on another page."
+
 /** "3 people", "1 person", "nobody named". */
 export const peopleLabel = (count: number): string =>
   count === 0
@@ -85,11 +89,41 @@ export const endPartsOf = (at: number): EndParts => {
   }
 }
 
-/** The chosen moment, on this device's clock. */
-export const endPartsMs = (parts: EndParts): number =>
-  new Date(
+const HOUR_MS = 3_600_000
+
+/**
+ * The chosen moment, or null for a time that the clocks skipped in spring.
+ *
+ * In fall an hour comes twice. The one that lies in the game is meant, and the later one when both
+ * do. The page shows the play time that this makes before anybody saves it.
+ */
+export function endPartsMs(
+  parts: EndParts,
+  startedAt: string,
+  now: number,
+): number | null {
+  const near = new Date(
     `${parts.day}T${storedBedtime(parts)}:00`,
   ).getTime()
+  const moments = [
+    near + HOUR_MS,
+    near,
+    near - HOUR_MS,
+  ].filter((at) => {
+    const shown = endPartsOf(at)
+    return (
+      shown.day === parts.day &&
+      storedBedtime(shown) === storedBedtime(parts)
+    )
+  })
+  return (
+    moments.find(
+      (at) => at > Date.parse(startedAt) && at <= now,
+    ) ??
+    moments[0] ??
+    null
+  )
+}
 
 /** Every day from the start to today, the newest first. */
 export function endDayOptions(
@@ -127,9 +161,14 @@ export function endDayOptions(
 /** What ending at `at` would save, or why it cannot be saved. */
 export function checkEnd(
   game: Pick<RunningGame, "pauses" | "startedAt">,
-  at: number,
+  at: number | null,
   now: number,
 ): { seconds: number } | { problem: string } {
+  if (at === null)
+    return {
+      problem:
+        "The clocks skipped that time. Choose another one.",
+    }
   if (at <= Date.parse(game.startedAt))
     return {
       problem: "Choose a time after the game started.",

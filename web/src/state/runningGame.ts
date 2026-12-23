@@ -18,20 +18,23 @@ export type RunningGameSnapshot = {
   running: RunningGame | null
   /** This device's clock when `running` arrived. The page counts on from here. */
   receivedAt: number
+  /** How far the server's clock is ahead of this device's. End times are in the server's time. */
+  clockAheadMs: number
   /** The open question, and the game it is about. That game may have ended on another page. */
   dialog: {
     kind: "cancel" | "end"
     game: RunningGame
   } | null
-  /** Moves when a game stops running, so a list of plays can be read again. */
-  stoppedCount: number
+  /** Moves when a play or a claim can have changed here, so a page reads them again. */
+  logCount: number
 }
 
 let snapshot: RunningGameSnapshot = {
+  clockAheadMs: 0,
   dialog: null,
+  logCount: 0,
   receivedAt: 0,
   running: null,
-  stoppedCount: 0,
 }
 let serverTime = ""
 
@@ -58,33 +61,46 @@ export const useRunningGame = () =>
     getRunningGame,
   )
 
-/** The live event. It arrives in order, so it always counts. */
+/**
+ * The live event, or the answer to a change. The two come over different connections, so an older
+ * one can arrive last, and it must not take the newer one back.
+ */
 export function showRunningGame(
   state: RunningGameState,
 ): void {
+  if (state.serverTime < serverTime) return
   const previous = snapshot.running
+  const receivedAt = Date.now()
   serverTime = state.serverTime
   set({
-    receivedAt: Date.now(),
-    running: state.running,
-    stoppedCount:
+    clockAheadMs: Date.parse(serverTime) - receivedAt,
+    logCount:
       previous && previous.playId !== state.running?.playId
-        ? snapshot.stoppedCount + 1
-        : snapshot.stoppedCount,
+        ? snapshot.logCount + 1
+        : snapshot.logCount,
+    receivedAt,
+    running: state.running,
   })
 }
 
-/** An answer to a request. Slow ones arrive after a newer event, and must not take it back. */
-const showAnswer = (state: RunningGameState) => {
-  if (state.serverTime >= serverTime) showRunningGame(state)
+/** A new connection. The server may have another clock now, so its next event counts in any case. */
+export const forgetServerTime = (): void => {
+  serverTime = ""
 }
+
+/** A "knows the rules" claim was saved or taken back after a play. */
+export const noteClaimsChanged = (): void =>
+  set({ logCount: snapshot.logCount + 1 })
 
 const PATH = "/api/board-games/plays/running"
 
 /** A tab that slept can have missed events. The next event fills in a read that fails. */
 export async function refreshRunningGame(): Promise<void> {
   try {
-    showAnswer(await api<RunningGameState>("GET", PATH))
+    const state = await api<RunningGameState>("GET", PATH)
+    // A read from the same millisecond as a change can be from before it.
+    if (state.serverTime !== serverTime)
+      showRunningGame(state)
   } catch {
     /* the next event fills it in */
   }
@@ -94,7 +110,7 @@ export async function startGame(
   gameId: string,
   personIds: readonly string[],
 ): Promise<void> {
-  showAnswer(
+  showRunningGame(
     await api<RunningGameState>("POST", PATH, {
       gameId,
       personIds,
@@ -106,7 +122,7 @@ export async function setGamePaused(
   playId: string,
   isPaused: boolean,
 ): Promise<void> {
-  showAnswer(
+  showRunningGame(
     await api<RunningGameState>(
       "POST",
       `${PATH}/${playId}/${isPaused ? "pause" : "resume"}`,
@@ -124,7 +140,7 @@ export async function endGame(
     `${PATH}/${playId}/end`,
     endedAt === null ? {} : { endedAt },
   )
-  showAnswer(answer)
+  showRunningGame(answer)
   return answer
 }
 
@@ -132,7 +148,7 @@ export async function endGame(
 export async function cancelGame(
   playId: string,
 ): Promise<void> {
-  showAnswer(
+  showRunningGame(
     await api<RunningGameState>(
       "DELETE",
       `${PATH}/${playId}`,

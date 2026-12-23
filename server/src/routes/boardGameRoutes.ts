@@ -325,7 +325,11 @@ export function boardGameRoutes(): Hono {
         return context.json({ imagePath: box.imagePath })
       try {
         const imagePath = await fetchListingArt(box.bggId)
-        if (imagePath) setBoxPicture(box.id, imagePath)
+        if (imagePath) {
+          setBoxPicture(box.id, imagePath)
+          // A game without a picture of its own shows its first box's.
+          broadcastRunningGame()
+        }
         return context.json({ imagePath })
       } catch (error) {
         return context.json(

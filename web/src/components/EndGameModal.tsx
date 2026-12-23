@@ -1,12 +1,15 @@
 import { Button } from "@charcuterie/ui"
 import { useState } from "react"
+import { useRunningClock } from "../hooks/useRunningClock"
 import {
   BEDTIME_HOUR_OPTIONS,
   BEDTIME_MERIDIEM_OPTIONS,
   bedtimeMinuteOptions,
 } from "../lib/bedtime"
-import { knownHowFor } from "../lib/boardGames"
-import { proposeClaims } from "../lib/knownHow"
+import {
+  claimsFailedLabel,
+  proposeClaims,
+} from "../lib/knownHow"
 import {
   checkEnd,
   durationLabel,
@@ -14,8 +17,8 @@ import {
   endDayOptions,
   endPartsMs,
   endPartsOf,
+  GAME_GONE,
   peopleLabel,
-  playedSecondsAt,
   startedLabel,
 } from "../lib/runningGame"
 import { rosterOrder } from "../lib/tonight"
@@ -24,6 +27,8 @@ import { usePeople } from "../state/people"
 import {
   closeRunningGameDialog,
   endGame,
+  noteClaimsChanged,
+  refreshRunningGame,
   useRunningGame,
 } from "../state/runningGame"
 import { setStatus } from "../state/store"
@@ -32,7 +37,6 @@ import {
   type LoggedPlayResult,
 } from "./LoggedPlay"
 import { Modal } from "./Modal"
-import { useNow } from "./PlayClock"
 import { SelectListbox } from "./SelectListbox"
 
 /**
@@ -46,19 +50,16 @@ export function EndGameModal({
 }: {
   game: RunningGame
 }) {
-  const { receivedAt, running } = useRunningGame()
+  const { running } = useRunningGame()
   // The game as it is now, unless it stopped on another page while this question is open.
   const game =
     running?.playId === opened.playId ? running : opened
   const people = rosterOrder(usePeople().people)
-  const now = useNow(true)
-  const playedSeconds = playedSecondsAt(
-    game,
-    receivedAt,
-    now,
-  )
-  const isForgotten =
-    playedSeconds > game.forgottenAfterSeconds
+  const {
+    isForgotten,
+    seconds: playedSeconds,
+    serverNow,
+  } = useRunningClock(game)
   const [chosen, setChosen] = useState<EndParts | null>(
     null,
   )
@@ -78,8 +79,10 @@ export function EndGameModal({
     (isForgotten
       ? endPartsOf(Date.parse(game.startedAt))
       : null)
+  const endedAt =
+    parts && endPartsMs(parts, game.startedAt, serverNow)
   const end = parts
-    ? checkEnd(game, endPartsMs(parts), now)
+    ? checkEnd(game, endedAt, serverNow)
     : { seconds: playedSeconds }
 
   const pick =
@@ -94,23 +97,24 @@ export function EndGameModal({
     try {
       const { knownHow, play } = await endGame(
         game.playId,
-        parts && new Date(endPartsMs(parts)).toISOString(),
+        endedAt === null
+          ? null
+          : new Date(endedAt).toISOString(),
       )
       // The play is in the log from here on, whatever happens to the claims.
       const claims = await proposeClaims({
         claims: knownHow,
         gameId: play.gameId,
-        personIds: play.personIds,
-      }).catch((error: unknown) => {
-        setStatus(
-          `The play is logged, but who knows the rules is not: ${(error as Error).message}`,
-          "err",
-        )
-        return {
-          created: [],
-          known: knownHowFor(knownHow, play.gameId),
-        }
+        // Somebody can have been removed from the roster since the start.
+        personIds: play.personIds.filter(
+          (id) =>
+            people.length === 0 ||
+            people.some((person) => person.id === id),
+        ),
       })
+      if (claims.failed !== null)
+        setStatus(claimsFailedLabel(claims.failed), "err")
+      noteClaimsChanged()
       setLogged({
         ...claims,
         gameId: play.gameId,
@@ -122,9 +126,16 @@ export function EndGameModal({
         `Could not log the play: ${(error as Error).message}`,
         "err",
       )
+      // A page that slept does not know what runs now.
+      void refreshRunningGame()
     } finally {
       setIsSaving(false)
     }
+  }
+
+  // The result has the Undo, so it must not close before it is there.
+  const close = () => {
+    if (!isSaving) closeRunningGameDialog()
   }
 
   return (
@@ -148,6 +159,7 @@ export function EndGameModal({
               appearance="outline"
               id="endgame-keep"
               intent="neutral"
+              isDisabled={isSaving}
               onClick={closeRunningGameDialog}
             >
               Keep playing
@@ -165,7 +177,7 @@ export function EndGameModal({
       }
       id="endgamemodal"
       isOpen
-      onClose={closeRunningGameDialog}
+      onClose={close}
       onSubmit={() => void log()}
       title={
         logged
@@ -185,8 +197,7 @@ export function EndGameModal({
         />
       ) : isGone ? (
         <p className="subhint" id="endgame-gone">
-          This game is not running any more. Somebody ended
-          it or cancelled it on another page.
+          {GAME_GONE}
         </p>
       ) : (
         <>
@@ -203,7 +214,10 @@ export function EndGameModal({
                 isDisabled={isSaving}
                 label="Day it ended"
                 onChange={pick("day")}
-                options={endDayOptions(game.startedAt, now)}
+                options={endDayOptions(
+                  game.startedAt,
+                  serverNow,
+                )}
                 size="sm"
                 value={parts.day}
               />
@@ -246,7 +260,7 @@ export function EndGameModal({
                   endPartsOf(
                     game.pausedAt
                       ? Date.parse(game.pausedAt)
-                      : now,
+                      : serverNow,
                   ),
                 )
               }

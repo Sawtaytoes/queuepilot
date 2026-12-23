@@ -1,17 +1,18 @@
 import { Button } from "@charcuterie/ui"
 import { useState } from "react"
+import { useRunningClock } from "../hooks/useRunningClock"
 import {
   durationLabel,
   peopleLabel,
-  playedSecondsAt,
 } from "../lib/runningGame"
 import {
   askAboutRunningGame,
+  refreshRunningGame,
   setGamePaused,
   useRunningGame,
 } from "../state/runningGame"
 import { setStatus } from "../state/store"
-import { PlayClock, useNow } from "./PlayClock"
+import { PlayClock } from "./PlayClock"
 
 /**
  * The board game that is being played, under the header of EVERY page.
@@ -23,15 +24,12 @@ import { PlayClock, useNow } from "./PlayClock"
  */
 export function RunningGameBar() {
   const { receivedAt, running } = useRunningGame()
-  const now = useNow(running?.pausedAt === null)
+  const { isForgotten, seconds } = useRunningClock(running)
   const [isBusy, setIsBusy] = useState(false)
 
   if (!running) return null
 
   const isPaused = running.pausedAt !== null
-  const seconds = playedSecondsAt(running, receivedAt, now)
-  const isForgotten =
-    seconds > running.forgottenAfterSeconds
 
   const togglePause = async () => {
     setIsBusy(true)
@@ -39,6 +37,7 @@ export function RunningGameBar() {
       await setGamePaused(running.playId, !isPaused)
     } catch (error) {
       setStatus((error as Error).message, "err")
+      void refreshRunningGame()
     } finally {
       setIsBusy(false)
     }

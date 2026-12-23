@@ -4,7 +4,7 @@ import {
   EmptyState,
   Spinner,
 } from "@charcuterie/ui"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useEffectOnChange } from "../hooks/useEffectOnChange"
 import { api } from "../lib/api"
 import {
@@ -189,21 +189,26 @@ export function ResultView({
     }
   }
 
+  const claimsRead = useRef(0)
   const refreshClaims = async () => {
     if (session?.kind !== "board-game") return
     const first = session.candidates[0]
     if (!first) return
+    claimsRead.current += 1
+    const read = claimsRead.current
     const answer = await api<BoardGameResponse>(
       "GET",
       `/api/board-games/${encodeURIComponent(first.game.id)}`,
     )
-    setKnownHow(answer.knownHow ?? [])
+    // Two changes close together ask twice, and the first answer can come last.
+    if (read === claimsRead.current)
+      setKnownHow(answer.knownHow ?? [])
   }
 
-  // The end of a running game can renew a claim.
-  const { stoppedCount } = useRunningGame()
-  useEffectOnChange(stoppedCount, () => {
-    if (stoppedCount > 0)
+  // The end of a running game can renew a claim, and Change and Undo write one.
+  const { logCount } = useRunningGame()
+  useEffectOnChange(logCount, () => {
+    if (logCount > 0)
       void refreshClaims().catch(() => {
         /* the card keeps the claims it has */
       })

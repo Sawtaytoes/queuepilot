@@ -1,12 +1,16 @@
 import { Button } from "@charcuterie/ui"
 import { useState } from "react"
 import { api } from "../lib/api"
-import { proposeClaims } from "../lib/knownHow"
+import {
+  claimsFailedLabel,
+  proposeClaims,
+} from "../lib/knownHow"
 import { peopleLabel } from "../lib/runningGame"
 import type { ActivityId } from "../lib/tonight"
 import type { KnownHowClaim, Person } from "../lib/types"
 import {
   askAboutRunningGame,
+  refreshRunningGame,
   startGame,
   useRunningGame,
 } from "../state/runningGame"
@@ -16,7 +20,7 @@ import {
   LoggedPlay,
   type LoggedPlayResult,
 } from "./LoggedPlay"
-import { PlayClock } from "./PlayClock"
+import { RunningGamePanel } from "./RunningGamePanel"
 
 /**
  * "WE PLAYED THIS" — and it asks who, because that is the only question the log exists to
@@ -90,7 +94,7 @@ export function MarkPlayed({
   const [isBusy, setIsBusy] = useState(false)
   const [logged, setLogged] =
     useState<LoggedPlayResult | null>(null)
-  const { receivedAt, running } = useRunningGame()
+  const { running } = useRunningGame()
 
   const open = (next: "logging" | "starting") => {
     setChosen([...defaultPersonIds])
@@ -111,18 +115,22 @@ export function MarkPlayed({
         personIds: chosen,
       })
       setLogged({ ...claims, personIds: chosen })
-      setStatus(
-        chosen.length
-          ? `Logged ${gameName} for ${chosen
-              .map(
-                (id) =>
-                  people.find((person) => person.id === id)
-                    ?.displayName ?? id,
-              )
-              .join(", ")}.`
-          : `Logged ${gameName}. Nobody named.`,
-        "ok",
-      )
+      if (claims.failed !== null)
+        setStatus(claimsFailedLabel(claims.failed), "err")
+      else
+        setStatus(
+          chosen.length
+            ? `Logged ${gameName} for ${chosen
+                .map(
+                  (id) =>
+                    people.find(
+                      (person) => person.id === id,
+                    )?.displayName ?? id,
+                )
+                .join(", ")}.`
+            : `Logged ${gameName}. Nobody named.`,
+          "ok",
+        )
       await onLogged()
     } catch (error) {
       setStatus(
@@ -145,6 +153,8 @@ export function MarkPlayed({
         `Could not start the game: ${(error as Error).message}`,
         "err",
       )
+      // A page that slept does not know what runs now.
+      void refreshRunningGame()
     } finally {
       setIsBusy(false)
     }
@@ -162,31 +172,13 @@ export function MarkPlayed({
     )
   }
 
-  // The card of the game that is being played. "We played this" would log it a second time.
-  if (running?.gameId === gameId) {
+  if (running?.gameId === gameId)
     return (
-      <div className="markplayed" id={`${idPrefix}-panel`}>
-        <p className="mplabel" id={`${idPrefix}-running`}>
-          {running.pausedAt === null ? "Playing" : "Paused"}{" "}
-          ·{" "}
-          <PlayClock
-            game={running}
-            receivedAt={receivedAt}
-          />
-        </p>
-        <div className="mpactions">
-          <Button
-            id={`${idPrefix}-end`}
-            intent="accent"
-            onClick={() => askAboutRunningGame("end")}
-            size="sm"
-          >
-            End game
-          </Button>
-        </div>
-      </div>
+      <RunningGamePanel
+        game={running}
+        idPrefix={idPrefix}
+      />
     )
-  }
 
   if (step === "idle") {
     return (
