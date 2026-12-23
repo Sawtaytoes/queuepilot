@@ -482,7 +482,9 @@ things bite here and each has already cost something:
 - **YAML is a bridge for one release.** `STORE_BACKEND=sqlite` (default) reads rows;
   `STORE_BACKEND=yaml` is the rollback and is WP-1's implementation, untouched.
   `STORE_YAML_MIRROR` (default on) is what makes that rollback real — the SQLite store writes
-  the four files on every mutation. When the mirror goes, so does the rollback, `sse.ts`'s
+  the four files on every mutation, each through `mirrorWrite()` in `store/migrate/yaml.ts`. The
+  rows are newer than the file until that write ends, so a read must not import it before then,
+  and a write records its own file only. When the mirror goes, so does the rollback, `sse.ts`'s
   watcher and the SMB hand-edit path.
 - **A row keeps its whole mapping as JSON in `data`; the queryable columns are
   `GENERATED ALWAYS … VIRTUAL` over it.** They are real columns — index them, filter on them —

@@ -25,7 +25,7 @@ import * as yamlGroups from "../groups.js"
 import type { GroupsStore } from "../index.js"
 import {
   ensureImported,
-  noteMirrorWrite,
+  mirrorWrite,
 } from "../migrate/yaml.js"
 import {
   applyComments,
@@ -182,10 +182,11 @@ export async function writeDoc(
   })
 
   if (STORE_YAML_MIRROR) {
-    await yamlGroups.writeDoc(doc)
-    // The files now hold what the rows hold. Recording that here is what stops the next
-    // read treating our own mirror write as somebody else's hand-edit.
-    noteMirrorWrite()
+    // Through `mirrorWrite`, which stops a read from taking our own write, or the old file before
+    // it lands, for somebody else's hand-edit.
+    await mirrorWrite("groups", () =>
+      yamlGroups.writeDoc(doc),
+    )
   }
 }
 
