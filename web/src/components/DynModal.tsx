@@ -340,7 +340,10 @@ export function DynModal() {
         : "whole",
     )
 
-    const checked = libSelection(editing)
+    const checked = libSelection(
+      editing,
+      reg?.libraries ?? [],
+    )
 
     setShowSections(checked.show)
     setItemSections(checked.item)

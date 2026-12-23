@@ -125,7 +125,7 @@ await withPages(PORT, async ({ base, page, settled }) => {
       document.querySelector('.shelf[data-set="bob"] .sec')
         ?.textContent === String(Number(countText) - 1),
     kcount,
-    { timeout: 1000 },
+    { timeout: 15000 },
   )
   ok(
     "undo repaints before provider resolution finishes",

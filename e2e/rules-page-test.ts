@@ -20,6 +20,8 @@ const PORT = Number(process.env.WEB_PORT || 18822)
 interface SetsResponse {
   sets: {
     id: string
+    item_sections?: number[]
+    sections?: number[]
     profiles?: {
       allowed_ratings: string[]
       movie_ratings: string[]
@@ -222,12 +224,43 @@ await withPages(PORT, async ({ base, page, settled }) => {
     (await checked("#ch-ratings")).join() === "G",
     await checked("#ch-ratings"),
   )
+  // The queue keeps this library in the older of the two lists, as real ones do.
+  const moviesQueue = async () =>
+    (
+      (await (
+        await fetch(`${base}/api/sets`)
+      ).json()) as SetsResponse
+    ).sets.find((set) => set.id === "movies_rewatch")
+  await settled()
+  await page.check('#ch-movielibs input[value="14"]')
+  await page.uncheck('#ch-movielibs input[value="1"]')
+  await page.click("#ch-save")
+  await eventually(
+    "a library that was unchecked is gone from the queue",
+    async () => {
+      const queue = await moviesQueue()
+      return (
+        [
+          ...(queue?.sections ?? []),
+          ...(queue?.item_sections ?? []),
+        ].join() === "14"
+      )
+    },
+  )
+  await settled()
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await eventually(
+    "and it stays unchecked after a reload",
+    async () =>
+      (await checked("#ch-movielibs")).join() === "14",
+  )
+  await settled()
   await page.click("#chconfigure")
   await page.waitForSelector("#dyn-movielibs input")
   await eventually(
-    "it is checked in the queue's own form too",
+    "the queue's own form has the same boxes checked",
     async () =>
-      (await checked("#dyn-movielibs")).join() === "1",
+      (await checked("#dyn-movielibs")).join() === "14",
     3000,
   )
   await page.click("#dyn-cancel")

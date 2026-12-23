@@ -50,38 +50,51 @@ export const eventually = async (
 
 export interface Pages extends FixtureServer {
   page: Page
-  /** Waits until the page has asked for everything it wants, and has every answer. */
-  settled: () => Promise<void>
+  /**
+   * Waits until live updates are connected and the page has every answer it asked for, and then
+   * asks for nothing more for `quietMs`.
+   */
+  settled: (quietMs?: number) => Promise<void>
 }
-
-/** How long the page asks for nothing before it counts as settled. */
-const QUIET_MS = 750
 
 const watchRequests = (page: Page) => {
   const open = new Set<Request>()
   let lastChange = Date.now()
+  let isLive = false
   const end = (request: Request) => {
     open.delete(request)
     lastChange = Date.now()
   }
   page.on("request", (request) => {
-    // The live-update stream never ends.
-    if (request.url().endsWith("/api/events")) return
+    // The live-update stream never ends. When it connects, the page asks for everything again.
+    if (request.url().endsWith("/api/events")) {
+      isLive = false
+      return
+    }
     open.add(request)
+    lastChange = Date.now()
+  })
+  page.on("response", (response) => {
+    // A new document drops what the last one asked for, and does not always say so.
+    if (response.request().resourceType() === "document")
+      open.clear()
+    if (!response.url().endsWith("/api/events")) return
+    isLive = response.ok()
     lastChange = Date.now()
   })
   page.on("requestfinished", end)
   page.on("requestfailed", end)
 
-  return async () => {
+  return async (quietMs = 750) => {
     const deadline = Date.now() + 30000
     while (
+      !isLive ||
       open.size > 0 ||
-      Date.now() - lastChange < QUIET_MS
+      Date.now() - lastChange < quietMs
     ) {
       if (Date.now() > deadline)
         throw new Error(
-          `the page is still asking: ${[...open].map((request) => request.url()).join(", ")}`,
+          `the page did not settle. Live updates: ${isLive}. Still asking: ${[...open].map((request) => request.url()).join(", ")}`,
         )
       await new Promise((resolve) =>
         setTimeout(resolve, 50),

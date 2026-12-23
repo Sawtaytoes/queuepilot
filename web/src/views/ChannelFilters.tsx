@@ -67,7 +67,10 @@ export function ChannelFilters({
     ? `${channel.id}::${binding.plex_user || ""}`
     : channel.id
 
-  const libraries = libSelection(channel)
+  const libraries = libSelection(
+    channel,
+    reg?.libraries ?? [],
+  )
   const audioLanguage = channel.audio_language || ""
 
   /**
@@ -134,7 +137,7 @@ export function ChannelFilters({
   )
 
   const ratingOptions = [
-    ...new Set([...known, ...stored]),
+    ...new Set([...known, ...stored, ...ratings]),
   ].map((rating) => ({
     label: rating,
     value: rating,

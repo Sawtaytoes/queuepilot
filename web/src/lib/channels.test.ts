@@ -10,6 +10,7 @@ import {
   channelAccountLabel,
   fetchRatings,
   fetchScopedRatings,
+  libSelection,
 } from "./channels"
 import type { Binding, RegistrySet } from "./types"
 
@@ -182,5 +183,47 @@ describe("a rules profile gets its complete ratings vocabulary", () => {
     expect(request.mock.calls[0]?.[0]).toBe(
       "/api/ratings?uuid=profile-uuid-picked",
     )
+  })
+})
+
+describe("libSelection", () => {
+  const libraries = [
+    { id: 1, type: "movie" },
+    { id: 11, type: "show" },
+    { id: 14, type: "movie" },
+  ] as const
+  const queue = (
+    behavior: string,
+    sections: number[],
+    itemSections: number[],
+  ) =>
+    ({
+      behavior,
+      item_sections: itemSections,
+      sections,
+    }) as unknown as RegistrySet
+
+  test("a movies queue has each library in the group that draws it, whichever field it is in", () => {
+    expect(
+      libSelection(queue("rewatch", [1], [11, 14]), [
+        ...libraries,
+      ]),
+    ).toEqual({ item: [1, 14], show: [11] })
+  })
+
+  test("a library that Plex does not list now is not dropped", () => {
+    expect(
+      libSelection(queue("rewatch", [99], [1]), [
+        ...libraries,
+      ]),
+    ).toEqual({ item: [99, 1], show: [99] })
+  })
+
+  test("a shows queue keeps its two fields apart", () => {
+    expect(
+      libSelection(queue("progress", [11], [14]), [
+        ...libraries,
+      ]),
+    ).toEqual({ item: [14], show: [11] })
   })
 })

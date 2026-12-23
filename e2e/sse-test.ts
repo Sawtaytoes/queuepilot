@@ -29,8 +29,14 @@ await withPages(PORT, async (pages) => {
   )
 
   // The page load asks for the queues more than once. An answer to one of those would show the change
-  // too, and then this would pass with the live updates switched off.
-  await settled()
+  // too, and then this would pass with the live updates switched off. Longer than two seconds,
+  // because that is when the page repeats a refresh that it had to put off.
+  await settled(2500)
+  let reconnects = 0
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/events"))
+      reconnects += 1
+  })
   const file = path.join(dir, "queues.yaml")
   const yaml = await readFile(file, "utf8")
   await writeFile(
@@ -44,5 +50,11 @@ await withPages(PORT, async (pages) => {
     "a title added to the file shows on the open page, without a reload",
     async () => Number(await count.innerText()) === 6,
     30000,
+  )
+  // A page that connects again asks for everything again, and would find the title that way.
+  ok(
+    "the live update brought it, and not a new connection",
+    reconnects === 0,
+    reconnects,
   )
 })

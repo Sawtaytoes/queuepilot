@@ -1,5 +1,10 @@
 import { api } from "./api"
-import type { Binding, Profile, RegistrySet } from "./types"
+import type {
+  Binding,
+  Library,
+  Profile,
+  RegistrySet,
+} from "./types"
 
 /**
  * Content ratings come from Plex per-account (`GET /api/ratings`); this list is
@@ -175,10 +180,16 @@ export const profileValue = (profile: Profile) =>
  * groups pre-check from the UNION — whichever field a library sits in, its box is
  * checked. Progress channels keep the strict split: show libraries in `sections`,
  * movie/other libraries in `item_sections`.
+ *
+ * Each library goes to the ONE group that draws its box, so a Save writes that same split. With
+ * the union in both groups, unchecking a box took the library out of one field and left it in the
+ * other, and it was back after the next page load. A library that Plex does not list now has no
+ * box, and stays in both: a Save must not drop it.
  * (decision `2026-07-29-rewatch-pool-follows-the-channels-own-libraries`)
  */
 export function libSelection(
   ch: RegistrySet | null | undefined,
+  libraries: Pick<Library, "id" | "type">[],
 ) {
   const secs = ch?.sections || []
   const items = ch?.item_sections || []
@@ -186,9 +197,15 @@ export function libSelection(
   if ((ch?.behavior || ch?.mode) !== "rewatch")
     return { item: items, show: secs }
 
-  const both = [...secs, ...items]
+  const both = [...new Set([...secs, ...items])]
+  const typeOf = new Map(
+    libraries.map((library) => [library.id, library.type]),
+  )
 
-  return { item: both, show: both }
+  return {
+    item: both.filter((id) => typeOf.get(id) !== "show"),
+    show: both.filter((id) => typeOf.get(id) !== "movie"),
+  }
 }
 
 /**

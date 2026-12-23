@@ -61,75 +61,76 @@ export async function startFixtureServer(
   const dir = await fs.mkdtemp(
     path.join(tmpdir(), "qp-fixture-"),
   )
-  const fixture = (name: string) =>
-    path.join(REPO_ROOT, "e2e", "fixtures", name)
-
-  await fs.copyFile(
-    fixture(files.sets),
-    path.join(dir, "sets.yaml"),
-  )
-  await fs.copyFile(
-    fixture(files.queues),
-    path.join(dir, "queues.yaml"),
-  )
-  if (files.groups) {
-    await fs.copyFile(
-      fixture(files.groups),
-      path.join(dir, "groups.yaml"),
-    )
-  } else {
-    await fs.writeFile(
-      path.join(dir, "groups.yaml"),
-      "groups: []\n",
-    )
-  }
-  if (files.people) {
-    await fs.copyFile(
-      fixture(files.people),
-      path.join(dir, "people-mapping-proposal.yaml"),
-    )
-  }
-  await fs.writeFile(
-    path.join(dir, "pending.yaml"),
-    "seen_through: 0\n",
-  )
-
-  const child = spawnServer({
-    env: {
-      ...process.env,
-      CACHE_PATH: path.join(dir, "cache.sqlite"),
-      GROUPS_PATH: path.join(dir, "groups.yaml"),
-      HISTORY_PATH: path.join(dir, ".history.json"),
-      // The agent shell carries real MQTT_* values; a harness that keeps them dials the
-      // household broker.
-      MQTT_HOST: "",
-      MQTT_PASS: "",
-      MQTT_PORT: "",
-      MQTT_USER: "",
-      NODE_TLS_REJECT_UNAUTHORIZED: "0",
-      PENDING_PATH: path.join(dir, "pending.yaml"),
-      PLEX_API_SERVER_URL: plexUrl,
-      PLEX_TOKEN: "",
-      PROVIDERS_PATH: path.join(dir, "providers.yaml"),
-      PROVIDERS_SECRETS_PATH: path.join(
-        dir,
-        "providers.secrets.yaml",
-      ),
-      QUEUES_PATH: path.join(dir, "queues.yaml"),
-      SETS_PATH: path.join(dir, "sets.yaml"),
-      STORE_BACKEND: "sqlite",
-      WEB_PORT: String(port),
-    },
-    stdio: "ignore",
-  })
-
-  const base = `http://localhost:${port}`
+  let child: ChildProcess | undefined
   try {
+    const fixture = (name: string) =>
+      path.join(REPO_ROOT, "e2e", "fixtures", name)
+
+    await fs.copyFile(
+      fixture(files.sets),
+      path.join(dir, "sets.yaml"),
+    )
+    await fs.copyFile(
+      fixture(files.queues),
+      path.join(dir, "queues.yaml"),
+    )
+    if (files.groups) {
+      await fs.copyFile(
+        fixture(files.groups),
+        path.join(dir, "groups.yaml"),
+      )
+    } else {
+      await fs.writeFile(
+        path.join(dir, "groups.yaml"),
+        "groups: []\n",
+      )
+    }
+    if (files.people) {
+      await fs.copyFile(
+        fixture(files.people),
+        path.join(dir, "people-mapping-proposal.yaml"),
+      )
+    }
+    await fs.writeFile(
+      path.join(dir, "pending.yaml"),
+      "seen_through: 0\n",
+    )
+
+    child = spawnServer({
+      env: {
+        ...process.env,
+        CACHE_PATH: path.join(dir, "cache.sqlite"),
+        GROUPS_PATH: path.join(dir, "groups.yaml"),
+        HISTORY_PATH: path.join(dir, ".history.json"),
+        // The agent shell carries real MQTT_* values; a harness that keeps them dials the
+        // household broker.
+        MQTT_HOST: "",
+        MQTT_PASS: "",
+        MQTT_PORT: "",
+        MQTT_USER: "",
+        NODE_TLS_REJECT_UNAUTHORIZED: "0",
+        PENDING_PATH: path.join(dir, "pending.yaml"),
+        PLEX_API_SERVER_URL: plexUrl,
+        PLEX_TOKEN: "",
+        PROVIDERS_PATH: path.join(dir, "providers.yaml"),
+        PROVIDERS_SECRETS_PATH: path.join(
+          dir,
+          "providers.secrets.yaml",
+        ),
+        QUEUES_PATH: path.join(dir, "queues.yaml"),
+        SETS_PATH: path.join(dir, "sets.yaml"),
+        STORE_BACKEND: "sqlite",
+        WEB_PORT: String(port),
+      },
+      stdio: "ignore",
+    })
+
+    const base = `http://localhost:${port}`
     await waitReady(`${base}/api/people`)
+    return { base, child, dir }
   } catch (error) {
-    killServer(child)
+    if (child) killServer(child)
     await fs.rm(dir, { force: true, recursive: true })
     throw error
   }
-  return { base, child, dir }
 }
