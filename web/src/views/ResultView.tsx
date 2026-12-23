@@ -89,6 +89,9 @@ export function ResultView({
   const [error, setError] = useState<string | null>(null)
   const [isPending, setIsPending] = useState(true)
 
+  /** Counts the reads of the cards' games, so an answer for an older pick is dropped. */
+  const gamesRead = useRef(0)
+
   useEffect(() => {
     let isCancelled = false
     setIsPending(true)
@@ -110,6 +113,7 @@ export function ResultView({
           `/api/board-games/${encodeURIComponent(gameId)}`,
         )
         if (isCancelled) return
+        gamesRead.current += 1
         setKnownHow(answer.knownHow ?? [])
         setSession({
           activity: "board-games",
@@ -141,6 +145,7 @@ export function ResultView({
         return
       }
 
+      gamesRead.current += 1
       setSession(readPickSession())
     }
 
@@ -176,6 +181,7 @@ export function ResultView({
           : await rerollBoardGame(session)
 
       if (next) {
+        gamesRead.current += 1
         setSession(next)
         setIsShortlistShown(false)
         writePickSession(next)
@@ -190,32 +196,44 @@ export function ResultView({
     }
   }
 
-  const gamesRead = useRef(0)
   /** Read each card's game again: its plays, its average play time, and who knows the rules. */
   const refreshGames = async () => {
     if (session?.kind !== "board-game") return
     gamesRead.current += 1
     const read = gamesRead.current
-    const answers = await Promise.all(
-      session.candidates.map(
-        async ({ game }) =>
-          [
+    const answers = new Map<string, BoardGameResponse>()
+    await Promise.all(
+      session.candidates.map(async ({ game }) => {
+        try {
+          answers.set(
             game.id,
             await api<BoardGameResponse>(
               "GET",
               `/api/board-games/${encodeURIComponent(game.id)}`,
             ),
-          ] as const,
-      ),
+          )
+        } catch {
+          /* this card keeps what it has */
+        }
+      }),
     )
-    // Two changes close together ask twice, and the first answer can come last.
+    // Two changes close together ask twice, and the first answer can come last. Another pick can
+    // be on the page by now too.
     if (read !== gamesRead.current) return
     const games = new Map(
-      answers.map(([id, answer]) => [id, answer.game]),
+      [...answers].map(([id, answer]) => [id, answer.game]),
     )
-    setKnownHow(
-      answers.flatMap(([, answer]) => answer.knownHow),
+    // By game, because two titles that were merged since are one game.
+    const claims = new Map(
+      [...answers.values()].map((answer) => [
+        answer.game.id,
+        answer.knownHow,
+      ]),
     )
+    setKnownHow((shown) => [
+      ...shown.filter((claim) => !claims.has(claim.gameId)),
+      ...[...claims.values()].flat(),
+    ])
     setSession((shown) =>
       shown ? withFreshGames(shown, games) : shown,
     )
@@ -227,10 +245,7 @@ export function ResultView({
   // The end of a running game logs a play, and Change and Undo write a claim.
   const { logCount } = useRunningGame()
   useEffectOnChange(logCount, () => {
-    if (logCount > 0)
-      void refreshGames().catch(() => {
-        /* the cards keep what they have */
-      })
+    if (logCount > 0) void refreshGames()
   })
 
   const cards = cardsOf(session)

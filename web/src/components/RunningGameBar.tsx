@@ -26,13 +26,16 @@ export function RunningGameBar() {
   const { isForgotten, seconds } = useRunningClock(running)
   const [isBusy, setIsBusy] = useState(false)
   // Said in the bar, because the front page has no header to say it in.
-  const [problem, setProblem] = useState<string | null>(
-    null,
-  )
+  // `state` is what the button would have changed. After any change the error is old news.
+  const [problem, setProblem] = useState<{
+    state: string
+    text: string
+  } | null>(null)
 
   if (!running) return null
 
   const isPaused = running.pausedAt !== null
+  const state = `${running.playId} ${running.pausedAt}`
 
   const togglePause = async () => {
     setIsBusy(true)
@@ -40,9 +43,10 @@ export function RunningGameBar() {
     try {
       await setGamePaused(running.playId, !isPaused)
     } catch (error) {
-      setProblem(
-        `Could not ${isPaused ? "resume" : "pause"}: ${(error as Error).message}`,
-      )
+      setProblem({
+        state,
+        text: `Could not ${isPaused ? "resume" : "pause"}: ${(error as Error).message}`,
+      })
       void refreshRunningGame()
     } finally {
       setIsBusy(false)
@@ -111,13 +115,13 @@ export function RunningGameBar() {
           Cancel game
         </Button>
       </div>
-      {problem ? (
+      {problem?.state === state ? (
         <p
-          className="rgbar-problem subhint"
+          className="rgbar-problem"
           id="running-game-problem"
           role="alert"
         >
-          {problem}
+          {problem.text}
         </p>
       ) : null}
     </section>

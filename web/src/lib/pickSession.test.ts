@@ -318,4 +318,22 @@ test("a card gets the plays its game has now, and an unknown game stays as it wa
     verdict: first.verdict,
   })
   expect(withFreshGames(drawn, new Map())).toEqual(drawn)
+
+  // Two titles of one pick were merged.
+  const two = {
+    ...drawn,
+    candidates: [
+      first,
+      {
+        ...first,
+        game: { ...first.game, id: "quarry-duel" },
+      },
+    ],
+  }
+  expect(
+    withFreshGames(
+      two,
+      new Map([["quarry-duel", first.game]]),
+    ),
+  ).toEqual(drawn)
 })

@@ -118,22 +118,26 @@ export function LoggedPlay({
                   ? [...prev, value]
                   : prev.filter((id) => id !== value),
               )
-              setCreated((prev) =>
-                isChecked
-                  ? prev
-                  : prev.filter((id) => id !== value),
-              )
               void setClaim(gameId, value, isChecked)
                 .then((saved) => {
                   setProblem(null)
                   setKnown(saved)
+                  if (!isChecked)
+                    setCreated((prev) =>
+                      prev.filter((id) => id !== value),
+                    )
                   noteClaimsChanged()
                 })
-                .catch((error: unknown) =>
+                .catch((error: unknown) => {
+                  setKnown((prev) =>
+                    isChecked
+                      ? prev.filter((id) => id !== value)
+                      : [...prev, value],
+                  )
                   setProblem(
                     `Could not save that: ${(error as Error).message}`,
-                  ),
-                )
+                  )
+                })
             }}
             options={people.map((person) => ({
               label: person.displayName,

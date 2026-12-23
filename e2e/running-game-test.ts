@@ -537,31 +537,62 @@ try {
   await other.click("#cancelgame-keep")
 
   // ── 8. Somebody left the roster while the game ran ──────────────────────────────── //
-  await startGame("amber-signal", ["linus", "ada"])
+  await startGame("amber-signal", ["linus", "ada", "grace"])
+  await waitText(other, "#running-game-what", "Amber")
+  ok(
+    "an error about an older game is not shown for this one",
+    (await other.$("#running-game-problem")) === null,
+  )
+  await other.goto(`${server.base}/result/amber-signal`, {
+    waitUntil: "domcontentloaded",
+  })
+  await other.waitForSelector("#result-running", {
+    timeout: 15000,
+  })
   const left = new DatabaseSync(server.storePath)
   left.exec("PRAGMA busy_timeout = 5000")
   left.exec("DELETE FROM people WHERE id = 'linus'")
   left.close()
-  await page.click("#running-game-end")
-  await page.waitForSelector("#endgame-log")
-  await page.click("#endgame-log")
-  await page.waitForSelector("#endgame-result", {
+  // And one record that the server does not take.
+  await other.route("**/known", (route) =>
+    (route.request().postData() ?? "").includes('"grace"')
+      ? route.fulfill({
+          json: { error: "invented" },
+          status: 500,
+        })
+      : route.continue(),
+  )
+  await other.click("#running-game-end")
+  await other.waitForSelector("#endgame-log")
+  await other.click("#endgame-log")
+  await other.waitForSelector("#endgame-result", {
     timeout: 15000,
   })
-  const known = await textOf(page, "#endgame-known-line")
+  const known = await textOf(other, "#endgame-known-line")
   ok(
     "the others are still marked, and Undo is there",
     known === "Knows the rules: Ada." &&
-      (await page.$("#endgame-undo")) !== null &&
+      (await other.$("#endgame-undo")) !== null &&
       (
         await waitText(
-          page,
+          other,
           "#endgame-problem",
           "not everybody is marked",
         )
       ).length > 0 &&
       playsOf("amber-signal").length === 1,
     known,
+  )
+  const picked = await waitText(
+    other,
+    "#result-card",
+    "Knows the rules: Ada",
+  )
+  ok(
+    "the card of a pick has the new play too",
+    picked.includes("Played once") &&
+      picked.includes("1 timed play"),
+    picked,
   )
 } finally {
   await browser.close()
