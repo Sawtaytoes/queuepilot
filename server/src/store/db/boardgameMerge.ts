@@ -411,35 +411,78 @@ const mergedTitlesNow = (
   }))
 }
 
-/** A person's id changed (`migrate/people.ts`), so the claims in the merge records follow. */
+/**
+ * Somebody took a claim back on the combined game, so no title brings it back on a split, also
+ * when the same person states it again before the split.
+ */
+export const forgetMergedClaim = (
+  gameId: string,
+  personId: string,
+  db: SqliteDatabase = bookOfRecord(),
+): void => {
+  for (const title of mergedInto(db, gameId)) {
+    const facts = title.record.facts.filter(
+      (fact) =>
+        fact.kind !== "claim" || fact.key !== personId,
+    )
+    if (facts.length === title.record.facts.length) continue
+    title.record.facts = facts
+    saveMergedTitle(db, title, gameId)
+  }
+}
+
+/**
+ * A person's id changed (`migrate/people.ts`), so the claims in the merge records follow.
+ *
+ * ⚠️ BEFORE `rekeyBoardGamePerson()`. What a combined game has of its own is read from its claims,
+ * and a person who has one under both ids has two of them until that call joins them.
+ */
 export const rekeyMergedTitlePerson = (
   fromId: string,
   toId: string,
   db: SqliteDatabase = bookOfRecord(),
 ): void => {
-  const rekey = (row: StoredRow): StoredRow =>
-    row.person_id === fromId
-      ? { ...row, person_id: toId }
-      : row
+  if (fromId === "" || toId === "" || fromId === toId)
+    return
+  const rekeyed = (rows: (StoredRow | null)[]) => {
+    const row = newest(rows)
+    return row && { ...row, person_id: toId }
+  }
   for (const { into_game_id: gameId } of prepareChecked<{
     into_game_id: string
   }>(
     db,
     "SELECT DISTINCT into_game_id FROM board_game_merged_titles",
-  ).all({}))
-    for (const title of mergedInto(db, gameId)) {
-      title.record.facts = title.record.facts.map((fact) =>
-        fact.kind === "claim" && fact.key === fromId
-          ? {
-              ...fact,
-              base: fact.base && rekey(fact.base),
-              key: toId,
-              row: rekey(fact.row),
-            }
-          : fact,
+  ).all({})) {
+    const titles = mergedTitlesNow(db, gameId)
+    const claims = factsOf(db, gameId, "claim")
+    const base = rekeyed(
+      [fromId, toId].map((id) =>
+        ownFact(
+          claims.get(id),
+          sameKey(titles, "claim", id),
+        ),
+      ),
+    )
+    for (const title of titles) {
+      const isTheirs = (fact: Fact) =>
+        fact.kind === "claim" &&
+        (fact.key === fromId || fact.key === toId)
+      const row = rekeyed(
+        title.record.facts
+          .filter(isTheirs)
+          .map((fact) => fact.row),
       )
+      if (!row) continue
+      title.record.facts = [
+        ...title.record.facts.filter(
+          (fact) => !isTheirs(fact),
+        ),
+        { base, key: toId, kind: "claim", row },
+      ]
       saveMergedTitle(db, title, gameId)
     }
+  }
 }
 
 const saveMergedTitle = (
@@ -695,6 +738,8 @@ const returnTitle = (
       game_id: id,
     })
 
+  // Ways to play that stay, whose box is about to leave, and the box of the title that stays.
+  const repoint = new Map<string, string>()
   // What the combined game keeps: what it has of its own, and what a title that stays brought.
   for (const kind of FACT_KINDS) {
     const { key: column, table } = FACT_TABLES[kind]
@@ -731,10 +776,26 @@ const returnTitle = (
           game_id: gameId,
           person_id: key,
         })
+      else if (
+        kind === "module" &&
+        labels.has(String(current.get(key)?.box_label))
+      ) {
+        const label = stays.find(
+          ({ row }) => !labels.has(String(row.box_label)),
+        )?.row.box_label
+        if (label) repoint.set(key, String(label))
+      }
     }
   }
 
   for (const box of boxes) moveBox(db, box, id)
+  for (const [name, label] of repoint)
+    prepareChecked(
+      db,
+      `UPDATE board_game_modules SET box_id =
+         (SELECT id FROM board_game_boxes WHERE game_id = :game_id AND label = :label ORDER BY id)
+        WHERE game_id = :game_id AND name = :name`,
+    ).run({ game_id: gameId, label, name })
   for (const one of leaving) {
     prepareChecked(
       db,
@@ -909,6 +970,9 @@ const writeRulings = (
   db: SqliteDatabase,
   gameId: string,
   now: string,
+  labels: Iterable<string> = boxesOf(db, gameId).map(
+    (box) => box.label,
+  ),
 ): void => {
   const game = gameRow(db, gameId)
   if (!game) return
@@ -925,7 +989,7 @@ const writeRulings = (
      ON CONFLICT (box_label) WHERE box_label IS NOT NULL DO UPDATE SET
        game_id = excluded.game_id, source = 'owner'`,
   )
-  for (const { label } of boxesOf(db, gameId))
+  for (const label of labels)
     upsert.run({ ...ruling, box_label: label, now })
   // Rows for boxes that are not on the shelf today carry the same name and listing.
   prepareChecked(
@@ -936,12 +1000,15 @@ const writeRulings = (
 }
 
 /**
- * Give an owner row to every OTHER game that this edit would take a box from.
+ * Write an owner row for every box of ANOTHER game that this edit would move.
  *
  * A box with no row of its own is grouped by its name against the names of the other titles. So a
  * rename can claim one: call a game "Harbour Lantern", and at the next sync the box that says
- * Harbour Lantern joins it, and the game it left is deleted with its plays. This groups the shelf
- * with the rules as they were and as they are now, and pins every game that would lose a box.
+ * Harbour Lantern joins it, and the game it left is deleted with its plays.
+ *
+ * This groups the boxes with the rules as they were and as they are now. It does that for the
+ * whole shelf, and for each game ALONE with the edited ones: a third game can hide a match today
+ * and be sold tomorrow. A box that a prefix rule places is never at risk, and gets no row.
  */
 const pinOtherGames = (
   db: SqliteDatabase,
@@ -949,47 +1016,77 @@ const pinOtherGames = (
   editedIds: ReadonlySet<string>,
   now: string,
 ): void => {
-  const boxes = prepareChecked<
-    BoxRow & { game_id: string; is_gone: number }
-  >(
+  const boxes = prepareChecked<{
+    bgg_id: string | null
+    game_id: string
+    is_gone: number
+    kind: string
+    label: string
+  }>(
     db,
-    `SELECT b.id, b.label, b.kind, b.bgg_id, b.image_path, b.game_id,
-            COALESCE(o.is_excluded, 0) AS is_gone
-       FROM board_game_boxes b LEFT JOIN board_game_overrides o ON o.game_id = b.game_id`,
-  ).all({})
-  // Boxes the next sync may not carry can hide a match, so the shelf is tried with and without them.
-  for (const shelf of [
-    boxes,
-    boxes.filter((box) => box.is_gone === 0),
-  ]) {
-    const source = shelf.map((box) => ({
+    `SELECT b.label, b.kind, b.bgg_id, b.game_id,
+            COALESCE(o.is_excluded = 1 AND o.is_excluded_source = 'sync', 0) AS is_gone
+       FROM board_game_boxes b LEFT JOIN board_game_overrides o ON o.game_id = b.game_id
+      ORDER BY b.id`,
+  )
+    .all({})
+    .map((box) => ({
       bggId: toBggId(box.bgg_id),
+      gameId: box.game_id,
+      isGone: box.is_gone === 1,
       kind:
         box.kind === "expansion"
           ? ("expansion" as const)
           : ("standalone" as const),
       name: box.label,
     }))
-    const was = groupBoxes(source, before).assignments
-    // Each round pins at least one more game, and pinning one can move a match to another.
-    for (;;) {
-      const is = groupBoxes(
-        source,
-        loadGroupingRules(db),
-      ).assignments
-      const losing = new Set(
-        shelf
-          .filter(
-            (box) =>
-              !editedIds.has(box.game_id) &&
-              was.get(box.label) === box.game_id &&
-              is.get(box.label) !== box.game_id,
-          )
-          .map((box) => box.game_id),
-      )
-      if (losing.size === 0) break
-      for (const id of losing) writeRulings(db, id, now)
+  const edited = boxes.filter((box) =>
+    editedIds.has(box.gameId),
+  )
+  const others = Map.groupBy(
+    boxes.filter((box) => !editedIds.has(box.gameId)),
+    (box) => box.gameId,
+  )
+  const shelves = [
+    boxes,
+    boxes.filter((box) => !box.isGone),
+    ...[...others.values()].map((own) => [
+      ...edited,
+      ...own,
+    ]),
+  ].map((shelf) => ({
+    shelf,
+    was: groupBoxes(shelf, before).assignments,
+  }))
+
+  // Pinning one box can move a match to another, so this goes on until nothing would move.
+  for (;;) {
+    const rules = loadGroupingRules(db)
+    const ruled = new Set(
+      rules.owner.map((row) => row.boxLabel),
+    )
+    const losing = new Map<string, Set<string>>()
+    for (const { shelf, was } of shelves) {
+      const is = groupBoxes(shelf, rules).assignments
+      for (const { gameId, name } of shelf) {
+        const next = is.get(name)
+        if (
+          editedIds.has(gameId) ||
+          ruled.has(name) ||
+          next === gameId ||
+          (next === was.get(name) &&
+            !editedIds.has(next ?? ""))
+        )
+          continue
+        losing.set(
+          gameId,
+          (losing.get(gameId) ?? new Set()).add(name),
+        )
+      }
     }
+    if (losing.size === 0) return
+    for (const [id, labels] of losing)
+      writeRulings(db, id, now, labels)
   }
 }
 

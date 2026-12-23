@@ -86,5 +86,19 @@ export function loadGroupingRules(
       .map((row) => row.box_label),
   )
 
-  return { confirmedSeparate, owner, prefixes }
+  const currentGameIds = new Map(
+    prepareChecked<{ game_id: string; label: string }>(
+      db,
+      "SELECT label, game_id FROM board_game_boxes ORDER BY id",
+    )
+      .all({})
+      .map((row) => [row.label, row.game_id] as const),
+  )
+
+  return {
+    confirmedSeparate,
+    currentGameIds,
+    owner,
+    prefixes,
+  }
 }

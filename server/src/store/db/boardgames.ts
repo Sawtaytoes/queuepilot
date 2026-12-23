@@ -555,10 +555,8 @@ export const unresolvedPersonIds = (
  * Point every board-game row that names `fromId` at `toId` instead. Returns how many moved.
  *
  * Called from the people import, inside its transaction, once per confirmed person who carries
- * a source-app id. `UPDATE OR REPLACE` rather than `UPDATE`: both tables are keyed on the
- * person, so re-keying two source ids onto one human would otherwise hit the primary key. The
- * survivor is the row already under the new id, which is the right one — a claim the household
- * has already stated here outranks one being carried in.
+ * a source-app id. Both tables are keyed on the person, so one human under two ids would hit the
+ * primary key: a claim under both keeps the NEWER date, and a play names the person once.
  */
 export function rekeyBoardGamePerson(
   fromId: string,
@@ -568,10 +566,17 @@ export function rekeyBoardGamePerson(
   if (fromId === "" || toId === "" || fromId === toId)
     return 0
 
+  prepareChecked(
+    db,
+    `INSERT INTO board_game_known_how (person_id, game_id, confirmed_at)
+     SELECT :to, game_id, confirmed_at FROM board_game_known_how WHERE person_id = :from
+     ON CONFLICT (person_id, game_id) DO UPDATE SET
+       confirmed_at = MAX(confirmed_at, excluded.confirmed_at)`,
+  ).run({ from: fromId, to: toId })
   const known = prepareChecked(
     db,
-    "UPDATE OR REPLACE board_game_known_how SET person_id = :to WHERE person_id = :from",
-  ).run({ from: fromId, to: toId })
+    "DELETE FROM board_game_known_how WHERE person_id = :from",
+  ).run({ from: fromId })
 
   const played = prepareChecked(
     db,

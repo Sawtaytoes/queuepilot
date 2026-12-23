@@ -255,6 +255,10 @@ try {
           list.map((el) => el.textContent?.trim() ?? ""),
       )
     ).join(" | ")
+  const listingLabels = () =>
+    page.$$eval('#merge-listing [role="radio"]', (list) =>
+      list.map((el) => el.textContent?.trim() ?? ""),
+    )
   const paste = async (listing: string) => {
     await page.fill("#merge-listing-search", listing)
     await page.focus("#merge-listing-search")
@@ -280,6 +284,15 @@ try {
     '[aria-label="Keep: Harbour Lantern: Night Watch"]',
   )
   await page.waitForTimeout(300)
+  ok(
+    "and once the box is kept, the box is the listing and nothing is offered twice",
+    (await listingShown()) ===
+      "Harbour Lantern: Night Watch" &&
+      (await page.$$('#merge-listing [role="radio"]'))
+        .length === new Set(await listingLabels()).size &&
+      !(await listingLabels()).includes("Listing 100011"),
+    (await listingLabels()).join(" | "),
+  )
 
   // ── 4. A pasted link, and Enter in its box does not save the form ───────────────── //
   await paste(

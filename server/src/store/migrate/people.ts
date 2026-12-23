@@ -500,12 +500,12 @@ export function importPeople({
         const sourceId = String(
           person.board_game_picker_id,
         ).trim()
+        rekeyMergedTitlePerson(sourceId, person.id, db)
         rekeyedBoardGameRows += rekeyBoardGamePerson(
           sourceId,
           person.id,
           db,
         )
-        rekeyMergedTitlePerson(sourceId, person.id, db)
       }
     })
 

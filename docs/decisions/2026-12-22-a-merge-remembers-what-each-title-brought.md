@@ -37,11 +37,17 @@ games to it, splits a box back out, and chooses the listing and the cover. It is
    (`board_game_groupings`, `source = 'owner'`), and the import reads those before anything else. A
    cover is an owner setting (`board_game_overrides.image_path`), which no import writes.
 10. **An edit does not move the boxes of another game.** A new name can match the boxes of another
-    game, and the next import would then move them and delete that game. The save compares the
-    grouping before and after, and writes an owner rule for each box that would have moved.
+    game, and the next import would then move them and delete that game. The save groups the shelf
+    with the rules before and after the edit, and each other game alone with the edited ones, and
+    writes an owner rule for each box that would move. A box that a prefix rule places needs none.
 11. **One save splits first, then adds, then renames**, so a title that leaves takes nothing from a
     title that arrives. The editor refuses to take the last box out of a game, and refuses to add a
     game that has no box, because no rule can name it.
+12. **An import keeps the id a game has.** Two names that differ only by a symbol make the same id,
+    and the order of the rows chose which one got it. A box that is its own game now keeps its id,
+    and a new box does not get an id that an owner rule or another box has.
+13. **A person takes back a claim for good.** Taking one back on the combined game removes it from
+    the merge records. When two ids of one person are joined, the newer date stays.
 
 ## Context
 

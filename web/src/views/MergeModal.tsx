@@ -101,6 +101,13 @@ export function MergeModal({
       : listingValue(game.bggId)
   const [chosenListing, setChosenListing] =
     useState(currentListing)
+  // One of the boxes may carry a listing that was typed in, and then the box is the listing.
+  const keptBoxOf = (bggId: number) =>
+    keptBoxes.find(
+      (box) => box === currentBox && box.bggId === bggId,
+    ) ?? keptBoxes.find((box) => box.bggId === bggId)
+  const isCurrentOffered =
+    currentBox === undefined && game.bggId !== null
   const listings = [
     ...keptBoxes
       .filter((box) => box.bggId !== null)
@@ -108,15 +115,17 @@ export function MergeModal({
         label: box.label,
         value: boxValue(box),
       })),
-    ...(currentBox || game.bggId === null
-      ? []
-      : [
+    ...(isCurrentOffered && game.bggId !== null
+      ? [
           {
             label: `The current listing (${game.bggId})`,
             value: listingValue(game.bggId),
           },
-        ]),
-    ...(foundListing
+        ]
+      : []),
+    ...(foundListing &&
+    !keptBoxOf(foundListing.bggId) &&
+    !(isCurrentOffered && foundListing.bggId === game.bggId)
       ? [
           {
             label: foundListing.name,
@@ -129,8 +138,16 @@ export function MergeModal({
   const [listingSeed, setListingSeed] = useState(0)
   // The chosen box may have just been split out. The first one left takes over, on screen and in
   // what is saved.
+  const foundBox =
+    foundListing &&
+    chosenListing === listingValue(foundListing.bggId)
+      ? keptBoxOf(foundListing.bggId)
+      : undefined
+  const wantedListing = foundBox
+    ? boxValue(foundBox)
+    : chosenListing
   const listing =
-    listings.find((one) => one.value === chosenListing)
+    listings.find((one) => one.value === wantedListing)
       ?.value ??
     listings[0]?.value ??
     null
@@ -463,21 +480,9 @@ export function MergeModal({
         <ListingSearch
           isSearchAvailable={isListingSearchAvailable}
           onChoose={(found) => {
-            // One of the boxes may already carry it, and then the box is the listing.
-            const box = keptBoxes.find(
-              (one) => one.bggId === found.bggId,
-            )
-            const isOffered = listings.some(
-              (one) =>
-                one.value === listingValue(found.bggId),
-            )
-            if (!box && !isOffered) setFoundListing(found)
+            setFoundListing(found)
+            setChosenListing(listingValue(found.bggId))
             setListingSeed((previous) => previous + 1)
-            setChosenListing(
-              box
-                ? boxValue(box)
-                : listingValue(found.bggId),
-            )
           }}
         />
       </section>
