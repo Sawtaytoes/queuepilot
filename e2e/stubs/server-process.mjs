@@ -10,12 +10,10 @@
 // path: a harness may be launched from anywhere, and `--import tsx` would be resolved against
 // the cwd, which has no node_modules of its own (there is no root manifest in this repo).
 import { spawn } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-
-// A path that a harness does not name must not fall back to a real `/config`. Harnesses pass
-// `...process.env` on to the server, so a default set here reaches it.
-import "../scratchConfig.ts"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -34,6 +32,44 @@ export const SERVER_ENTRY = path.join(
   "src",
   "index.ts",
 )
+
+/**
+ * The server's own answer for a path nobody named is a file in `/config`, and on a development
+ * machine that folder can be real. So a path the harness leaves out gets a scratch folder.
+ *
+ * `STORE_PATH` and `HISTORY_PATH` are not here: the server puts those two beside `QUEUES_PATH`,
+ * and harnesses open them there.
+ */
+const SCRATCH_FILES = {
+  CACHE_PATH: "cache.sqlite",
+  CONFIG_PATH: "config.yaml",
+  GROUPS_PATH: "groups.yaml",
+  PENDING_PATH: "pending.yaml",
+  PROVIDERS_PATH: "providers.yaml",
+  PROVIDERS_SECRETS_PATH: "providers.secrets.yaml",
+  QUEUES_PATH: "queues.yaml",
+  SETS_PATH: "sets.yaml",
+}
+
+function withScratchPaths(env) {
+  const scratch = mkdtempSync(
+    path.join(tmpdir(), "queuepilot-e2e-server-"),
+  )
+  process.on("exit", () =>
+    rmSync(scratch, { force: true, recursive: true }),
+  )
+  return {
+    ...env,
+    ...Object.fromEntries(
+      Object.entries(SCRATCH_FILES)
+        .filter(([name]) => !env[name])
+        .map(([name, file]) => [
+          name,
+          path.join(scratch, file),
+        ]),
+    ),
+  }
+}
 
 /**
  * Start the server exactly the way e2e/run.sh does. Options are passed straight to `spawn`,
@@ -58,6 +94,7 @@ export function spawnServer(options = {}) {
     cwd: REPO_ROOT,
     detached: true,
     ...options,
+    env: withScratchPaths(options.env ?? process.env),
   })
 }
 
