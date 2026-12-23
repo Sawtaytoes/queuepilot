@@ -1,3 +1,4 @@
+import type { PlayPause } from "../../../shared/playTime"
 import type { ActivityId } from "./tonight"
 
 /**
@@ -1164,12 +1165,50 @@ export type BoardGameCard = {
   isExcluded: boolean
   imagePath: string | null
   playCount: number
+  /** How many of those plays were timed. */
+  timedPlayCount: number
+  /** The mean of the timed plays only, or null when there is none. */
+  averagePlaySeconds: number | null
   lastPlayedAt: string | null
   /**
    * Everybody who has been at a table for this game, out of the play log — the question
    * the log exists to answer, answered on the card. Empty for a play that named nobody.
    */
   playedBy: string[]
+}
+
+/**
+ * The board game that is being played now. The body of `GET /api/board-games/plays/running` and of
+ * the live event `board-game`; `docs/running-game-api.md` describes each field.
+ */
+export type RunningGame = {
+  playId: string
+  gameId: string
+  title: string
+  coverUrl: string | null
+  startedAt: string
+  pausedAt: string | null
+  pauses: PlayPause[]
+  playedSeconds: number
+  peopleCount: number
+  forgottenAfterSeconds: number
+}
+
+export type RunningGameState = {
+  running: RunningGame | null
+  serverTime: string
+}
+
+/** What ending a running game answers with. */
+export type EndedGameResponse = RunningGameState & {
+  knownHow: KnownHowClaim[]
+  play: {
+    durationSeconds: number | null
+    gameId: string
+    id: string
+    personIds: string[]
+    playedAt: string
+  }
 }
 
 /** One owned box. */

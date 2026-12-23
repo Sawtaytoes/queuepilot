@@ -2287,6 +2287,8 @@ body.queue-view #tools {
 #poweroffmodal,
 #sectionmodal,
 #mergemodal,
+#endgamemodal,
+#cancelgamemodal,
 #queue-type-modal {
   background: var(--color-surface-raised);
   color: var(--color-content-primary);
@@ -2343,9 +2345,13 @@ body.queue-view #tools {
 #mergemodal {
   width: min(720px, 92vw);
 }
+#endgamemodal {
+  width: min(460px, 92vw);
+}
 /* A question and two buttons — narrower than every form here, because making it form-width
    would read as "there is something to fill in". */
-#poweroffmodal {
+#poweroffmodal,
+#cancelgamemodal {
   width: min(400px, 92vw);
 }
 /* One first-step choice with two descriptive cards. */
@@ -2363,6 +2369,8 @@ body.queue-view #tools {
 #groupsmodal form,
 #poweroffmodal form,
 #mergemodal form,
+#endgamemodal form,
+#cancelgamemodal form,
 #queue-type-modal form {
   position: relative;
 }
@@ -2375,6 +2383,8 @@ body.queue-view #tools {
 #groupsmodal h3,
 #poweroffmodal h3,
 #mergemodal h3,
+#endgamemodal h3,
+#cancelgamemodal h3,
 #queue-type-modal h3 {
   margin: 0 0 14px;
   padding-right: 28px;
@@ -2388,6 +2398,8 @@ body.queue-view #tools {
    below it with `margin: 0` (Tailwind preflight strips the UA margin and no rule put one
    back). Same trap as decision `2026-08-21-a-class-name-is-not-a-style`. */
 #poweroffmodal .subhint,
+#endgamemodal .subhint,
+#cancelgamemodal .subhint,
 #queue-type-modal .subhint {
   color: var(--color-content-muted);
   font-size: 0.86rem;
@@ -2687,7 +2699,9 @@ body.queue-view #tools {
 #membersmodal .modalbtns,
 #poweroffmodal .modalbtns,
 #sectionmodal .modalbtns,
-#mergemodal .modalbtns {
+#mergemodal .modalbtns,
+#endgamemodal .modalbtns,
+#cancelgamemodal .modalbtns {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -2709,7 +2723,9 @@ body.queue-view #tools {
 #dynmodal .modalbtns .spacer,
 #poweroffmodal .modalbtns .spacer,
 #sectionmodal .modalbtns .spacer,
-#mergemodal .modalbtns .spacer {
+#mergemodal .modalbtns .spacer,
+#endgamemodal .modalbtns .spacer,
+#cancelgamemodal .modalbtns .spacer {
   flex: 1;
 }
 /* EVERY FOOTER BUTTON'S SKIN IS GONE, not moved. All five `.modalbtns` are Charcuterie
@@ -4353,6 +4369,61 @@ body.rowdragging {
   }
 }
 
+/* ---- The running board game (`components/RunningGameBar.tsx`) ----
+
+   Layout only, like the bar above it, and in the same place: it is the state of the room. The
+   buttons go under the title in the Narrow View, where the three of them need the whole row. */
+.rgbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 8px 16px;
+  background: var(--color-surface-raised);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+#mode-landing .rgbar {
+  margin-bottom: 32px;
+}
+.rgbar-what {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-content-secondary);
+}
+.rgbar-what strong {
+  color: var(--color-content-primary);
+}
+.rgbar-clock {
+  color: var(--color-content-primary);
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.rgbar[data-paused] .rgbar-clock {
+  color: var(--color-content-muted);
+}
+.rgbar-controls {
+  /* The last column, also when a forgotten game shows no clock. */
+  grid-column: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rgbar-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-content-secondary);
+  font-size: 0.86rem;
+}
+@media (max-width: 735px) {
+  .rgbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rgbar-controls {
+    grid-column: 1 / -1;
+  }
+}
+
 /* ---- Skipped: the queue's final section, in the queue's current density. ---- */
 .skippanel {
   margin: 32px 0 0;
@@ -5366,6 +5437,20 @@ body.rowdragging
 }
 .bgactions > .markplayed {
   flex: 1 0 100%;
+}
+
+/* ---- End a running game ---- */
+.endpickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+#endgamemodal .markplayed .subhint {
+  margin: 0;
+}
+#endgame-time {
+  margin-top: 14px;
 }
 
 /* ---- The merge editor ----

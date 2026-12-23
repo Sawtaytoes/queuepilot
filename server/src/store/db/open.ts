@@ -81,6 +81,10 @@ import {
 // `board_game_merged_titles` (2026-12-22) does not move it either, for the same reason: an older
 // image never reads it, and the survivor of a merge is an ordinary game to that image. A rollback
 // loses the way back from a merge until the next roll forward, and no row.
+// Nor do `board_game_plays.duration_seconds`, `board_game_running`, and `board_game_running_people`
+// (2026-12-23). An older image names its own columns when it logs a play, so that play has no
+// duration, which is what NULL means. It moves the plays of a merge with their durations. It does not
+// know the running game: a merge of that game on an older image would remove the timer, and no play.
 export const SCHEMA_VERSION = 9
 
 /** A `:name` in the SQL, matched over our own statements only — see the header. */

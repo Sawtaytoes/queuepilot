@@ -21,6 +21,7 @@ import type {
   Player,
 } from "../boardgames/types.js"
 import { errMessage } from "../errors.js"
+import { broadcastRunningGame } from "../sse.js"
 import {
   type BoardGameMergeChange,
   listMergedTitles,
@@ -44,6 +45,7 @@ import {
 import { listPeople } from "../store/db/people.js"
 import { binaryResponse } from "./binaryResponse.js"
 import { readBody } from "./readBody.js"
+import { parseTablePeople } from "./tablePeople.js"
 
 /**
  * The board-game collection, the pick, and the two writes the play log was missing.
@@ -112,6 +114,7 @@ export function boardGameRoutes(): Hono {
 
       return context.json({
         games: listBoardGames().map((game) => ({
+          averagePlaySeconds: game.averagePlaySeconds,
           bestWith: game.bestWith,
           // A merged title is still found by the name on any of its boxes.
           boxLabels: game.boxes.map((box) => box.label),
@@ -131,6 +134,7 @@ export function boardGameRoutes(): Hono {
           playedBy: [
             ...(playedBy.get(game.id) ?? []),
           ].sort(),
+          timedPlayCount: game.timedPlayCount,
           weight: game.weight,
         })),
         knownHow: listBoardGameKnownHow().map((claim) => ({
@@ -263,6 +267,8 @@ export function boardGameRoutes(): Hono {
         context.req.param("id"),
         change,
       )
+      // The game that is being played can have another name, another cover, or another id now.
+      broadcastRunningGame()
       const listingBox = game.boxes.find(
         (box) => box.bggId === game.bggId,
       )
@@ -275,12 +281,14 @@ export function boardGameRoutes(): Hono {
           const imagePath = await fetchListingArt(
             game.bggId,
           )
-          if (imagePath)
+          if (imagePath) {
             setListingPicture(
               game.id,
               game.bggId,
               imagePath,
             )
+            broadcastRunningGame()
+          }
         } catch (error) {
           console.warn(
             `[board-games] no picture for listing ${game.bggId}: ${errMessage(error)}`,
@@ -317,7 +325,11 @@ export function boardGameRoutes(): Hono {
         return context.json({ imagePath: box.imagePath })
       try {
         const imagePath = await fetchListingArt(box.bggId)
-        if (imagePath) setBoxPicture(box.id, imagePath)
+        if (imagePath) {
+          setBoxPicture(box.id, imagePath)
+          // A game without a picture of its own shows its first box's.
+          broadcastRunningGame()
+        }
         return context.json({ imagePath })
       } catch (error) {
         return context.json(
@@ -397,9 +409,8 @@ export function boardGameRoutes(): Hono {
   /**
    * Log a play. Body: `{gameId, personIds, notes?, playedAt?}`.
    *
-   * `personIds` is REQUIRED and must be an array. Not optional-with-a-default: the whole defect
-   * this closes was a caller that never mentioned the people, and a field with a default is a
-   * field a caller can keep forgetting.
+   * `parseTablePeople` refuses a body that does not say who played. A play that was timed is
+   * logged by `runningGameRoutes.ts` instead, so this one has no duration.
    */
   app.post("/board-games/plays", async (context) => {
     try {
@@ -415,33 +426,8 @@ export function boardGameRoutes(): Hono {
       if (!game)
         return context.json({ error: "no such game" }, 404)
 
-      if (!Array.isArray(body.personIds)) {
-        return context.json(
-          {
-            error:
-              "personIds[] required — say [] for a table nobody named",
-          },
-          400,
-        )
-      }
-      const personIds = body.personIds.map(String)
-
-      // A person id that resolves to nobody would write a row no screen can ever paint beside
-      // a name, which is the one failure the whole people package is shaped around.
-      const roster = new Set(
-        listPeople().map((person) => person.id),
-      )
-      const unknown = personIds.filter(
-        (id) => !roster.has(id),
-      )
-      if (unknown.length > 0) {
-        return context.json(
-          {
-            error: `not on the roster: ${unknown.join(", ")}`,
-          },
-          400,
-        )
-      }
+      const table = parseTablePeople(body.personIds)
+      if ("error" in table) return context.json(table, 400)
 
       const play = logBoardGamePlay({
         gameId: game.id,
@@ -449,7 +435,7 @@ export function boardGameRoutes(): Hono {
           typeof body.notes === "string"
             ? body.notes
             : null,
-        personIds,
+        personIds: table.personIds,
         ...(typeof body.playedAt === "string"
           ? { playedAt: body.playedAt }
           : {}),

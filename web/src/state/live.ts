@@ -9,10 +9,16 @@ import {
 import type {
   NowState,
   QueuesResponse,
+  RunningGameState,
   SetsResponse,
 } from "../lib/types"
 import { uiBusy } from "./busy"
 import { refreshPeople } from "./people"
+import {
+  forgetServerTime,
+  refreshRunningGame,
+  showRunningGame,
+} from "./runningGame"
 import {
   getState,
   refreshHistoryButtons,
@@ -199,6 +205,7 @@ export function startLiveUpdates() {
   // connection reconciles without a manual refresh. (The server also replays the current
   // `now` snapshot to a freshly-connected client; this covers the client-driven wake.)
   source.addEventListener("open", () => {
+    forgetServerTime()
     void resyncNow()
     // Reconnect after a sleep has to re-read Kavita; a 304 would keep the
     // chapter you marked read in the other tab.
@@ -235,6 +242,19 @@ export function startLiveUpdates() {
     }
 
     setState({ now: next })
+  })
+
+  // The board game that is being timed. The server also sends it on every (re)connect.
+  source.addEventListener("board-game", (ev) => {
+    try {
+      showRunningGame(
+        JSON.parse(
+          (ev as MessageEvent).data,
+        ) as RunningGameState,
+      )
+    } catch {
+      /* the next event fills it in */
+    }
   })
 
   // Play results (published to plex-channels/state after a session start) toast
@@ -302,6 +322,7 @@ export function startLiveUpdates() {
     if (document.visibilityState !== "visible") return
 
     void resyncNow()
+    void refreshRunningGame()
     void liveRefresh({ isForced: true })
   }
   document.addEventListener("visibilitychange", onVisible)

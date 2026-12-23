@@ -16,6 +16,7 @@ import { playbackRoutes } from "./routes/playbackRoutes.js"
 import { plexMetadataRoutes } from "./routes/plexMetadataRoutes.js"
 import { providersRoutes } from "./routes/providersRoutes.js"
 import { queuesRoutes } from "./routes/queuesRoutes.js"
+import { runningGameRoutes } from "./routes/runningGameRoutes.js"
 import { setsRoutes } from "./routes/setsRoutes.js"
 import { tonightRoutes } from "./routes/tonightRoutes.js"
 import { undoSnapshot } from "./routes/undoSnapshot.js"
@@ -68,6 +69,7 @@ export function buildServer({
   api.route("/", groupRoutes())
   api.route("/", peopleRoutes())
   api.route("/", pendingRoutes())
+  api.route("/", runningGameRoutes())
   api.route("/", boardGameRoutes())
   api.route("/", tonightRoutes())
   api.route("/", playbackRoutes())

@@ -14,6 +14,7 @@ import { Header } from "./Header"
 import { MenuIcon } from "./MenuIcon"
 import { NowPlayingBar } from "./NowPlayingBar"
 import { PRIMARY_NAVIGATION_ITEMS } from "./PrimaryNavigation"
+import { RunningGameBar } from "./RunningGameBar"
 
 /**
  * ONE PAGE OF THE APP: its chrome, and the view under it.
@@ -183,6 +184,7 @@ export function Page({
       <Main contentWidth="full">
         {/* Directly under the header, and only while something is on screen. */}
         <NowPlayingBar />
+        <RunningGameBar />
         {children}
       </Main>
     </Shell>

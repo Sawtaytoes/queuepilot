@@ -1,15 +1,23 @@
 import { Button } from "@charcuterie/ui"
 import { useState } from "react"
 import { api } from "../lib/api"
-import {
-  knownHowFor,
-  knownHowLabel,
-  knownHowProposal,
-} from "../lib/boardGames"
+import { proposeClaims } from "../lib/knownHow"
+import { peopleLabel } from "../lib/runningGame"
 import type { ActivityId } from "../lib/tonight"
 import type { KnownHowClaim, Person } from "../lib/types"
+import {
+  askAboutRunningGame,
+  refreshRunningGame,
+  startGame,
+  useRunningGame,
+} from "../state/runningGame"
 import { setStatus } from "../state/store"
 import { CheckboxGroup } from "./CheckboxGroup"
+import {
+  LoggedPlay,
+  type LoggedPlayResult,
+} from "./LoggedPlay"
+import { RunningGamePanel } from "./RunningGamePanel"
 
 /**
  * "WE PLAYED THIS" — and it asks who, because that is the only question the log exists to
@@ -41,6 +49,12 @@ import { CheckboxGroup } from "./CheckboxGroup"
  * "Knows the rules" for a board game, "Knows how to play" for a video game. Same fact, and
  * not the same sentence — one is something you read, the other something you learn.
  *
+ * ## Start game asks the same question, before the game
+ *
+ * The people are chosen at the start and the server holds them with the clock. Ending the game
+ * logs the play for them, in `RunningGameDialog`. One game runs at a time, so this offers no second
+ * start while another one runs: it says which one, and offers to end it.
+ *
  * ## Guests get no row
  *
  * A guest is a seat with no roster row, so there is nobody to attach a claim or an attendance
@@ -54,7 +68,6 @@ export function MarkPlayed({
   gameName,
   guestCount = 0,
   idPrefix,
-  knownHow,
   onLogged,
   people,
 }: {
@@ -66,44 +79,23 @@ export function MarkPlayed({
   guestCount?: number
   /** Stable ids for the browser gates. One panel per card, so one prefix per card. */
   idPrefix: string
-  /** Every claim about THIS game, as the server last answered. */
-  knownHow: readonly KnownHowClaim[]
   onLogged: () => void | Promise<void>
   people: readonly Person[]
 }) {
   const [step, setStep] = useState<
-    "choosing" | "customizing" | "done" | "idle"
+    "idle" | "logging" | "starting"
   >("idle")
   const [chosen, setChosen] = useState<string[]>([
     ...defaultPersonIds,
   ])
   const [isBusy, setIsBusy] = useState(false)
-  /** Who this finish CREATED a claim for. Exactly what Undo takes back — no more. */
-  const [created, setCreated] = useState<string[]>([])
-  /** Seeded from what the server last said, so "Change" opens on the truth even before
-   * anything is logged. */
-  const [known, setKnown] = useState<string[]>(
-    knownHowFor(knownHow, gameId),
-  )
+  const [logged, setLogged] =
+    useState<LoggedPlayResult | null>(null)
+  const { running } = useRunningGame()
 
-  const label = knownHowLabel(activity)
-  const nameOf = (id: string) =>
-    people.find((person) => person.id === id)
-      ?.displayName ?? id
-  const listOf = (ids: readonly string[]) =>
-    ids.map(nameOf).join(", ")
-
-  /** One claim, stated or withdrawn. The ONLY door that creates one. */
-  const setClaim = async (
-    personId: string,
-    isKnown: boolean,
-  ) => {
-    const res = await api<{ knownHow: KnownHowClaim[] }>(
-      "POST",
-      `/api/board-games/${encodeURIComponent(gameId)}/known`,
-      { isKnown, personId },
-    )
-    setKnown(knownHowFor(res.knownHow, gameId))
+  const open = (next: "logging" | "starting") => {
+    setChosen([...defaultPersonIds])
+    setStep(next)
   }
 
   const logPlay = async () => {
@@ -114,25 +106,21 @@ export function MarkPlayed({
         "/api/board-games/plays",
         { gameId, personIds: chosen },
       )
-
-      // The default: everyone at the table is proposed as knowing it. Only the people who
-      // had NOT already said so are written, so `created` is exactly what Undo owns — undoing
-      // must never withdraw a claim somebody stated months ago.
-      const already = knownHowFor(res.knownHow, gameId)
-      const proposal = knownHowProposal(chosen).filter(
-        (id) => !already.includes(id),
-      )
-
-      for (const personId of proposal) {
-        await setClaim(personId, true)
-      }
-
-      setKnown([...new Set([...already, ...proposal])])
-      setCreated(proposal)
-      setStep("done")
+      const claims = await proposeClaims({
+        claims: res.knownHow,
+        gameId,
+        personIds: chosen,
+      })
+      setLogged({ ...claims, personIds: chosen })
       setStatus(
         chosen.length
-          ? `Logged ${gameName} for ${listOf(chosen)}.`
+          ? `Logged ${gameName} for ${chosen
+              .map(
+                (id) =>
+                  people.find((person) => person.id === id)
+                    ?.displayName ?? id,
+              )
+              .join(", ")}.`
           : `Logged ${gameName}. Nobody named.`,
         "ok",
       )
@@ -147,160 +135,93 @@ export function MarkPlayed({
     }
   }
 
-  /** Take back exactly the claims this finish created, and say so. */
-  const undo = async () => {
+  const start = async () => {
     setIsBusy(true)
     try {
-      for (const personId of created) {
-        await setClaim(personId, false)
-      }
-      setStatus(
-        `Undone — nobody's "${label.toLowerCase()}" changed.`,
-        "ok",
-      )
-      setCreated([])
+      await startGame(gameId, chosen)
+      setStep("idle")
+      setStatus(`Started ${gameName}.`, "ok")
     } catch (error) {
       setStatus(
-        `Could not undo that: ${(error as Error).message}`,
+        `Could not start the game: ${(error as Error).message}`,
         "err",
       )
+      // A page that slept does not know what runs now.
+      void refreshRunningGame()
     } finally {
       setIsBusy(false)
     }
   }
 
-  if (step === "idle") {
+  if (logged) {
     return (
-      <Button
-        id={`${idPrefix}-played`}
-        onClick={() => {
-          setChosen([...defaultPersonIds])
-          setStep("choosing")
-        }}
-        size="sm"
-      >
-        We played this
-      </Button>
+      <LoggedPlay
+        activity={activity}
+        gameId={gameId}
+        idPrefix={idPrefix}
+        people={people}
+        result={logged}
+      />
     )
   }
 
-  if (step === "choosing") {
+  if (running?.gameId === gameId)
+    return (
+      <RunningGamePanel
+        game={running}
+        idPrefix={idPrefix}
+      />
+    )
+
+  if (step === "idle") {
+    return (
+      <>
+        <Button
+          id={`${idPrefix}-start`}
+          intent="accent"
+          onClick={() => open("starting")}
+          size="sm"
+        >
+          Start game
+        </Button>
+        <Button
+          id={`${idPrefix}-played`}
+          onClick={() => open("logging")}
+          size="sm"
+        >
+          We played this
+        </Button>
+      </>
+    )
+  }
+
+  const isStarting = step === "starting"
+
+  if (isStarting && running) {
     return (
       <div className="markplayed" id={`${idPrefix}-panel`}>
-        <p className="mplabel">Who played?</p>
-
-        {people.length === 0 ? (
-          // A real state, not a failure: the roster arrives with an owner-confirmed import
-          // that no agent may run. The play still logs — it just cannot be attributed, and
-          // saying that is better than a control that looks broken.
-          <p
-            className="subhint"
-            id={`${idPrefix}-nopeople`}
-          >
-            No people yet. The roster arrives with the
-            owner-confirmed import, so this play can be
-            logged but not attributed.
-          </p>
-        ) : (
-          <div className="mppeople">
-            <CheckboxGroup
-              checked={chosen}
-              id={`${idPrefix}-people`}
-              onToggle={(value, isChecked) =>
-                setChosen((prev) =>
-                  isChecked
-                    ? [...prev, value]
-                    : prev.filter((id) => id !== value),
-                )
-              }
-              options={people.map((person) => ({
-                label: person.displayName,
-                value: person.id,
-              }))}
-              // The DEFAULT is the second writer — reopening the panel reseeds it. Never
-              // key on `chosen`, which the user's own clicks write.
-              seedKey={`${gameId}:${[...defaultPersonIds].join(",")}`}
-            />
-          </div>
-        )}
-
-        {guestCount > 0 ? (
-          <p className="subhint">
-            {guestCount} guest
-            {guestCount === 1 ? "" : "s"} at the table. A
-            guest has no roster row, so nothing is recorded
-            against them.
-          </p>
-        ) : null}
-
+        <p className="mplabel" id={`${idPrefix}-blocked`}>
+          {running.title} is still running.
+        </p>
+        <p className="subhint">
+          One game runs at a time. End that one or cancel it
+          first, then start this one.
+        </p>
         <div className="mpactions">
           <Button
-            id={`${idPrefix}-log`}
+            id={`${idPrefix}-end-other`}
             intent="accent"
-            isDisabled={isBusy}
-            onClick={() => void logPlay()}
+            onClick={() => askAboutRunningGame("end")}
             size="sm"
           >
-            {chosen.length === 0
-              ? "Log it · nobody named"
-              : `Log it · ${chosen.length} ${chosen.length === 1 ? "person" : "people"}`}
+            End {running.title}
           </Button>
           <Button
             id={`${idPrefix}-cancel`}
-            isDisabled={isBusy}
             onClick={() => setStep("idle")}
             size="sm"
           >
-            Cancel
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  if (step === "customizing") {
-    return (
-      <div className="markplayed" id={`${idPrefix}-panel`}>
-        <p className="mplabel">{label}</p>
-        <div className="mppeople">
-          <CheckboxGroup
-            checked={known}
-            id={`${idPrefix}-known`}
-            onToggle={(value, isChecked) => {
-              // Written straight through, one tick per call — the same door the person
-              // lookup uses to answer "yes, still".
-              setKnown((prev) =>
-                isChecked
-                  ? [...prev, value]
-                  : prev.filter((id) => id !== value),
-              )
-              setCreated((prev) =>
-                isChecked
-                  ? prev
-                  : prev.filter((id) => id !== value),
-              )
-              void setClaim(value, isChecked).catch(
-                (error: unknown) =>
-                  setStatus(
-                    `Could not save that: ${(error as Error).message}`,
-                    "err",
-                  ),
-              )
-            }}
-            options={people.map((person) => ({
-              label: person.displayName,
-              value: person.id,
-            }))}
-            seedKey={`${gameId}:known:${known.join(",")}`}
-          />
-        </div>
-        <div className="mpactions">
-          <Button
-            id={`${idPrefix}-donecustom`}
-            onClick={() => setStep("done")}
-            size="sm"
-          >
-            Done
+            Not now
           </Button>
         </div>
       </div>
@@ -309,35 +230,72 @@ export function MarkPlayed({
 
   return (
     <div className="markplayed" id={`${idPrefix}-panel`}>
-      <p className="mplabel" id={`${idPrefix}-result`}>
-        {chosen.length === 0
-          ? "Logged. Nobody named."
-          : `Logged for ${listOf(chosen)}.`}
+      <p className="mplabel">
+        {isStarting ? "Who is playing?" : "Who played?"}
       </p>
-      <p className="subhint" id={`${idPrefix}-known-line`}>
-        {known.length === 0
-          ? `Nobody is marked as "${label.toLowerCase()}" for this one.`
-          : `${label}: ${listOf(known)}.`}
-      </p>
+
+      {people.length === 0 ? (
+        // A real state, not a failure: the roster arrives with an owner-confirmed import
+        // that no agent may run. The play still logs — it just cannot be attributed, and
+        // saying that is better than a control that looks broken.
+        <p className="subhint" id={`${idPrefix}-nopeople`}>
+          No people yet. The roster arrives with the
+          owner-confirmed import, so this play can be logged
+          but not attributed.
+        </p>
+      ) : (
+        <div className="mppeople">
+          <CheckboxGroup
+            checked={chosen}
+            id={`${idPrefix}-people`}
+            onToggle={(value, isChecked) =>
+              setChosen((prev) =>
+                isChecked
+                  ? [...prev, value]
+                  : prev.filter((id) => id !== value),
+              )
+            }
+            options={people.map((person) => ({
+              label: person.displayName,
+              value: person.id,
+            }))}
+            // The DEFAULT is the second writer — reopening the panel reseeds it. Never
+            // key on `chosen`, which the user's own clicks write.
+            seedKey={`${gameId}:${[...defaultPersonIds].join(",")}`}
+          />
+        </div>
+      )}
+
+      {guestCount > 0 ? (
+        <p className="subhint">
+          {guestCount} guest
+          {guestCount === 1 ? "" : "s"} at the table. A
+          guest has no roster row, so nothing is recorded
+          against them.
+        </p>
+      ) : null}
+
       <div className="mpactions">
         <Button
-          id={`${idPrefix}-change`}
-          isDisabled={isBusy || people.length === 0}
-          onClick={() => setStep("customizing")}
+          id={`${idPrefix}-${isStarting ? "begin" : "log"}`}
+          intent="accent"
+          isDisabled={isBusy}
+          onClick={() =>
+            void (isStarting ? start() : logPlay())
+          }
           size="sm"
         >
-          Change
+          {isStarting ? "Start" : "Log it"} ·{" "}
+          {peopleLabel(chosen.length)}
         </Button>
-        {created.length > 0 ? (
-          <Button
-            id={`${idPrefix}-undo`}
-            isDisabled={isBusy}
-            onClick={() => void undo()}
-            size="sm"
-          >
-            Undo
-          </Button>
-        ) : null}
+        <Button
+          id={`${idPrefix}-cancel`}
+          isDisabled={isBusy}
+          onClick={() => setStep("idle")}
+          size="sm"
+        >
+          Cancel
+        </Button>
       </div>
     </div>
   )

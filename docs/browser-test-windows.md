@@ -49,6 +49,7 @@ The claim of each of these does not depend on the window, so it must hold in all
 | `queues-page-test` | The phone has no pen beside the name, so the heading itself is pressed to rename |
 | `routing-test` | |
 | `rules-page-test` | |
+| `running-game-test` | |
 | `section-ui-test` | |
 | `shared-plex-search-ui-test` | On the phone, the results open right under the box and over the filters, to stay above the keyboard, so the script closes them first. Elsewhere they must open below the filters |
 | `shelf-remove-test` | The ✕ always shows for a finger, and Undo is in the actions menu |

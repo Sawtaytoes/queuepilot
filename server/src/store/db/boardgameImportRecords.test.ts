@@ -24,6 +24,10 @@ import {
   setBoardGameKnownHow,
 } from "./boardgamePlays.js"
 import { loadGroupingRules } from "./boardgameRules.js"
+import {
+  readRunningGame,
+  startRunningGame,
+} from "./boardgameRunning.js"
 import { applyBoardGameSync } from "./boardgameSync.js"
 import {
   getBoardGame,
@@ -83,8 +87,17 @@ const shelf = (rows: SourceRow[]): SqliteDatabase => {
 /** One of everything a person can give a game. */
 const fill = (db: SqliteDatabase, id: string) => {
   logBoardGamePlay(
-    { gameId: id, personIds: ["ada", "grace"] },
+    {
+      durationSeconds: 2_700,
+      gameId: id,
+      personIds: ["ada", "grace"],
+    },
     db,
+  )
+  startRunningGame(
+    { gameId: id, personIds: ["ada"] },
+    db,
+    new Date(NOW),
   )
   setBoardGameKnownHow(
     {
@@ -119,6 +132,8 @@ const FULL = {
   modules: ["Solo"],
   notes: "Bring the big table",
   players: [["ada", "grace"]],
+  running: { peopleCount: 1, startedAt: NOW },
+  seconds: [2_700],
   tags: ["Cozy"],
 }
 
@@ -126,6 +141,7 @@ const FULL = {
 const recordOf = (db: SqliteDatabase, id: string) => {
   const game = getBoardGame(id, db)
   if (!game) return null
+  const { running } = readRunningGame(db)
   return {
     cover: game.imagePath,
     knownBy: knownHowForGame(id, db).map(
@@ -138,6 +154,16 @@ const recordOf = (db: SqliteDatabase, id: string) => {
     players: listBoardGamePlays(db)
       .filter((play) => play.gameId === id)
       .map((play) => [...play.playerIds].sort()),
+    running:
+      running?.gameId === id
+        ? {
+            peopleCount: running.peopleCount,
+            startedAt: running.startedAt,
+          }
+        : null,
+    seconds: listBoardGamePlays(db)
+      .filter((play) => play.gameId === id)
+      .map((play) => play.durationSeconds),
     tags: game.ownerCategories,
   }
 }
@@ -1437,6 +1463,11 @@ describe("a title with no box left", () => {
       game_id: EDITION,
       id: "play",
       played_at: NOW,
+    },
+    board_game_running: {
+      game_id: EDITION,
+      id: "running",
+      started_at: NOW,
     },
   }
 

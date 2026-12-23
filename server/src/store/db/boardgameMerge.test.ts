@@ -44,6 +44,11 @@ import {
   setBoardGameKnownHow,
 } from "./boardgamePlays.js"
 import { loadGroupingRules } from "./boardgameRules.js"
+import {
+  endRunningGame,
+  readRunningGame,
+  startRunningGame,
+} from "./boardgameRunning.js"
 import { applyBoardGameSync } from "./boardgameSync.js"
 import {
   getBoardGame,
@@ -157,14 +162,51 @@ const play = (
   gameId: string,
   personIds: string[],
 ) =>
-  logBoardGamePlay({ gameId, personIds, playedAt: NOW }, db)
-    .id
+  // Timed, and each one another time, so a duration that is lost or swapped shows.
+  logBoardGamePlay(
+    {
+      durationSeconds: 600 + listBoardGamePlays(db).length,
+      gameId,
+      personIds,
+      playedAt: NOW,
+    },
+    db,
+  ).id
 
 const playsOf = (db: SqliteDatabase, gameId: string) =>
   listBoardGamePlays(db)
     .filter((one) => one.gameId === gameId)
     .map((one) => [one.id, [...one.playerIds].sort()])
     .sort()
+
+/** Each play of a game, and how long it took. */
+const secondsOf = (db: SqliteDatabase, gameId: string) =>
+  Object.fromEntries(
+    listBoardGamePlays(db)
+      .filter((one) => one.gameId === gameId)
+      .map((one) => [one.id, one.durationSeconds]),
+  )
+
+/** Start a game, and answer the id its play will have. */
+const start = (
+  db: SqliteDatabase,
+  gameId: string,
+  personIds: string[],
+): string => {
+  startRunningGame({ gameId, personIds }, db, new Date(NOW))
+  return defined(running(db)).playId
+}
+
+const running = (db: SqliteDatabase) =>
+  readRunningGame(db, new Date(NOW)).running
+
+/** Half an hour after it started. */
+const end = (db: SqliteDatabase, id: string) =>
+  endRunningGame(
+    { id },
+    db,
+    new Date(Date.parse(NOW) + 30 * 60_000),
+  )
 
 const knows = (
   db: SqliteDatabase,
@@ -263,6 +305,10 @@ describe("adding a game", () => {
         [brought, ["ada", "grace"]],
       ].sort(),
     )
+    expect(secondsOf(db, LANTERN)).toEqual({
+      [brought]: 601,
+      [own]: 600,
+    })
     expect(knownBy(db, LANTERN)).toEqual(["ada", "linus"])
     // The newer date, because it is the later time somebody said so.
     expect(
@@ -353,6 +399,7 @@ describe("splitting a box back out", () => {
       game: game(db, id),
       known: claims(db, id),
       plays: playsOf(db, id),
+      seconds: secondsOf(db, id),
     }))
 
     merge(db, LANTERN, { fromIds: [DUEL] })
@@ -366,9 +413,79 @@ describe("splitting a box back out", () => {
         game: game(db, id),
         known: claims(db, id),
         plays: playsOf(db, id),
+        seconds: secondsOf(db, id),
       })),
     ).toEqual(before)
     expect(count(db, "board_game_merged_titles")).toBe(0)
+  })
+
+  test("a running game goes with its title, there and back, and keeps its clock", () => {
+    const db = shelf()
+    start(db, DUEL, ["ada", "grace"])
+    const before = running(db)
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    expect(running(db)).toEqual({
+      ...before,
+      coverUrl: "/api/board-games/images/100001-600.webp",
+      gameId: LANTERN,
+      title: "Harbour Lantern",
+    })
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(running(db)).toEqual(before)
+    expect(count(db, "board_game_running_people")).toBe(2)
+  })
+
+  test("a game that started before the merge and ended after it is its title's play", () => {
+    const db = shelf()
+    const own = play(db, LANTERN, ["linus"])
+    const id = start(db, DUEL, ["ada"])
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    expect(end(db, id).gameId).toBe(LANTERN)
+    expect(game(db, LANTERN)).toMatchObject({
+      averagePlaySeconds: 1_200,
+      timedPlayCount: 2,
+    })
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(playsOf(db, DUEL)).toEqual([[id, ["ada"]]])
+    expect(secondsOf(db, DUEL)).toEqual({ [id]: 1_800 })
+    expect(playsOf(db, LANTERN)).toEqual([[own, ["linus"]]])
+    expect(secondsOf(db, LANTERN)).toEqual({ [own]: 600 })
+    expect(game(db, DUEL).averagePlaySeconds).toBe(1_800)
+  })
+
+  test("a running game that a merged title brought goes along into the next merge", () => {
+    const db = shelf()
+    start(db, WRIGHT, ["ada"])
+    merge(db, DUEL, { fromIds: [WRIGHT] })
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    expect(running(db)?.gameId).toBe(LANTERN)
+    // Tidewright brought it, so Quarry Duel alone does not take it.
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(running(db)?.gameId).toBe(LANTERN)
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Tidewright")],
+    })
+    expect(running(db)?.gameId).toBe(WRIGHT)
+  })
+
+  test("a game that started on the combined game stays on it", () => {
+    const db = shelf()
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    start(db, LANTERN, ["ada"])
+    const before = running(db)
+    merge(db, LANTERN, {
+      splitBoxIds: [
+        boxId(db, LANTERN, "Quarry Duel"),
+        boxId(db, LANTERN, "Harbour Lantern: Night Watch"),
+      ],
+    })
+    expect(running(db)).toEqual(before)
   })
 
   test("a play and a claim made on the combined game stay on it", () => {
@@ -1256,6 +1373,7 @@ test("every table that hangs off a game is one the merge moves", () => {
     "board_game_modules",
     "board_game_overrides",
     "board_game_plays",
+    "board_game_running",
   ])
 })
 

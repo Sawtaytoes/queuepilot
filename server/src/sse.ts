@@ -34,6 +34,10 @@ import {
   plexServerGet,
 } from "./plexSources.js"
 import { SESSION } from "./session.js"
+import {
+  type RunningGameState,
+  readRunningGame,
+} from "./store/db/boardgameRunning.js"
 import { store } from "./store/index.js"
 import type {
   NowPlaying,
@@ -106,6 +110,27 @@ export function broadcast<TType extends SseEvent["type"]>(
   // A `data` event means the config changed (edit, prune, SMB hand-edit) — warm the cache so
   // the next load is hot. Debounced inside warm.kick(), so an edit burst coalesces.
   if (type === "data") warm.kick()
+}
+
+/**
+ * The board game that is being timed, for the live channel. Null when the book of record cannot be
+ * read: a page then keeps what it shows, and the rest of the channel goes on.
+ */
+const runningGame = (): RunningGameState | null => {
+  try {
+    return readRunningGame()
+  } catch (error) {
+    console.warn(
+      `[sse] the running game cannot be read: ${errMessage(error)}`,
+    )
+    return null
+  }
+}
+
+/** The running game changed: started, paused, resumed, ended, canceled, renamed, or merged. */
+export const broadcastRunningGame = (): void => {
+  const state = runningGame()
+  if (state) broadcast("board-game", state)
 }
 
 // --- live now-playing -------------------------------------------------------- //
@@ -298,6 +323,13 @@ export function sseRoutes(): Hono {
           event: "now",
           data: JSON.stringify(nowSnapshot()),
         })
+        // The timer, for the same reason: a game can start or end while a phone sleeps.
+        const timed = runningGame()
+        if (timed)
+          await stream.writeSSE({
+            event: "board-game",
+            data: JSON.stringify(timed),
+          })
 
         // Hold the response open until the client goes away. Without this the handler returns,
         // `streamSSE` closes the response, and the browser sees the stream end immediately.

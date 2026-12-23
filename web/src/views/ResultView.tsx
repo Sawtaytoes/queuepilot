@@ -4,8 +4,8 @@ import {
   EmptyState,
   Spinner,
 } from "@charcuterie/ui"
-import { useEffect, useState } from "react"
-
+import { useEffect, useRef, useState } from "react"
+import { useEffectOnChange } from "../hooks/useEffectOnChange"
 import { api } from "../lib/api"
 import {
   type BoardGamePickSession,
@@ -13,6 +13,7 @@ import {
   type PickSession,
   type QueuePickSession,
   readPickSession,
+  withFreshGames,
   writePickSession,
 } from "../lib/pickSession"
 import { WATCH_PLAY_PATH } from "../lib/routePaths"
@@ -27,6 +28,7 @@ import type {
   TonightPickResponse,
   TonightPickWire,
 } from "../lib/types"
+import { useRunningGame } from "../state/runningGame"
 import { setStatus } from "../state/store"
 import { QueueCard } from "./QueueCard"
 import { ResultCard } from "./ResultCard"
@@ -87,6 +89,9 @@ export function ResultView({
   const [error, setError] = useState<string | null>(null)
   const [isPending, setIsPending] = useState(true)
 
+  /** Counts the reads of the cards' games, so an answer for an older pick is dropped. */
+  const gamesRead = useRef(0)
+
   useEffect(() => {
     let isCancelled = false
     setIsPending(true)
@@ -108,6 +113,7 @@ export function ResultView({
           `/api/board-games/${encodeURIComponent(gameId)}`,
         )
         if (isCancelled) return
+        gamesRead.current += 1
         setKnownHow(answer.knownHow ?? [])
         setSession({
           activity: "board-games",
@@ -139,6 +145,7 @@ export function ResultView({
         return
       }
 
+      gamesRead.current += 1
       setSession(readPickSession())
     }
 
@@ -160,6 +167,8 @@ export function ResultView({
 
     return () => {
       isCancelled = true
+      // A read for these cards must not write over the next pick.
+      gamesRead.current += 1
     }
   }, [gameId])
 
@@ -174,6 +183,7 @@ export function ResultView({
           : await rerollBoardGame(session)
 
       if (next) {
+        gamesRead.current += 1
         setSession(next)
         setIsShortlistShown(false)
         writePickSession(next)
@@ -188,16 +198,57 @@ export function ResultView({
     }
   }
 
-  const refreshClaims = async () => {
+  /** Read each card's game again: its plays, its average play time, and who knows the rules. */
+  const refreshGames = async () => {
     if (session?.kind !== "board-game") return
-    const first = session.candidates[0]
-    if (!first) return
-    const answer = await api<BoardGameResponse>(
-      "GET",
-      `/api/board-games/${encodeURIComponent(first.game.id)}`,
+    gamesRead.current += 1
+    const read = gamesRead.current
+    const answers = new Map<string, BoardGameResponse>()
+    await Promise.all(
+      session.candidates.map(async ({ game }) => {
+        try {
+          answers.set(
+            game.id,
+            await api<BoardGameResponse>(
+              "GET",
+              `/api/board-games/${encodeURIComponent(game.id)}`,
+            ),
+          )
+        } catch {
+          /* this card keeps what it has */
+        }
+      }),
     )
-    setKnownHow(answer.knownHow ?? [])
+    // Two changes close together ask twice, and the first answer can come last. Another pick can
+    // be on the page by now too.
+    if (read !== gamesRead.current) return
+    const games = new Map(
+      [...answers].map(([id, answer]) => [id, answer.game]),
+    )
+    // By game, because two titles that were merged since are one game.
+    const claims = new Map(
+      [...answers.values()].map((answer) => [
+        answer.game.id,
+        answer.knownHow,
+      ]),
+    )
+    setKnownHow((shown) => [
+      ...shown.filter((claim) => !claims.has(claim.gameId)),
+      ...[...claims.values()].flat(),
+    ])
+    setSession((shown) =>
+      shown ? withFreshGames(shown, games) : shown,
+    )
+    const kept = readPickSession()
+    if (kept && session.origin === "pick")
+      writePickSession(withFreshGames(kept, games))
   }
+
+  // The end of a running game logs a play, and Change and Undo write a claim.
+  const { logCount } = useRunningGame()
+  useEffectOnChange(logCount, () => {
+    if (logCount > 0) void refreshGames()
+  })
 
   const cards = cardsOf(session)
   const first = cards.first
@@ -243,7 +294,7 @@ export function ResultView({
                 guestCount={session.guestCount}
                 idPrefix="result"
                 knownHow={knownHow}
-                onLogged={refreshClaims}
+                onLogged={refreshGames}
                 people={people}
                 personIds={session.personIds}
               />
@@ -339,7 +390,7 @@ export function ResultView({
                             guestCount={session.guestCount}
                             idPrefix={`shortlist-${candidate.game.id}`}
                             knownHow={knownHow}
-                            onLogged={refreshClaims}
+                            onLogged={refreshGames}
                             people={people}
                             personIds={session.personIds}
                           />

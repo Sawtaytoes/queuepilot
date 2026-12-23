@@ -44,12 +44,16 @@ import { bookOfRecord, prepareChecked } from "./open.js"
 
 /** One sitting, as a caller states it. `personIds` is REQUIRED — see this file's header. */
 export interface PlayWrite {
+  /** The id of the running game that this play was. Omit for a play that nobody timed. */
+  id?: string
   gameId: string
   /** Who was at the table. `[]` is a real answer and is stored as one. */
   personIds: readonly string[]
   notes?: string | null
   /** ISO 8601. Omit for now. */
   playedAt?: string
+  /** The time played. Omit when nobody timed it, which is not the same as zero. */
+  durationSeconds?: number | null
 }
 
 /**
@@ -67,7 +71,8 @@ export function logBoardGamePlay(
   play: PlayWrite,
   db: SqliteDatabase = bookOfRecord(),
 ): Play {
-  const id = randomUUID()
+  const id = play.id ?? randomUUID()
+  const durationSeconds = play.durationSeconds ?? null
   const playedAt = play.playedAt ?? new Date().toISOString()
   const notes = play.notes ?? null
   const personIds = [...new Set(play.personIds)]
@@ -75,9 +80,10 @@ export function logBoardGamePlay(
   db.withTransaction(() => {
     prepareChecked(
       db,
-      `INSERT INTO board_game_plays (id, game_id, played_at, notes)
-       VALUES (:id, :game_id, :played_at, :notes)`,
+      `INSERT INTO board_game_plays (id, game_id, played_at, notes, duration_seconds)
+       VALUES (:id, :game_id, :played_at, :notes, :duration_seconds)`,
     ).run({
+      duration_seconds: durationSeconds,
       game_id: play.gameId,
       id,
       notes,
@@ -108,6 +114,7 @@ export function logBoardGamePlay(
   })
 
   return {
+    durationSeconds,
     gameId: play.gameId,
     id,
     notes,

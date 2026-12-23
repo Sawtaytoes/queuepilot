@@ -290,6 +290,7 @@ const deleteEmptyTitles = (db: SqliteDatabase): void => {
         AND interaction_types_source <> 'owner'
         AND id NOT IN (SELECT game_id FROM board_game_boxes)
         AND id NOT IN (SELECT game_id FROM board_game_plays)
+        AND id NOT IN (SELECT game_id FROM board_game_running)
         AND id NOT IN (SELECT game_id FROM board_game_known_how)
         AND id NOT IN (SELECT game_id FROM board_game_category_members)
         AND id NOT IN (SELECT into_game_id FROM board_game_merged_titles)

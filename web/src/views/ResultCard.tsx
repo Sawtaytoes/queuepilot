@@ -10,6 +10,7 @@ import {
   weightLabel,
 } from "../lib/boardGames"
 import type { PickSession } from "../lib/pickSession"
+import { averagePlayLabel } from "../lib/runningGame"
 import type {
   KnownHowClaim,
   Person,
@@ -42,6 +43,7 @@ export function ResultCard({
     people.find((person) => person.id === id)
       ?.displayName ?? id
   const playtime = playtimeLabel(game)
+  const averagePlay = averagePlayLabel(game)
   const box =
     game.boxes.find((one) => one.kind === "standalone") ??
     game.boxes[0]
@@ -89,6 +91,12 @@ export function ResultCard({
         </Badge>
       </div>
 
+      {averagePlay ? (
+        <p className="bgmeta" id={`${idPrefix}-average`}>
+          {averagePlay}
+        </p>
+      ) : null}
+
       {/* Where to go and get it. The one thing a card at a shelf is actually for. */}
       {box?.locationText ? (
         <p className="bgmeta" id={`${idPrefix}-where`}>
@@ -117,19 +125,18 @@ export function ResultCard({
         </p>
       ) : null}
 
-      <MarkPlayed
-        activity={activity}
-        defaultPersonIds={personIds}
-        gameId={game.id}
-        gameName={game.name}
-        guestCount={guestCount}
-        idPrefix={idPrefix}
-        knownHow={knownHow.filter(
-          (claim) => claim.gameId === game.id,
-        )}
-        onLogged={onLogged}
-        people={people}
-      />
+      <div className="bgactions">
+        <MarkPlayed
+          activity={activity}
+          defaultPersonIds={personIds}
+          gameId={game.id}
+          gameName={game.name}
+          guestCount={guestCount}
+          idPrefix={idPrefix}
+          onLogged={onLogged}
+          people={people}
+        />
+      </div>
     </Card>
   )
 }

@@ -12,7 +12,8 @@
 //
 // ── What a merge does with the records of the title it absorbs ───────────────────────────
 //
-//   plays (with who was there)   move to the survivor.
+//   plays (with who was there    move to the survivor, and so does the game that is being played
+//   and how long it took)        now: it is a play that is not over, with the id the play will have.
 //   "knows the rules" claims     move. Where the survivor has the person already, the newer
 //                                date is kept.
 //   tags, links, ways to play    are added to the survivor's.
@@ -97,6 +98,12 @@ const FACT_TABLES = {
   },
 } as const
 
+/** Rows that go to one game with their id: what was played, and what is being played now. */
+const PLAY_TABLES = [
+  "board_game_plays",
+  "board_game_running",
+] as const
+
 type FactKind = keyof typeof FACT_TABLES
 
 const FACT_KINDS = Object.keys(FACT_TABLES) as FactKind[]
@@ -121,6 +128,7 @@ interface MergedTitleRecord {
   /** The `board_games` row as it was. */
   game: StoredRow
   override: StoredRow | null
+  /** Also the id of a game that was running, which is the id its play gets. */
   playIds: string[]
 }
 
@@ -600,7 +608,10 @@ export const absorbTitle = (
   )
   const playIds = prepareChecked<{ id: string }>(
     db,
-    "SELECT id FROM board_game_plays WHERE game_id = :game_id",
+    PLAY_TABLES.map(
+      (table) =>
+        `SELECT id FROM ${table} WHERE game_id = :game_id`,
+    ).join(" UNION ALL "),
   )
     .all({ game_id: fromId })
     .map((play) => play.id)
@@ -670,10 +681,11 @@ export const absorbTitle = (
   for (const [kind, row] of moving)
     giveFact(db, intoId, kind, row)
 
-  prepareChecked(
-    db,
-    "UPDATE board_game_plays SET game_id = :into_id WHERE game_id = :from_id",
-  ).run({ from_id: fromId, into_id: intoId })
+  for (const table of PLAY_TABLES)
+    prepareChecked(
+      db,
+      `UPDATE ${table} SET game_id = :into_id WHERE game_id = :from_id`,
+    ).run({ from_id: fromId, into_id: intoId })
   // A row for a box that is not on the shelf today gives the game its name on the day it is back, so
   // it says what the owner's other rows for that game say. Without one, the game's name, and no
   // listing: the one the game has is its box's, and nobody chose it.
@@ -986,15 +998,16 @@ const returnTitle = (
         WHERE game_id = :game_id AND name = :name`,
     ).run({ game_id: gameId, label, name })
   for (const one of leaving) {
-    prepareChecked(
-      db,
-      `UPDATE board_game_plays SET game_id = :to_id
-        WHERE game_id = :from_id AND id IN (SELECT value FROM json_each(:ids))`,
-    ).run({
-      from_id: gameId,
-      ids: JSON.stringify(one.record.playIds),
-      to_id: id,
-    })
+    for (const table of PLAY_TABLES)
+      prepareChecked(
+        db,
+        `UPDATE ${table} SET game_id = :to_id
+          WHERE game_id = :from_id AND id IN (SELECT value FROM json_each(:ids))`,
+      ).run({
+        from_id: gameId,
+        ids: JSON.stringify(one.record.playIds),
+        to_id: id,
+      })
     for (const { kind, row } of one.record.facts)
       giveFact(db, id, kind, row)
   }

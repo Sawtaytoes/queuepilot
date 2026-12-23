@@ -36,6 +36,8 @@ beforeAll(async () => {
     "queuepilot.sqlite",
   )
   process.env.QUEUES_PATH = join(directory, "queues.yaml")
+  // The live channel connects to a broker on import when there is one to connect to.
+  process.env.MQTT_HOST = ""
   delete process.env.BOARD_GAME_GEEK_API_TOKEN
   delete process.env.BGG_USERNAME
   delete process.env.BOARD_GAME_CACHE_PATH
@@ -258,6 +260,36 @@ test("fetches a box's picture once and keeps it", async () => {
     (await post("/board-games/quarry-duel/boxes/nope/art"))
       .status,
   ).toBe(404)
+})
+
+test("a new picture of a box reaches the pages that show the game being played", async () => {
+  const { startRunningGame } = await import(
+    "../store/db/boardgameRunning.js"
+  )
+  const { sseRoutes } = await import("../sse.js")
+  startRunningGame({ gameId: "quarry-duel", personIds: [] })
+  const { game } = await read("quarry-duel")
+  const reader = (
+    await sseRoutes().request("/events")
+  ).body?.getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  const readUntil = async (words: RegExp) => {
+    while (reader && !words.test(text)) {
+      const step = await reader.read()
+      if (step.done) return
+      text += decoder.decode(step.value, { stream: true })
+    }
+  }
+  await readUntil(/"coverUrl":null/)
+  await post(
+    `/board-games/quarry-duel/boxes/${defined(game.boxes[0]).id}/art`,
+  )
+  await readUntil(/"coverUrl":"/)
+  await reader?.cancel()
+  expect(text).toMatch(
+    /"coverUrl":"\/api\/board-games\/images\/.+\.webp"/,
+  )
 })
 
 test("searches for a listing only when the server can", async () => {

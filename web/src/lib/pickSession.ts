@@ -234,3 +234,29 @@ export function readPickSession(
     kind: "board-game",
   }
 }
+
+/**
+ * The same pick with its games as the server has them now: the plays, the average, and the name. A
+ * game that is not in `games` stays as it was drawn. Two that were merged since are one card.
+ */
+export function withFreshGames(
+  session: PickSession,
+  games: ReadonlyMap<string, PickCandidateWire["game"]>,
+): PickSession {
+  if (session.kind !== "board-game") return session
+  const candidates = session.candidates.map((candidate) => {
+    const game = games.get(candidate.game.id)
+    return game
+      ? { ...candidate, game, playCount: game.playCount }
+      : candidate
+  })
+  return {
+    ...session,
+    candidates: candidates.filter(
+      ({ game }, index) =>
+        candidates.findIndex(
+          (other) => other.game.id === game.id,
+        ) === index,
+    ),
+  }
+}

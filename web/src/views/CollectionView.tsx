@@ -18,6 +18,7 @@ import type {
   PeopleResponse,
   Person,
 } from "../lib/types"
+import { useRunningGame } from "../state/runningGame"
 import { setStatus } from "../state/store"
 import { GameCard } from "./GameCard"
 import { MergeModal } from "./MergeModal"
@@ -95,8 +96,10 @@ export function CollectionView() {
 
   // Loaded on mount, which is when this page is opened: the route table mounts a view only
   // on its own route, so no other page pays for the whole shelf. A bump of `reloadCount`
-  // (a game card logged a play, or a merge was saved) loads it again.
-  useEffectOnChange(reloadCount, () => {
+  // (a game card logged a play, or a merge was saved) loads it again, and so does the end of a
+  // running game, on this page or another one.
+  const { logCount } = useRunningGame()
+  useEffectOnChange(`${reloadCount}:${logCount}`, () => {
     let isCancelled = false
 
     void Promise.all([

@@ -8,6 +8,7 @@ import {
   NAVIGATION_CATEGORICAL,
   PRIMARY_NAVIGATION_ITEMS,
 } from "../components/PrimaryNavigation"
+import { RunningGameBar } from "../components/RunningGameBar"
 import { schemeIcons } from "../components/SchemeIcons"
 
 const [watchPlayItem, queuesItem, ...managementItems] =
@@ -59,6 +60,9 @@ export function ModeLandingView() {
       <div className="mode-landing-scheme">
         <ColorSchemeSwitcher icons={schemeIcons} />
       </div>
+
+      {/* A game that somebody forgot is asked about here too. Nothing shows without one. */}
+      <RunningGameBar />
 
       <div className="mode-landing-intro">
         <p className="mode-landing-eyebrow">QueuePilot</p>
