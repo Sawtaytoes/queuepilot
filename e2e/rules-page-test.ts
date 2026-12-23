@@ -225,27 +225,24 @@ await withPages(PORT, async ({ base, page, settled }) => {
     await checked("#ch-ratings"),
   )
   // The queue keeps this library in the older of the two lists, as real ones do.
-  const moviesQueue = async () =>
-    (
+  const savedLibraries = async () => {
+    const queue = (
       (await (
         await fetch(`${base}/api/sets`)
       ).json()) as SetsResponse
     ).sets.find((set) => set.id === "movies_rewatch")
+    return [
+      ...(queue?.sections ?? []),
+      ...(queue?.item_sections ?? []),
+    ].join()
+  }
   await settled()
   await page.check('#ch-movielibs input[value="14"]')
   await page.uncheck('#ch-movielibs input[value="1"]')
   await page.click("#ch-save")
   await eventually(
     "a library that was unchecked is gone from the queue",
-    async () => {
-      const queue = await moviesQueue()
-      return (
-        [
-          ...(queue?.sections ?? []),
-          ...(queue?.item_sections ?? []),
-        ].join() === "14"
-      )
-    },
+    async () => (await savedLibraries()) === "14",
   )
   await settled()
   await page.reload({ waitUntil: "domcontentloaded" })
@@ -254,16 +251,6 @@ await withPages(PORT, async ({ base, page, settled }) => {
     async () =>
       (await checked("#ch-movielibs")).join() === "14",
   )
-  await settled()
-  await page.click("#chconfigure")
-  await page.waitForSelector("#dyn-movielibs input")
-  await eventually(
-    "the queue's own form has the same boxes checked",
-    async () =>
-      (await checked("#dyn-movielibs")).join() === "14",
-    3000,
-  )
-  await page.click("#dyn-cancel")
   const pool = page.locator("#chpool .tile")
   await pool.first().waitFor()
   ok(
@@ -277,5 +264,23 @@ await withPages(PORT, async ({ base, page, settled }) => {
         await pool.locator(".badge.watches").innerText(),
       ),
     await pool.first().innerText(),
+  )
+
+  await settled()
+  // Last, because its Save goes to the Queues page.
+  await page.click("#chconfigure")
+  await page.waitForSelector("#dyn-movielibs input")
+  await eventually(
+    "the queue's own form has the same boxes checked",
+    async () =>
+      (await checked("#dyn-movielibs")).join() === "14",
+    3000,
+  )
+  await page.check('#dyn-movielibs input[value="1"]')
+  await page.uncheck('#dyn-movielibs input[value="14"]')
+  await page.click("#dyn-save")
+  await eventually(
+    "and a library that is unchecked there is gone too",
+    async () => (await savedLibraries()) === "1",
   )
 })

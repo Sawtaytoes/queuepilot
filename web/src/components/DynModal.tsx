@@ -20,6 +20,7 @@ import {
   fetchProfiles,
   fetchRatings,
   fetchScopedRatings,
+  librariesToSave,
   libSelection,
   profileValue,
   ratingOptions,
@@ -340,10 +341,7 @@ export function DynModal() {
         : "whole",
     )
 
-    const checked = libSelection(
-      editing,
-      reg?.libraries ?? [],
-    )
+    const checked = libSelection(editing)
 
     setShowSections(checked.show)
     setItemSections(checked.item)
@@ -457,7 +455,6 @@ export function DynModal() {
     const body: Record<string, unknown> = {
       audio_language: audio.trim(),
       behavior,
-      item_sections: itemSections,
       kind: kind.trim() || "cartoons",
       label: name,
       // The server stores these SPARSELY — a length equal to THIS KIND's default, an
@@ -472,7 +469,11 @@ export function DynModal() {
       length: playbackLength,
       on_complete: onComplete,
       power_off_when_done: isPoweringOff,
-      sections: showSections,
+      ...librariesToSave(
+        { item: itemSections, show: showSections },
+        reg?.libraries ?? [],
+        editing,
+      ),
       source: "rotation",
     }
 

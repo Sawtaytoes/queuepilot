@@ -15,6 +15,7 @@ import {
   activeBinding,
   cachedRatings,
   fetchRatings,
+  librariesToSave,
   libSelection,
 } from "../lib/channels"
 import type { RegistrySet, SearchHit } from "../lib/types"
@@ -67,10 +68,7 @@ export function ChannelFilters({
     ? `${channel.id}::${binding.plex_user || ""}`
     : channel.id
 
-  const libraries = libSelection(
-    channel,
-    reg?.libraries ?? [],
-  )
+  const libraries = libSelection(channel)
   const audioLanguage = channel.audio_language || ""
 
   /**
@@ -168,6 +166,12 @@ export function ChannelFilters({
     onChanged()
   }
 
+  const chosenLibraries = librariesToSave(
+    { item: itemSections, show: showSections },
+    reg?.libraries ?? [],
+    channel,
+  )
+
   const onSave = async () => {
     if (!ratings.length) {
       setStatus("Pick at least one rating", "err")
@@ -193,8 +197,7 @@ export function ChannelFilters({
           : { allowed_ratings: ratings },
         {
           audio_language: audio.trim(),
-          item_sections: itemSections,
-          sections: showSections,
+          ...chosenLibraries,
         },
       )
       await resync()
@@ -327,7 +330,8 @@ export function ChannelFilters({
             libraries" already wears.
             (decision `2026-08-21-a-component-configured-by-props-not-a-borrowed-class`) */}
         <p className="hint" id="ch-alllibs">
-          {!showSections.length && !itemSections.length
+          {!chosenLibraries.sections.length &&
+          !chosenLibraries.item_sections.length
             ? "Every video library — check a box to narrow it."
             : "Uncheck every box to draw from all of them."}
         </p>

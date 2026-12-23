@@ -10,9 +10,10 @@ import {
   channelAccountLabel,
   fetchRatings,
   fetchScopedRatings,
+  librariesToSave,
   libSelection,
 } from "./channels"
-import type { Binding, RegistrySet } from "./types"
+import type { Binding, Library, RegistrySet } from "./types"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -186,12 +187,12 @@ describe("a rules profile gets its complete ratings vocabulary", () => {
   })
 })
 
-describe("libSelection", () => {
-  const libraries = [
+describe("librariesToSave", () => {
+  const libraries: Pick<Library, "id" | "type">[] = [
     { id: 1, type: "movie" },
     { id: 11, type: "show" },
     { id: 14, type: "movie" },
-  ] as const
+  ]
   const queue = (
     behavior: string,
     sections: number[],
@@ -203,27 +204,48 @@ describe("libSelection", () => {
       sections,
     }) as unknown as RegistrySet
 
-  test("a movies queue has each library in the group that draws it, whichever field it is in", () => {
+  test("a movies queue saves each library in one field, whichever field it was in", () => {
+    const saved = queue("rewatch", [1], [11, 14])
+
     expect(
-      libSelection(queue("rewatch", [1], [11, 14]), [
-        ...libraries,
-      ]),
-    ).toEqual({ item: [1, 14], show: [11] })
+      librariesToSave(
+        libSelection(saved),
+        libraries,
+        saved,
+      ),
+    ).toEqual({ item_sections: [1, 14], sections: [11] })
   })
 
-  test("a library that Plex does not list now is not dropped", () => {
+  test("a library that was unchecked is in neither field", () => {
+    const saved = queue("rewatch", [1], [14])
+    const { item, show } = libSelection(saved)
+
     expect(
-      libSelection(queue("rewatch", [99], [1]), [
-        ...libraries,
-      ]),
-    ).toEqual({ item: [99, 1], show: [99] })
+      librariesToSave(
+        { item: item.filter((id) => id !== 1), show },
+        libraries,
+        saved,
+      ),
+    ).toEqual({ item_sections: [14], sections: [] })
   })
 
-  test("a shows queue keeps its two fields apart", () => {
+  test("while Plex does not answer, every library stays where it was", () => {
+    const saved = queue("rewatch", [11, 99], [1])
+
     expect(
-      libSelection(queue("progress", [11], [14]), [
-        ...libraries,
-      ]),
-    ).toEqual({ item: [14], show: [11] })
+      librariesToSave(libSelection(saved), [], saved),
+    ).toEqual({ item_sections: [1], sections: [11, 99] })
+  })
+
+  test("a movie library in the shows field has no checked box, so it is not saved", () => {
+    const saved = queue("progress", [1, 11], [])
+
+    expect(
+      librariesToSave(
+        libSelection(saved),
+        libraries,
+        saved,
+      ),
+    ).toEqual({ item_sections: [], sections: [11] })
   })
 })

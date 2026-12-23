@@ -180,16 +180,10 @@ export const profileValue = (profile: Profile) =>
  * groups pre-check from the UNION — whichever field a library sits in, its box is
  * checked. Progress channels keep the strict split: show libraries in `sections`,
  * movie/other libraries in `item_sections`.
- *
- * Each library goes to the ONE group that draws its box, so a Save writes that same split. With
- * the union in both groups, unchecking a box took the library out of one field and left it in the
- * other, and it was back after the next page load. A library that Plex does not list now has no
- * box, and stays in both: a Save must not drop it.
  * (decision `2026-07-29-rewatch-pool-follows-the-channels-own-libraries`)
  */
 export function libSelection(
   ch: RegistrySet | null | undefined,
-  libraries: Pick<Library, "id" | "type">[],
 ) {
   const secs = ch?.sections || []
   const items = ch?.item_sections || []
@@ -198,13 +192,54 @@ export function libSelection(
     return { item: items, show: secs }
 
   const both = [...new Set([...secs, ...items])]
+
+  return { item: both, show: both }
+}
+
+/**
+ * The two library fields to save: each library in the ONE field of the group that draws its box.
+ *
+ * `libSelection` can put a library in both groups, and a box changes only its own. Without this
+ * split, a library that was unchecked left one field and stayed in the other, and it was back
+ * after the next page load.
+ *
+ * At the Save and not when the form opens, because Plex can start to answer while it is open, and
+ * the library list arrives then. A library that is not listed has no box, so it stays in the field
+ * where it was.
+ * (decision `2026-07-29-rewatch-pool-follows-the-channels-own-libraries`)
+ */
+export function librariesToSave(
+  checked: { item: number[]; show: number[] },
+  libraries: Pick<Library, "id" | "type">[],
+  saved: RegistrySet | null | undefined,
+) {
   const typeOf = new Map(
     libraries.map((library) => [library.id, library.type]),
   )
+  const pick = (
+    ids: number[],
+    type: string,
+    savedIds: number[],
+  ) =>
+    ids.filter((id) => {
+      const known = typeOf.get(id)
+
+      return known === "show" || known === "movie"
+        ? known === type
+        : savedIds.includes(id)
+    })
 
   return {
-    item: both.filter((id) => typeOf.get(id) !== "show"),
-    show: both.filter((id) => typeOf.get(id) !== "movie"),
+    item_sections: pick(
+      checked.item,
+      "movie",
+      saved?.item_sections || [],
+    ),
+    sections: pick(
+      checked.show,
+      "show",
+      saved?.sections || [],
+    ),
   }
 }
 

@@ -60,14 +60,18 @@ export interface Pages extends FixtureServer {
 const watchRequests = (page: Page) => {
   const open = new Set<Request>()
   let lastChange = Date.now()
+  /** The page's live-update stream, and whether it is connected. */
+  let stream: Request | null = null
   let isLive = false
   const end = (request: Request) => {
     open.delete(request)
     lastChange = Date.now()
+    if (request === stream) isLive = false
   }
   page.on("request", (request) => {
     // The live-update stream never ends. When it connects, the page asks for everything again.
     if (request.url().endsWith("/api/events")) {
+      stream = request
       isLive = false
       return
     }
@@ -76,11 +80,15 @@ const watchRequests = (page: Page) => {
   })
   page.on("response", (response) => {
     // A new document drops what the last one asked for, and does not always say so.
-    if (response.request().resourceType() === "document")
+    if (response.request().resourceType() === "document") {
       open.clear()
-    if (!response.url().endsWith("/api/events")) return
-    isLive = response.ok()
-    lastChange = Date.now()
+      stream = null
+      isLive = false
+    }
+    if (response.request() === stream) {
+      isLive = response.ok()
+      lastChange = Date.now()
+    }
   })
   page.on("requestfinished", end)
   page.on("requestfailed", end)
