@@ -94,13 +94,16 @@ describe("the status line around a page load", () => {
     expect(line()).toBe("Reorder failed: not reachable")
   })
 
-  test("a message that was kept still goes away at its own time", async () => {
+  test("keeps a result too, which still goes away at its own time", async () => {
     const release = heldFetch()
     setStatus("Queue deleted", "ok")
     const pass = load()
+    vi.advanceTimersByTime(3000)
     release()
     await pass
-    vi.advanceTimersByTime(4000)
+    expect(line()).toBe("Queue deleted")
+
+    vi.advanceTimersByTime(1000)
     expect(line()).toBe("")
   })
 
@@ -135,5 +138,12 @@ describe("the status line around a page load", () => {
     release()
     await pass
     expect(line()).toBe("Failed: no network")
+  })
+
+  test("a load that fails without an Error does not leave Loading… there", async () => {
+    globalThis.fetch = (() =>
+      Promise.reject(undefined)) as unknown as typeof fetch
+    await load()
+    expect(line()).toBe("Failed: undefined")
   })
 })

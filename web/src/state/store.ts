@@ -435,6 +435,9 @@ export async function load() {
     void refreshHistoryButtons()
     void revalidate()
   } catch (error) {
-    setStatus(`Failed: ${(error as Error).message}`, "err")
+    setStatus(
+      `Failed: ${error instanceof Error ? error.message : String(error)}`,
+      "err",
+    )
   }
 }

@@ -207,8 +207,7 @@ try {
    *
    * `store.load()` opens with a "Loading…" status and closes with "Ready", and on the
    * no-Plex path the `/api/queues` half of it takes about ten seconds to time out. A click
-   * landing inside that window races the store's own re-render, and the save's toast then
-   * queues up behind a load that has not finished — which reads as "the save said nothing".
+   * landing inside that window races the store's own re-render.
    */
   const settle = async (target = page) =>
     target

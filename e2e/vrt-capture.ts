@@ -118,7 +118,8 @@ process.env.NODE_OPTIONS = [
  *      every Plex read retries against a closed port before it gives up;
  *   2. the revalidation pass behind it (`/api/queues?fresh=1`) paints `#revalidating` until it
  *      answers too;
- *   3. a work page's "Ready" toast in `#status` clears itself four seconds later.
+ *   3. a work page's message in `#status` clears itself:
+ *      "Ready" after four seconds, an error after ten.
  *
  * The task home draws no header, so it has no `#status` to read — which is why steps 1 and 2
  * are read off the NETWORK rather than the DOM. `/api/events` is the live subscription and

@@ -123,8 +123,8 @@ const routes: RouteCase[] = [
  * The page is at rest when the store's load has FINISHED and its toast has gone — the same
  * three states `vrt-capture.ts` waits out: the first `/api/queues` (about eleven seconds on the
  * no-Plex path), the revalidation behind it (`/api/queues?fresh=1`, which paints
- * `#revalidating`), and the "Ready" toast in `#status`. A layout measured before that measures
- * a page without its data. `/api/events` is the live subscription and never finishes, so it is
+ * `#revalidating`), and the message in `#status` ("Ready" or an error). A layout measured before
+ * that measures a page without its data. `/api/events` is the live subscription and never finishes, so it is
  * not counted.
  */
 const trackApi = (page: Page) => {
