@@ -15,6 +15,7 @@
  * are declared here with a comment saying who reads which.
  */
 import type { Activity } from "./activity.js"
+import type { RunningGameState } from "./store/db/boardgameRunning.js"
 
 // --- small vocabularies ------------------------------------------------------ //
 
@@ -2113,7 +2114,7 @@ export interface SseNowPayload {
 }
 
 /**
- * The four events `server.js broadcast()` (and the /api/events handshake) emit.
+ * The five events `server.js broadcast()` (and the /api/events handshake) emit.
  *
  *   * `hello` — sent once on connect, payload always `{}`.
  *   * `now`   — the playing tile + active-queue badge. Also REPLAYED to a single client on
@@ -2121,6 +2122,8 @@ export interface SseNowPayload {
  *   * `state` — a play RESULT landing; drives toasts only, and is deliberately NOT replayed.
  *   * `data`  — the config changed (web edit, prune, SMB hand-edit). Payload always `{}`;
  *               receiving it also kicks the warm cache server-side.
+ *   * `board-game` — the board game that is being timed, or that none is. The same body as
+ *               `GET /api/board-games/plays/running`. REPLAYED on (re)connect, like `now`.
  */
 export type SseEvent =
   | { type: "hello"; data: Record<string, never> }
@@ -2130,6 +2133,7 @@ export type SseEvent =
       data: PublishedSessionState | Record<string, never>
     }
   | { type: "data"; data: Record<string, never> }
+  | { type: "board-game"; data: RunningGameState }
 
 // --- known trouble spots ----------------------------------------------------- //
 

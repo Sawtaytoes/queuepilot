@@ -95,6 +95,10 @@ export interface Game {
   modules: GameModule[]
   /** Denormalised for the collection screen. */
   playCount: number
+  /** How many of those plays were timed. */
+  timedPlayCount: number
+  /** The mean of the timed plays only, or null when there is none. */
+  averagePlaySeconds: number | null
 }
 
 /**
@@ -193,6 +197,8 @@ export interface Play {
   playedAt: string
   playerIds: string[]
   notes: string | null
+  /** The time played, or null when nobody timed it. */
+  durationSeconds: number | null
 }
 
 /**

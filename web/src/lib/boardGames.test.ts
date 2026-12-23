@@ -24,6 +24,7 @@ import type { BoardGameCard } from "./types"
 const card = (
   over: Partial<BoardGameCard> = {},
 ): BoardGameCard => ({
+  averagePlaySeconds: null,
   bestWith: [3, 4],
   boxLabels: ["Harbour Lantern"],
   id: "harbour-lantern",
@@ -39,6 +40,7 @@ const card = (
   ownerCategories: [],
   playCount: 0,
   playedBy: [],
+  timedPlayCount: 0,
   weight: 2.4,
   ...over,
 })

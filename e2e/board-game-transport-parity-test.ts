@@ -24,7 +24,8 @@
 // ── What is compared ─────────────────────────────────────────────────────────────────────
 //
 //   1. The CLIENT payloads, object for object. `game()` returned the sibling app's whole
-//      `Game` over the wire, and it returns the same object now.
+//      `Game` over the wire, and it returns the same object now, plus the play time that only
+//      this app records (`untimed` below).
 //   2. Every PROVIDER answer: `libraries`, `search`, `buckets`, `tiles`, `progressState`,
 //      `materialize` and `handoff`. `buckets` is the lineup and is the headline.
 //   3. `cover()` — the BYTES and the content type. One reads the staged
@@ -993,6 +994,13 @@ const QUEUED_BEFORE = epoch("2026-08-01T00:00:00.000Z")
 /** After it — the entry has seen nothing, even though the shelf shows 21 lifetime plays. */
 const QUEUED_AFTER = epoch("2026-08-16T00:00:00.000Z")
 
+/** The sibling app never timed a play, so an absorbed game has no average, and never one of zero. */
+const untimed = <TGame extends object>(game: TGame) => ({
+  ...game,
+  averagePlaySeconds: null,
+  timedPlayCount: 0,
+})
+
 // ── 1. the client payloads ──────────────────────────────────────────────────────────────── //
 
 for (const [name, query, categories] of [
@@ -1006,7 +1014,7 @@ for (const [name, query, categories] of [
 ] as [string, string, string[]][]) {
   same(
     `games(): ${name}`,
-    await http.games(query, categories),
+    (await http.games(query, categories)).map(untimed),
     await repo.games(query, categories),
   )
 }
@@ -1018,9 +1026,10 @@ for (const id of [
   "attic-owls",
   "nope",
 ]) {
+  const wire = await http.game(id)
   same(
     `game('${id}') is the same object`,
-    await http.game(id),
+    wire && untimed(wire),
     await repo.game(id),
   )
 }

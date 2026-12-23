@@ -36,6 +36,7 @@
 // cheaper to reason about than one client with two topic namespaces.
 import { createMqttService } from "@charcuterie/server/mqtt"
 
+import { broadcastRunningGame } from "../sse.js"
 import { runCollectionSync } from "./jobs/collectionSync.js"
 
 /** Everything the broker needs, or nothing. */
@@ -84,6 +85,8 @@ export async function startBoardGameMqtt({
     console.log(
       `[boardgames] collection sync finished — ${result.failed} step(s) failed of ${result.steps.length}`,
     )
+    // A sync can merge or rename the game that is being played.
+    broadcastRunningGame()
     // The payload shape HA already reads: it templates `isOk` to decide whether to notify.
     return result
   })

@@ -9,10 +9,15 @@ import {
 import type {
   NowState,
   QueuesResponse,
+  RunningGameState,
   SetsResponse,
 } from "../lib/types"
 import { uiBusy } from "./busy"
 import { refreshPeople } from "./people"
+import {
+  refreshRunningGame,
+  showRunningGame,
+} from "./runningGame"
 import {
   getState,
   refreshHistoryButtons,
@@ -237,6 +242,19 @@ export function startLiveUpdates() {
     setState({ now: next })
   })
 
+  // The board game that is being timed. The server also sends it on every (re)connect.
+  source.addEventListener("board-game", (ev) => {
+    try {
+      showRunningGame(
+        JSON.parse(
+          (ev as MessageEvent).data,
+        ) as RunningGameState,
+      )
+    } catch {
+      /* the next event fills it in */
+    }
+  })
+
   // Play results (published to plex-channels/state after a session start) toast
   // inline.
   source.addEventListener("state", (ev) => {
@@ -302,6 +320,7 @@ export function startLiveUpdates() {
     if (document.visibilityState !== "visible") return
 
     void resyncNow()
+    void refreshRunningGame()
     void liveRefresh({ isForced: true })
   }
   document.addEventListener("visibilitychange", onVisible)

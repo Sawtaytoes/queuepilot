@@ -14,6 +14,7 @@
 // Plex is an unroutable closed port; the other providers point at `.invalid` hosts, which is
 // enough to make them CONFIGURED without any of them ever being called.
 import type { ChildProcess } from "node:child_process"
+import { once } from "node:events"
 import { promises as fs } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -322,6 +323,26 @@ export async function startBoardGameServer(
     path.join(dir, "board-game-picker-import.sqlite"),
   )
 
+  return bootServer(dir, port)
+}
+
+/** Stop the server and start it again over the same files, as a deploy does. */
+export const restartBoardGameServer = async (
+  server: BoardGameServer,
+): Promise<BoardGameServer> => {
+  const isStopped = once(server.child, "exit")
+  killServer(server.child)
+  await isStopped
+  return bootServer(
+    server.dir,
+    Number(new URL(server.base).port),
+  )
+}
+
+const bootServer = async (
+  dir: string,
+  port: number,
+): Promise<BoardGameServer> => {
   const child = spawnServer({
     env: {
       ...process.env,

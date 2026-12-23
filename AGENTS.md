@@ -545,6 +545,13 @@ bite, and four of them bite silently.
   A box on the shelf keeps its game (`GroupingRules.currentGames`); only a new box is matched by its
   name. **A new table that hangs off `board_games` also needs a line in `deleteEmptyTitles()`** in
   `store/db/boardgameImport.ts`, the one place that deletes a game after an import.
+- **A running game is a play that is not over, and only a person ends it**
+  ([decision](docs/decisions/2026-12-23-a-running-game-is-timed-on-the-server-and-ends-only-when-somebody-says-so.md)).
+  `store/db/boardgameRunning.ts` is its one writer. `board_game_running.id` becomes the play's id, and
+  a merge and a split move both through `PLAY_TABLES`. No timer, sync, or second Start may end it or
+  log it. `duration_seconds` is NULL for a play that nobody timed; never write zero for that.
+  `GET /api/board-games/plays/running` and the live event `board-game` are read by other apps:
+  [the fields](docs/running-game-api.md) are only added to.
 - **A `prefix` is a LITERAL and the store never compiles a pattern out of a text column.** The
   seed reader REFUSES a prefix carrying regular-expression punctuation, because a rule that
   looks like a pattern is a rule somebody expected to be executed. The match is a word boundary
@@ -1767,6 +1774,7 @@ browser gates that always run:
 | `tonight-test.ts` | the Tonight surface — the settled tiles, defaults and steps |
 | `board-game-play-test.ts` | a logged play records WHO played, never invents a known-how claim, and no card title paints over the page header |
 | `merge-editor-test.ts` | the Merge editor: a merged game brings its play, a split gives it back, and nothing is written before Save |
+| `running-game-test.ts` | the game timer: start with people, the same time after a reload, on a second page, and after a server restart, pause, a corrected end, a forgotten game, and cancel |
 
 Three of them — `drag-stability`, `lane-drag` and `shelf-remove` — were missing from this
 list while running in CI the whole time. A gate this file does not name is a gate nobody

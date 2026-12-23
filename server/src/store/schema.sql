@@ -914,9 +914,12 @@ CREATE INDEX IF NOT EXISTS board_game_grouping_reviews_open
 CREATE TABLE IF NOT EXISTS board_game_plays (
   id        TEXT PRIMARY KEY,
   game_id   TEXT NOT NULL REFERENCES board_games (id) ON DELETE CASCADE ON UPDATE CASCADE,
-  -- ISO 8601.
+  -- ISO 8601. A timed play has the moment it ended.
   played_at TEXT NOT NULL,
-  notes     TEXT
+  notes     TEXT,
+  -- The time played, without the pauses. NULL when nobody timed the play, and that is every play
+  -- from before 2026-12-23. NULL is "not known" and never zero, so an average leaves it out.
+  duration_seconds INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS board_game_plays_game ON board_game_plays (game_id, played_at);
@@ -942,6 +945,30 @@ CREATE TABLE IF NOT EXISTS board_game_play_people (
 );
 
 CREATE INDEX IF NOT EXISTS board_game_play_people_person ON board_game_play_people (person_id);
+
+-- THE GAME ON THE TABLE NOW, timed from its start.
+--
+-- decision 2026-12-23-a-running-game-is-timed-on-the-server-and-ends-only-when-somebody-says-so.
+-- It is a play that is not over: `id` becomes the id of the play when somebody ends it, so a merge
+-- and a split move it by the same list of ids that moves the plays, and an end that is sent twice
+-- cannot log two plays. Nothing but a person ends or removes it.
+CREATE TABLE IF NOT EXISTS board_game_running (
+  id         TEXT PRIMARY KEY,
+  -- One game runs at a time, also when two pages press Start in the same moment.
+  slot       INTEGER NOT NULL DEFAULT 1 UNIQUE CHECK (slot = 1),
+  game_id    TEXT NOT NULL REFERENCES board_games (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  -- ISO 8601.
+  started_at TEXT NOT NULL,
+  -- `PlayPause[]` of `shared/playTime.ts`, oldest first. The last one is open while it is paused.
+  pauses     TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(pauses))
+);
+
+-- Who was chosen at the start. `person_id` is as it is in `board_game_play_people`.
+CREATE TABLE IF NOT EXISTS board_game_running_people (
+  running_id TEXT NOT NULL REFERENCES board_game_running (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  person_id  TEXT NOT NULL,
+  PRIMARY KEY (running_id, person_id)
+);
 
 -- ONE PERSON KNOWS ONE GAME well enough to sit down and play it without opening the rulebook.
 --

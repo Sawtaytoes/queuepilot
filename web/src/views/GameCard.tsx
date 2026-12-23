@@ -10,6 +10,7 @@ import {
   playtimeLabel,
   weightLabel,
 } from "../lib/boardGames"
+import { averagePlayLabel } from "../lib/runningGame"
 import type {
   BoardGameCard,
   KnownHowClaim,
@@ -45,6 +46,7 @@ export function GameCard({
     people.find((person) => person.id === id)
       ?.displayName ?? id
   const playtime = playtimeLabel(game)
+  const averagePlay = averagePlayLabel(game)
 
   return (
     <Card
@@ -89,6 +91,12 @@ export function GameCard({
         ) : null}
       </div>
 
+      {averagePlay ? (
+        <p className="bgmeta" id={`bg-${game.id}-average`}>
+          {averagePlay}
+        </p>
+      ) : null}
+
       {/* The question the play log exists to answer, on the card. Silent when nobody has
           been recorded — which is what every historical play looks like. */}
       {game.playedBy.length > 0 ? (
@@ -110,9 +118,6 @@ export function GameCard({
           gameId={game.id}
           gameName={game.name}
           idPrefix={`bg-${game.id}`}
-          knownHow={knownHow.filter(
-            (claim) => claim.gameId === game.id,
-          )}
           onLogged={onLogged}
           people={people}
         />

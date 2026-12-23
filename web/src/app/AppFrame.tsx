@@ -9,6 +9,7 @@ import {
   closePlayMenus,
   useOverlays,
 } from "../state/overlays"
+import { useRunningGame } from "../state/runningGame"
 import { load } from "../state/store"
 
 /**
@@ -66,6 +67,11 @@ const TileMenu = lazy(async () => ({
     .TileMenu,
 }))
 
+const RunningGameDialog = lazy(async () => ({
+  default: (await import("../components/RunningGameDialog"))
+    .RunningGameDialog,
+}))
+
 /**
  * The layout route: everything that must outlive a page change.
  *
@@ -95,6 +101,8 @@ export function AppFrame() {
   // so the mount itself has to be conditional, not just the render inside it. `PlayMenu`
   // stays eager: it is small and the play button is on the landing route.
   const overlays = useOverlays()
+  const isRunningGameAsked =
+    useRunningGame().dialog !== null
 
   return (
     <>
@@ -117,6 +125,7 @@ export function AppFrame() {
         {overlays.membersModal ? <MembersModal /> : null}
         {overlays.sectionModal ? <SectionModal /> : null}
         {overlays.tileMenu ? <TileMenu /> : null}
+        {isRunningGameAsked ? <RunningGameDialog /> : null}
       </Suspense>
       <PlayMenu />
     </>

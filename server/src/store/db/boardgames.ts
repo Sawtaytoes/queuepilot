@@ -168,6 +168,8 @@ interface GameRow {
   o_notes: string | null
   o_image_path: string | null
   play_count: number
+  timed_play_count: number
+  average_play_seconds: number | null
 }
 
 interface BoxRow {
@@ -248,6 +250,10 @@ const assembleGame = (
   links: GameLink[],
   modules: GameModule[],
 ): Game => ({
+  averagePlaySeconds:
+    row.average_play_seconds === null
+      ? null
+      : Math.round(row.average_play_seconds),
   bestWith:
     row.o_best_with === null
       ? parseCounts(row.best_with)
@@ -292,6 +298,7 @@ const assembleGame = (
     row.o_recommended_with === null
       ? parseCounts(row.recommended_with)
       : parseCounts(row.o_recommended_with),
+  timedPlayCount: row.timed_play_count,
   weight: row.o_weight ?? row.weight,
   yearPublished: row.year_published,
 })
@@ -309,7 +316,12 @@ const GAME_SELECT = `
     o.is_excluded       AS o_is_excluded,
     o.notes             AS o_notes,
     o.image_path        AS o_image_path,
-    (SELECT COUNT(*) FROM board_game_plays p WHERE p.game_id = g.id) AS play_count
+    (SELECT COUNT(*) FROM board_game_plays p WHERE p.game_id = g.id) AS play_count,
+    -- Both skip a play without a duration, so one that nobody timed never counts as zero.
+    (SELECT COUNT(p.duration_seconds) FROM board_game_plays p WHERE p.game_id = g.id)
+                        AS timed_play_count,
+    (SELECT AVG(p.duration_seconds) FROM board_game_plays p WHERE p.game_id = g.id)
+                        AS average_play_seconds
   FROM board_games g
   LEFT JOIN board_game_overrides o ON o.game_id = g.id
 `
@@ -489,6 +501,7 @@ export function listBoardGamePlays(
     game_id: string
     played_at: string
     notes: string | null
+    duration_seconds: number | null
   }>(
     db,
     "SELECT * FROM board_game_plays ORDER BY played_at DESC",
@@ -508,6 +521,7 @@ export function listBoardGamePlays(
   }
 
   return plays.map((play) => ({
+    durationSeconds: play.duration_seconds,
     gameId: play.game_id,
     id: play.id,
     notes: play.notes,
@@ -536,7 +550,7 @@ export const listBoardGameKnownHow = (
     }))
 
 /**
- * Every `person_id` on the two people-keyed tables that does not resolve to a `people` row.
+ * Every `person_id` on the people-keyed tables that does not resolve to a `people` row.
  *
  * REPORTS, never deletes — the same posture as `orphanGroupIds()`, and for a stronger reason
  * here. Until the owner confirms the people mapping these ids are ALL unresolved by design:
@@ -552,6 +566,7 @@ export const unresolvedPersonIds = (
     `SELECT DISTINCT person_id FROM (
        SELECT person_id FROM board_game_known_how
        UNION SELECT person_id FROM board_game_play_people
+       UNION SELECT person_id FROM board_game_running_people
      )
      WHERE person_id NOT IN (SELECT id FROM people)
      ORDER BY person_id`,
@@ -563,7 +578,7 @@ export const unresolvedPersonIds = (
  * Point every board-game row that names `fromId` at `toId` instead. Returns how many moved.
  *
  * Called from the people import, inside its transaction, once per confirmed person who carries
- * a source-app id. Both tables are keyed on the person, so one human under two ids would hit the
+ * a source-app id. All three tables are keyed on the person, so one human under two ids would hit the
  * primary key: a claim under both keeps the NEWER date, and a play names the person once.
  */
 export function rekeyBoardGamePerson(
@@ -590,8 +605,12 @@ export function rekeyBoardGamePerson(
     db,
     "UPDATE OR REPLACE board_game_play_people SET person_id = :to WHERE person_id = :from",
   ).run({ from: fromId, to: toId })
+  const playing = prepareChecked(
+    db,
+    "UPDATE OR REPLACE board_game_running_people SET person_id = :to WHERE person_id = :from",
+  ).run({ from: fromId, to: toId })
 
-  return known.changes + played.changes
+  return known.changes + played.changes + playing.changes
 }
 
 /** Row counts for all twelve tables — what a migration proves itself with, and what the deploy

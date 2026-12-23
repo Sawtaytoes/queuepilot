@@ -39,6 +39,7 @@ const session = (
   candidates: [
     {
       game: {
+        averagePlaySeconds: null,
         bestWith: [3],
         bggId: null,
         boxes: [],
@@ -63,6 +64,7 @@ const session = (
         publishers: [],
         rating: null,
         recommendedWith: [],
+        timedPlayCount: 0,
         weight: 2.4,
         yearPublished: 2019,
       },

@@ -48,6 +48,8 @@ const game = (overrides: Partial<Game> = {}): Game => ({
   links: [],
   modules: [],
   playCount: 0,
+  timedPlayCount: 0,
+  averagePlaySeconds: null,
   imagePath: null,
   imageSource: null,
   ...overrides,
@@ -279,6 +281,7 @@ describe("familiarity weighting", () => {
     playedAt,
     playerIds: ["ada"],
     notes: null,
+    durationSeconds: null,
   })
 
   test("prefers a partly-learned game over a never-played one", () => {
@@ -329,6 +332,7 @@ describe("familiarity weighting", () => {
           // whether Ada AND Grace know the rules.
           playerIds: ["ada"],
           notes: null,
+          durationSeconds: null,
         },
       ],
       players: [

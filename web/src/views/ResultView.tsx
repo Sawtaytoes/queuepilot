@@ -5,7 +5,7 @@ import {
   Spinner,
 } from "@charcuterie/ui"
 import { useEffect, useState } from "react"
-
+import { useEffectOnChange } from "../hooks/useEffectOnChange"
 import { api } from "../lib/api"
 import {
   type BoardGamePickSession,
@@ -27,6 +27,7 @@ import type {
   TonightPickResponse,
   TonightPickWire,
 } from "../lib/types"
+import { useRunningGame } from "../state/runningGame"
 import { setStatus } from "../state/store"
 import { QueueCard } from "./QueueCard"
 import { ResultCard } from "./ResultCard"
@@ -198,6 +199,15 @@ export function ResultView({
     )
     setKnownHow(answer.knownHow ?? [])
   }
+
+  // The end of a running game can renew a claim.
+  const { stoppedCount } = useRunningGame()
+  useEffectOnChange(stoppedCount, () => {
+    if (stoppedCount > 0)
+      void refreshClaims().catch(() => {
+        /* the card keeps the claims it has */
+      })
+  })
 
   const cards = cardsOf(session)
   const first = cards.first
