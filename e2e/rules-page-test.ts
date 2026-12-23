@@ -28,7 +28,7 @@ interface SetsResponse {
   }[]
 }
 
-await withPages(PORT, async ({ base, page }) => {
+await withPages(PORT, async ({ base, page, settled }) => {
   const younger = async () =>
     (
       (await (
@@ -87,11 +87,8 @@ await withPages(PORT, async ({ base, page }) => {
   await page.waitForSelector("#ch-ratings input", {
     timeout: 30000,
   })
-  // Asked for again once the page is ready: "Ready" is the last message of a page load.
-  await eventually(
-    "the page is ready",
-    async () => (await status(page)) === "",
-  )
+  // Asked for again once the page has loaded, because its "Ready" replaces an earlier message.
+  await settled()
   await page.click("#chresample")
   await eventually(
     "a preview that cannot be made says why",
@@ -145,6 +142,37 @@ await withPages(PORT, async ({ base, page }) => {
     "and leaves that profile's movie ratings alone",
     (await younger())?.movie_ratings.join() === "G",
     await younger(),
+  )
+
+  // ── The same queue, changed somewhere else while this page is open ───────────────────── //
+  const changeElsewhere = (body: object) =>
+    fetch(`${base}/api/sets/younger`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  const heading = () => page.innerText("#heading")
+  await settled()
+  await page.check('#ch-ratings input[value="TV-PG"]')
+  await changeElsewhere({ label: "Shows, renamed" })
+  await eventually(
+    "a new name from elsewhere reaches the page",
+    async () => (await heading()).includes("renamed"),
+  )
+  await page.click("#ch-save")
+  await eventually(
+    "it does not lose a box that was checked and not yet saved",
+    async () =>
+      (await younger())?.allowed_ratings.includes(
+        "TV-PG",
+      ) === true,
+  )
+  await settled()
+  await changeElsewhere({ sections: [5, 11] })
+  await eventually(
+    "libraries changed elsewhere are checked here",
+    async () =>
+      (await checked("#ch-showlibs")).join() === "5,11",
   )
 
   await pickValue(

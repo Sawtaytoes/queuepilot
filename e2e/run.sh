@@ -76,8 +76,8 @@ echo "=== headers-test ==="   # browserless; asserts compression + cache headers
 echo "=== perf-queues ==="   # browserless; stub Plex + broker, asserts the cache/ETag (Phase B)
 "$TSX" e2e/perf-queues.ts || TOTAL=$((TOTAL+1))
 for t in queues-page-test rules-page-test shelf-tile-drag-test kbd-undo-test sse-test; do
-  echo "=== $t ==="   # browser, stub Plex; each starts its own server
-  "$TSX" "e2e/$t.ts" || TOTAL=$((TOTAL+1))
+  echo "=== $t ==="   # browser, stub Plex; each starts its own server, on its own port
+  env -u WEB_PORT "$TSX" "e2e/$t.ts" || TOTAL=$((TOTAL+1))
 done
 for t in narrow-scroll-test drag-stability-test; do
   echo "=== $t ==="

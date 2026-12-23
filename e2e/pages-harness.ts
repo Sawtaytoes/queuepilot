@@ -8,7 +8,11 @@ import {
   startFixtureServer,
   type FixtureServer,
 } from "./fixture-server.js"
-import { chromium, type Page } from "./playwright.js"
+import {
+  chromium,
+  type Page,
+  type Request,
+} from "./playwright.js"
 import { startTitleLibrary } from "./stubs/plex-title-library.mjs"
 import { killServer } from "./stubs/server-process.mjs"
 import { testWindow } from "./testWindow.js"
@@ -46,6 +50,44 @@ export const eventually = async (
 
 export interface Pages extends FixtureServer {
   page: Page
+  /** Waits until the page has asked for everything it wants, and has every answer. */
+  settled: () => Promise<void>
+}
+
+/** How long the page asks for nothing before it counts as settled. */
+const QUIET_MS = 750
+
+const watchRequests = (page: Page) => {
+  const open = new Set<Request>()
+  let lastChange = Date.now()
+  const end = (request: Request) => {
+    open.delete(request)
+    lastChange = Date.now()
+  }
+  page.on("request", (request) => {
+    // The live-update stream never ends.
+    if (request.url().endsWith("/api/events")) return
+    open.add(request)
+    lastChange = Date.now()
+  })
+  page.on("requestfinished", end)
+  page.on("requestfailed", end)
+
+  return async () => {
+    const deadline = Date.now() + 30000
+    while (
+      open.size > 0 ||
+      Date.now() - lastChange < QUIET_MS
+    ) {
+      if (Date.now() > deadline)
+        throw new Error(
+          `the page is still asking: ${[...open].map((request) => request.url()).join(", ")}`,
+        )
+      await new Promise((resolve) =>
+        setTimeout(resolve, 50),
+      )
+    }
+  }
 }
 
 /** Runs `test` over a fresh server. The Plex stub listens on the port after it. */
@@ -54,29 +96,36 @@ export const withPages = async (
   test: (pages: Pages) => Promise<void>,
 ) => {
   const plex = startTitleLibrary(port + 1)
-  await plex.ready
-  const server = await startFixtureServer(
-    port,
-    {
-      groups: "landing.groups.yaml",
-      people: "landing.people-mapping.yaml",
-      queues: "pages.queues.yaml",
-      sets: "pages.sets.yaml",
-    },
-    `http://127.0.0.1:${port + 1}`,
-  )
-  const browser = await chromium.launch()
   try {
-    const page = await browser.newPage(testWindow.page)
-    page.on("pageerror", (error) =>
-      ok("no page error", false, error.message),
+    await plex.ready
+    const server = await startFixtureServer(
+      port,
+      {
+        groups: "landing.groups.yaml",
+        people: "landing.people-mapping.yaml",
+        queues: "pages.queues.yaml",
+        sets: "pages.sets.yaml",
+      },
+      `http://127.0.0.1:${port + 1}`,
     )
-    await test({ ...server, page })
+    try {
+      const browser = await chromium.launch()
+      try {
+        const page = await browser.newPage(testWindow.page)
+        page.on("pageerror", (error) =>
+          ok("no page error", false, error.message),
+        )
+        const settled = watchRequests(page)
+        await test({ ...server, page, settled })
+      } finally {
+        await browser.close()
+      }
+    } finally {
+      killServer(server.child)
+      await rm(server.dir, { force: true, recursive: true })
+    }
   } finally {
-    await browser.close()
-    killServer(server.child)
     await plex.close()
-    await rm(server.dir, { force: true, recursive: true })
   }
   console.log(
     failed ? `${failed} failed` : "all checks passed",

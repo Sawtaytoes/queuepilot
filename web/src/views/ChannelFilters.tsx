@@ -67,42 +67,56 @@ export function ChannelFilters({
     ? `${channel.id}::${binding.plex_user || ""}`
     : channel.id
 
+  const libraries = libSelection(channel)
+  const audioLanguage = channel.audio_language || ""
+
+  /**
+   * What the queue has SAVED, as one string, and the identity of every box below. The page gets a
+   * new `channel` object from each background refresh, and most of them change nothing here, so
+   * the object must not reset the form: a box that was checked and not yet saved stayed checked on
+   * screen, and Save sent the value from before.
+   */
+  const savedKey = JSON.stringify([
+    profileKey,
+    stored,
+    libraries,
+    audioLanguage,
+  ])
+
   // Render the ratings checkboxes SYNCHRONOUSLY from the cache/fallback so they
   // exist immediately, then upgrade to the per-account list from Plex when it
   // arrives — the checked set is the same either way.
   const [known, setKnown] = useState<string[]>(() =>
     cachedRatings(profileKey),
   )
+  const [seededKey, setSeededKey] = useState(savedKey)
   const [ratings, setRatings] = useState<string[]>(stored)
-  const [audio, setAudio] = useState(
-    channel.audio_language || "",
-  )
-  // Seeded HERE and not only in the effect below. A checkbox reads `isChecked` once, when it is
-  // first drawn, so a selection that arrives one effect later never shows: every library read as
-  // unchecked on a page load, while a Save still sent the right ones.
+  const [audio, setAudio] = useState(audioLanguage)
   const [showSections, setShowSections] = useState(
-    () => libSelection(channel).show,
+    libraries.show,
   )
   const [itemSections, setItemSections] = useState(
-    () => libSelection(channel).item,
+    libraries.item,
   )
 
-  // Re-seed when the channel row or the profile key changes. `binding` and `stored` are read
-  // when it does, and a change to either alone does not re-seed.
-  const seedFilters = useEffectEvent(
-    (seedChannel: RegistrySet, seedProfileKey: string) => {
-      setKnown(cachedRatings(seedProfileKey))
-      setRatings(stored)
-      setAudio(seedChannel.audio_language || "")
+  // While rendering and not in an effect. A box reads `isChecked` once, when it is first drawn, so
+  // the values must be there before it is.
+  if (seededKey !== savedKey) {
+    setSeededKey(savedKey)
+    setRatings(stored)
+    setAudio(audioLanguage)
+    setShowSections(libraries.show)
+    setItemSections(libraries.item)
+  }
 
-      const checked = libSelection(seedChannel)
-
-      setShowSections(checked.show)
-      setItemSections(checked.item)
+  // Ask again when the channel row or the profile key changes. `binding` is read when it does.
+  const loadKnownRatings = useEffectEvent(
+    (forChannel: RegistrySet, forProfileKey: string) => {
+      setKnown(cachedRatings(forProfileKey))
 
       let isStale = false
 
-      void fetchRatings(seedChannel, binding).then(
+      void fetchRatings(forChannel, binding).then(
         (found) => {
           if (!isStale) setKnown(found)
         },
@@ -115,7 +129,7 @@ export function ChannelFilters({
   )
 
   useEffect(
-    () => seedFilters(channel, profileKey),
+    () => loadKnownRatings(channel, profileKey),
     [channel, profileKey],
   )
 
@@ -215,7 +229,7 @@ export function ChannelFilters({
               )
             }
             options={ratingOptions}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
         </fieldset>
 
@@ -237,7 +251,7 @@ export function ChannelFilters({
               label: showLibrary.title,
               value: showLibrary.id,
             }))}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
           {/* On a rewatch channel a show library means its FILMS: entries scanned as a
             single-episode series (that is how anime movies land in Plex).
@@ -265,7 +279,7 @@ export function ChannelFilters({
               label: movieLibrary.title,
               value: movieLibrary.id,
             }))}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
         </fieldset>
 
@@ -290,7 +304,7 @@ export function ChannelFilters({
               label: otherLibrary.title,
               value: otherLibrary.id,
             }))}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
         </fieldset>
 

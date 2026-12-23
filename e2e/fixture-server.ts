@@ -14,6 +14,7 @@ import path from "node:path"
 
 import {
   REPO_ROOT,
+  killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
 
@@ -123,6 +124,12 @@ export async function startFixtureServer(
   })
 
   const base = `http://localhost:${port}`
-  await waitReady(`${base}/api/people`)
+  try {
+    await waitReady(`${base}/api/people`)
+  } catch (error) {
+    killServer(child)
+    await fs.rm(dir, { force: true, recursive: true })
+    throw error
+  }
   return { base, child, dir }
 }

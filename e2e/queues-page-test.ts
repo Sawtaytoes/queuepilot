@@ -47,16 +47,25 @@ await withPages(PORT, async ({ base, page }) => {
   await page.waitForSelector("#playgrid li[data-set]", {
     timeout: 30000,
   })
-  const kinds = await page
-    .locator("#playgrid .cardkind")
-    .allInnerTexts()
+  const kinds = await page.$$eval(
+    "#playgrid li[data-set]",
+    (cards) =>
+      cards.map(
+        (card) =>
+          `${(card as HTMLElement).dataset.set} ${card.querySelector(".cardkind")?.textContent?.toLowerCase()}`,
+      ),
+  )
   ok(
-    "each overview card is named Picks or Rules, and nothing else",
-    kinds.length === 7 &&
-      new Set(kinds.map((kind) => kind.toLowerCase()))
-        .size === 2 &&
-      kinds.every((kind) => /^(picks|rules)$/i.test(kind)),
+    "each overview card is named Picks or Rules, and a random-pool queue is Picks too",
+    kinds.join() ===
+      "bob picks,bob_alice picks,bob_anime picks,family_anime picks,bob_docs picks,younger rules,movies_rewatch rules",
     kinds,
+  )
+  ok(
+    "each of them can be started there",
+    (await page
+      .locator("#playgrid li[data-set] .playbtn")
+      .count()) === kinds.length,
   )
   ok(
     "the overview draws no posters",
@@ -314,10 +323,14 @@ await withPages(PORT, async ({ base, page }) => {
     "a random-pool queue opens without the ordering controls",
     async () =>
       (await isChannelMode()) &&
-      (await page.$$eval("#queue .addpos", (controls) =>
-        controls.every(
-          (one) => getComputedStyle(one).display === "none",
-        ),
+      (await page.$$eval(
+        "#queue .addpos",
+        (controls) =>
+          controls.length > 0 &&
+          controls.every(
+            (one) =>
+              getComputedStyle(one).display === "none",
+          ),
       )),
   )
   ok(

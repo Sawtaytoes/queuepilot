@@ -148,6 +148,12 @@ await withPages(PORT, async ({ base, page }) => {
   await eventually("the move is reported", async () =>
     /Moved to/.test(await status(page)),
   )
+  await eventually(
+    "the tile is in the other queue, and not in its old one",
+    async () =>
+      (await onScreen("bob_alice")).includes(moved) &&
+      !(await onScreen("bob")).includes(moved),
+  )
   ok(
     "no queue stays marked",
     (await page.locator(".shelf.drop-target").count()) ===
@@ -157,7 +163,7 @@ await withPages(PORT, async ({ base, page }) => {
   await page.reload({ waitUntil: "domcontentloaded" })
   await tiles("bob_alice").first().waitFor()
   ok(
-    "after a reload the tile is in the other queue, and not in its old one",
+    "and it is still there after a reload",
     (await onScreen("bob_alice")).includes(moved) &&
       !(await onScreen("bob")).includes(moved),
     {

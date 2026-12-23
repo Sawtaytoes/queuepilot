@@ -11,15 +11,12 @@ import {
 
 const PORT = Number(process.env.WEB_PORT || 18826)
 
-await withPages(PORT, async ({ base, page }) => {
+await withPages(PORT, async ({ base, page, settled }) => {
   // Hold the provider-backed response after Undo. The store-only `/api/shelves` repaint must make
   // the change visible without waiting for this slower request (several seconds against live Plex).
-  let isHoldingQueues = false
+  let held = Promise.resolve()
   await page.route("**/api/queues*", async (route) => {
-    if (isHoldingQueues)
-      await new Promise((resolve) =>
-        setTimeout(resolve, 3000),
-      )
+    await held
     await route.continue()
   })
   await page.goto(`${base}/queues`, {
@@ -109,11 +106,19 @@ await withPages(PORT, async ({ base, page }) => {
     undefined,
     { timeout: 15000 },
   )
-  await page.waitForTimeout(2500) // let the deferred refresh land
-  const kcount = await page.textContent(
-    '.shelf[data-set="bob"] .sec',
+  // The deferred refresh is what puts both added titles in the count.
+  const kcount = String(before + 2)
+  await page.waitForFunction(
+    (countText) =>
+      document.querySelector('.shelf[data-set="bob"] .sec')
+        ?.textContent === countText,
+    kcount,
+    { timeout: 15000 },
   )
-  isHoldingQueues = true
+  await settled()
+  const { promise, resolve: release } =
+    Promise.withResolvers<void>()
+  held = promise
   await clickUndo(page)
   await page.waitForFunction(
     (countText) =>
@@ -126,7 +131,7 @@ await withPages(PORT, async ({ base, page }) => {
     "undo repaints before provider resolution finishes",
     true,
   )
-  isHoldingQueues = false
+  release()
   await page.waitForFunction(
     () => {
       const redo =

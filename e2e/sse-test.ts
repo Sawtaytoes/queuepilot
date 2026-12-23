@@ -14,7 +14,8 @@ import {
 
 const PORT = Number(process.env.WEB_PORT || 18828)
 
-await withPages(PORT, async ({ base, dir, page }) => {
+await withPages(PORT, async (pages) => {
+  const { base, dir, page, settled } = pages
   const count = page.locator('.shelf[data-set="bob"] .sec')
   await page.goto(`${base}/queues`, {
     waitUntil: "domcontentloaded",
@@ -27,6 +28,9 @@ await withPages(PORT, async ({ base, dir, page }) => {
     before,
   )
 
+  // The page load asks for the queues more than once. An answer to one of those would show the change
+  // too, and then this would pass with the live updates switched off.
+  await settled()
   const file = path.join(dir, "queues.yaml")
   const yaml = await readFile(file, "utf8")
   await writeFile(
