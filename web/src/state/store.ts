@@ -256,6 +256,7 @@ function shelvesAsQueues(
  * not turn the truthful "Undone" status into "Undo failed".
  */
 export async function refreshHistorySnapshot(): Promise<void> {
+  const read = markRead()
   const [shelvesResult, registryResult] =
     await Promise.allSettled([
       api<ShelvesResponse>("GET", "/api/shelves"),
@@ -263,7 +264,9 @@ export async function refreshHistorySnapshot(): Promise<void> {
       refreshPeople(),
     ])
 
-  if (uiBusy()) return
+  // Something was moved after the undo, and this answer does not know it. The refresh that
+  // follows every undo does.
+  if (uiBusy() || read.isOutdated()) return
 
   const patch: Partial<Snapshot> = {}
 

@@ -2,6 +2,7 @@ import {
   api,
   apiConditional,
   forgetTag,
+  isWriting,
   markRead,
   NOT_MODIFIED,
 } from "../lib/api"
@@ -104,7 +105,9 @@ export async function liveRefresh({
 }: {
   isForced?: boolean
 } = {}) {
-  if (uiBusy()) {
+  // An answer asked for while this page writes cannot be used, so do not ask for it. The retry
+  // timer comes back when the write has ended.
+  if (uiBusy() || isWriting()) {
     isLivePending = true
 
     return

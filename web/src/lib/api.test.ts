@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest"
+import { afterEach, expect, test, vi } from "vitest"
 
 import {
   api,
@@ -70,24 +70,65 @@ test("asks again when a write starts while the answer is out", async () => {
   expect(await read).toBe("after the write")
 })
 
-test("does not trust an answer asked for while a write was open", async () => {
+test("asks nothing while a write is open", async () => {
   const answers = heldFetch()
   const write = api("PATCH", "/api/queues/bob/order")
   const read = askUntilCurrent(() =>
     api("GET", "/api/queues"),
   )
 
-  answers[1]?.("maybe before the write")
   await tick()
-  // It waits for the write to end before it asks again.
-  expect(answers).toHaveLength(2)
+  // The write alone. An answer asked for now could not be used.
+  expect(answers).toHaveLength(1)
+  expect(markRead().isOutdated()).toBe(true)
 
   answers[0]?.()
   await write
   await tick()
-  answers[2]?.("after the write")
+  answers[1]?.("after the write")
 
   expect(await read).toBe("after the write")
+})
+
+test("a write that hangs does not hold the page for good", async () => {
+  vi.useFakeTimers()
+  const answers = heldFetch()
+  void api("PATCH", "/api/queues/bob/order")
+  const read = askUntilCurrent(() =>
+    api("GET", "/api/queues"),
+  )
+
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(answers).toHaveLength(1)
+
+  await vi.advanceTimersByTimeAsync(2_000)
+  answers[1]?.("the page")
+
+  expect(await read).toBe("the page")
+  vi.useRealTimers()
+})
+
+test("an answer that breaks in the middle leaves no tag", async () => {
+  const sentTags: (string | undefined)[] = []
+  globalThis.fetch = ((
+    _url: string,
+    init?: { headers?: Record<string, string> },
+  ) => {
+    sentTags.push(init?.headers?.["If-None-Match"])
+
+    return Promise.resolve({
+      ...ok(),
+      headers: new Headers({ ETag: "broken" }),
+      json: () =>
+        Promise.reject(new Error("connection lost")),
+    })
+  }) as unknown as typeof fetch
+
+  const ask = () => apiConditional("/api/shelves")
+  await expect(ask()).rejects.toThrow("connection lost")
+  await expect(ask()).rejects.toThrow("connection lost")
+
+  expect(sentTags).toEqual([undefined, undefined])
 })
 
 test("a write that fails still ends", async () => {

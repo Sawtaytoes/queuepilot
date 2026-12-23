@@ -6,8 +6,9 @@
 // to its old lane, and moved again when the next answer came. The file had kept the move.
 //
 //   1. **The first read of a page load** is answered before the move and arrives after it.
-//   2. **A live refresh** (another device changed something) is, too. The page must also ask again:
-//      the answer it dropped held that other change, and its ETag must not hide it.
+//   2. **A live refresh** (another device changed something) is, too. The page must also ask again,
+//      because the answer it dropped held that other change. That the ETag of a dropped answer does
+//      not hide the change is `web/src/state/live.test.ts`: here every move makes a new ETag.
 //   3. **The server is not the one that is late.** A read that starts after the write has the move.
 //
 // Its own server and no Plex, so it runs on every PR, once in each test window:

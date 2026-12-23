@@ -13,7 +13,15 @@ const COMMANDS =
 
 /** How many writes this page has started, ever, and the ones with no answer yet. */
 let writes = 0
-const openWrites = new Set<Promise<unknown>>()
+const openWrites = new Set<Promise<void>>()
+
+/**
+ * How long a write may stay without an answer before the page stops waiting for it. A write
+ * whose connection hangs must not keep the posters off the page for good.
+ */
+const LONGEST_WRITE_MS = 30_000
+
+export const isWriting = () => openWrites.size > 0
 
 /**
  * Mark the moment a question is ASKED. Its answer describes the files as they were then, however
@@ -25,28 +33,28 @@ const openWrites = new Set<Promise<unknown>>()
  */
 export const markRead = () => {
   const writesBefore = writes
-  const isWriting = openWrites.size > 0
+  const isMidWrite = isWriting()
 
   return {
-    isOutdated: () => isWriting || writes !== writesBefore,
+    isOutdated: () => isMidWrite || writes !== writesBefore,
   }
 }
 
 /**
  * Ask until the answer is one this page has not written past. Without a write it asks once and
- * waits for nothing else. After one it lets the write end and asks again, so the page always gets
- * its full answer.
+ * waits for nothing else. It asks again after a write that overtook the answer, so the page always
+ * gets its full answer. While a write is open it does not ask, because it could not use the answer.
  */
 export async function askUntilCurrent<T>(
   ask: () => Promise<T>,
 ): Promise<T> {
   for (;;) {
+    while (isWriting()) await Promise.all(openWrites)
+
     const read = markRead()
     const answer = await ask()
 
     if (!read.isOutdated()) return answer
-
-    await Promise.allSettled(openWrites)
   }
 }
 
@@ -59,8 +67,17 @@ export async function api<T = unknown>(
 
   if (method !== "GET" && !COMMANDS.test(url)) {
     writes += 1
-    const end = () => openWrites.delete(call)
-    openWrites.add(call)
+    let resolve = () => {}
+    const ended = new Promise<void>((settle) => {
+      resolve = settle
+    })
+    const end = () => {
+      clearTimeout(timer)
+      openWrites.delete(ended)
+      resolve()
+    }
+    const timer = setTimeout(end, LONGEST_WRITE_MS)
+    openWrites.add(ended)
     void call.then(end, end)
   }
 
@@ -138,12 +155,15 @@ export async function apiConditional<T = unknown>(
     throw new Error(payload.error || res.statusText)
   }
 
+  // The body first. A connection that breaks in the middle of it must not leave the tag of an
+  // answer nobody read, because the next read would then get `304` for it.
+  const answer = (await res.json()) as T
   const tag = res.headers.get("ETag")
 
   if (tag) etags.set(url, tag)
   else etags.delete(url)
 
-  return (await res.json()) as T
+  return answer
 }
 
 /**

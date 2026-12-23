@@ -18,9 +18,16 @@ What happens to an older answer depends on who asked:
   It cannot only drop the answer, because the page would keep its first outline without posters.
 - **The live refresh** (`refreshOne()`) leaves it to the two-second retry, and forgets the ETag.
   With the tag kept, the retry gets `304` for an answer that the page never showed.
-- **The background pass** (`revalidate()`) drops it, as before.
+- **The background pass** (`revalidate()`) and **the quick repaint after an undo**
+  (`refreshHistorySnapshot()`) drop it. A full read follows each of them.
 
-A command that changes no queue (play, control, a random pick) does not count as a write.
+While a write has no answer yet, the page load and the live refresh do not ask, because they could
+not use the answer. They wait at most 30 seconds for one write.
+
+A command that changes no queue (play, control, a random pick, the TV PIN) does not count as a write.
+Every other write counts, also one that changes only people or the Pending list. A list of the
+writes that matter would have to grow with every new route, and a route missing from it would bring
+this fault back. The price of one that does not matter is one more read.
 
 ## Context
 
@@ -32,8 +39,8 @@ with 26 queues.
 ## Why
 
 - **The page, and not the server.** The first report blamed an answer that the server had kept. The
-  server keeps none: it reads `queues.yaml` for each request, and a read that starts after the write
-  has the move. A change there would fix nothing.
+  server does keep the parsed queues, but every write changes the version they are kept under. So a
+  read that starts after the write has the move, and a change there would fix nothing.
 - **Play is not a write here.** Starting a television can take many seconds, and people press play
   while the page is still loading. The posters must not wait for that.
 - **A page load without a write is unchanged.** It asks once and waits for nothing new.
@@ -45,6 +52,7 @@ with 26 queues.
   page load. Now: `priority, random`.
 - The same script asks the server directly after the write, and the answer has the move.
 - `web/src/lib/api.test.ts` has the rule itself: one question without a write, a second one after a
-  write, and no wait for a play command.
+  write, none during a write, and no wait for a play command.
+- `web/src/state/live.test.ts` has the ETag of a dropped answer, and the repaint after an undo.
 - `/api/queues` on a test server took 0.64 to 0.79 seconds right after a write, and 0.50 to 0.83
   seconds without one.
