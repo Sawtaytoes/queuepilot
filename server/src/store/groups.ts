@@ -124,15 +124,14 @@ export async function readDoc(): Promise<Document> {
   return doc
 }
 
-export async function writeDoc(
-  doc: Document,
+/** The whole file as text, in the shape `sets.yaml` has: `indentSeq: false` and `lineWidth: 0`, so
+ * the two config files in the same directory do not disagree about how a list looks. */
+export const toText = (doc: Document): string =>
+  doc.toString({ indentSeq: false, lineWidth: 0 })
+
+export async function writeText(
+  text: string,
 ): Promise<void> {
-  // `indentSeq: false` + `lineWidth: 0` match sets.yaml's shape, so the two config files in
-  // the same directory do not disagree about how a list looks.
-  const text = doc.toString({
-    indentSeq: false,
-    lineWidth: 0,
-  })
   const tmp = `${path}.tmp`
   await fsp.mkdir(dirname(path), { recursive: true })
   await fsp.writeFile(tmp, text, "utf8")
@@ -145,3 +144,6 @@ export async function writeDoc(
     await fsp.rm(tmp, { force: true }).catch(() => {})
   }
 }
+
+export const writeDoc = (doc: Document): Promise<void> =>
+  writeText(toText(doc))

@@ -14,7 +14,7 @@ import { errMessage } from "../../errors.js"
 import type { PendingStore } from "../index.js"
 import {
   ensureImported,
-  noteMirrorWrite,
+  mirrorWrite,
 } from "../migrate/yaml.js"
 import type { PendingState } from "../pending.js"
 import * as yamlPending from "../pending.js"
@@ -108,10 +108,13 @@ export async function write(
   })
 
   if (STORE_YAML_MIRROR) {
-    await yamlPending.write(next)
-    // The files now hold what the rows hold. Recording that here is what stops the next
-    // read treating our own mirror write as somebody else's hand-edit.
-    noteMirrorWrite()
+    // Through `mirrorWrite`, which stops a read from taking our own write, or the old file before
+    // it lands, for somebody else's hand-edit.
+    await mirrorWrite(
+      "pending",
+      yamlPending.toText(next),
+      yamlPending.writeText,
+    )
   }
 }
 

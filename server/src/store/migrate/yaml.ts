@@ -26,14 +26,19 @@
 //      mirror write is what moved it.
 //   3. Different → copy aside, replace the rows, record the new fingerprint.
 //
-// `noteMirrorWrite()` is what keeps step 2 from firing on every write: after a successful
-// mirror the files and the rows agree by construction, so the fingerprint is re-recorded
-// there rather than being re-discovered here.
+// EACH FILE IS JUDGED ON ITS OWN. A changed `sets.yaml` replaces the sets, and says nothing about
+// `queues.yaml`.
 //
-// ⚠️ IF THE MIRROR WRITE FAILS the fingerprint is NOT updated, `writeDoc` throws, and the next
-// boot re-reads the YAML — so a store write whose rollback copy could not be written is
-// reported as a failed write and is then undone. That is the conservative direction on
-// purpose: through the bridge release the two must not be allowed to drift silently.
+// `mirrorWrite()` is what keeps our own writes out of this. The rows are committed first and the
+// file lands later, so in between that file holds the OLD content (or, for `pending.yaml`, half of
+// the new). While a write is under way its file is therefore not looked at, and when it has landed
+// the fingerprint of the text WE WROTE is recorded. Not of the file, which somebody can have edited
+// in the meantime, and not of the other three, which can have a hand-edit in them as well. Two
+// writes to one file take turns, in the order of their commits, so the file ends as the rows do.
+//
+// ⚠️ IF THE MIRROR WRITE FAILS the fingerprint is NOT updated and the store's write throws. If the failed
+// write changed the file, the next read imports what is there. If it did not, the rows are ahead of
+// the file until the next write to that store.
 //
 // ONCE THE MIRROR IS OFF (`STORE_YAML_MIRROR=0`) the files are frozen relics of the last
 // write, and re-reading one would revert the store to it. So the import runs ONCE per process
@@ -63,7 +68,6 @@ import { errMessage } from "../../errors.js"
 import {
   bumpVersion,
   readMeta,
-  type StoreName,
   writeMeta,
 } from "../db/common.js"
 import { bookOfRecord, prepareChecked } from "../db/open.js"
@@ -79,7 +83,7 @@ import { DEFAULT_YAML } from "../sets.js"
 import type { SqliteDatabase } from "../sqlite.js"
 
 /** What one import did. Every count and every id, so the migration can be PROVEN rather than
- * asserted. */
+ * asserted. A file that was not imported has none. */
 export interface ImportReport {
   isImported: boolean
   reason: string
@@ -99,9 +103,9 @@ const SOURCES = [
   "pending",
 ] as const
 
-const pathFor = (
-  source: (typeof SOURCES)[number],
-): string =>
+type Source = (typeof SOURCES)[number]
+
+const pathFor = (source: Source): string =>
   source === "sets"
     ? yamlSets.path
     : source === "queues"
@@ -110,31 +114,66 @@ const pathFor = (
         ? yamlGroups.path
         : yamlPending.path
 
-/** `(mtimeMs, size)` for the four files — the CHEAP gate, so the scan path does not hash. */
-function sourceStamp(): string {
-  return SOURCES.map((source) => {
-    try {
-      const stat = statSync(pathFor(source))
-      return `${source}:${stat.mtimeMs}:${stat.size}`
-    } catch {
-      return `${source}:absent`
-    }
-  }).join("|")
+/** `(mtimeMs, size)` of one file — the CHEAP gate, so the scan path does not hash. */
+function stampOf(source: Source): string {
+  try {
+    const stat = statSync(pathFor(source))
+    return `${stat.mtimeMs}:${stat.size}`
+  } catch {
+    return "absent"
+  }
 }
 
-/** sha256 of each file's bytes, or `absent` — the four together are the import fingerprint. */
-function fingerprint(): string {
-  const parts = SOURCES.map((source) => {
-    try {
-      return `${source}:${createHash("sha256")
-        .update(readFileSync(pathFor(source)))
-        .digest("hex")}`
-    } catch {
-      return `${source}:absent`
-    }
-  })
-  return parts.join("|")
+const sha256 = (content: string | Buffer): string =>
+  createHash("sha256").update(content).digest("hex")
+
+/** sha256 of one file's bytes, or `absent`. */
+function fingerprintOf(source: Source): string {
+  try {
+    return sha256(readFileSync(pathFor(source)))
+  } catch {
+    return "absent"
+  }
 }
+
+/** What the rows were last known to agree with, per file: `sets:<sha256>|queues:<sha256>|…`. */
+function recordedFingerprints(
+  db: SqliteDatabase,
+): Map<string, string> {
+  const text = readMeta(db, "sets", "yaml_fingerprint")
+  return new Map(
+    (text ?? "").split("|").flatMap((part) => {
+      const [source, value] = part.split(":")
+      return source && value ? [[source, value]] : []
+    }),
+  )
+}
+
+function recordFingerprints(
+  db: SqliteDatabase,
+  fingerprints: ReadonlyMap<Source, string>,
+): void {
+  const recorded = new Map([
+    ...recordedFingerprints(db),
+    ...fingerprints,
+  ])
+  writeMeta(
+    db,
+    "sets",
+    "yaml_fingerprint",
+    SOURCES.filter((source) => recorded.has(source))
+      .map((source) => `${source}:${recorded.get(source)}`)
+      .join("|"),
+  )
+}
+
+/** How many mirror writes to each file are under way or waiting for their turn. */
+const mirrorWrites = new Map<Source, number>()
+/** The last of them, per file. */
+const mirrorTails = new Map<Source, Promise<void>>()
+
+const isBeingWritten = (source: Source): boolean =>
+  (mirrorWrites.get(source) ?? 0) > 0
 
 /** Copy the four files into `store-imports/<utc>/` beside them, before a row is written. */
 function copyAside(): string | null {
@@ -393,10 +432,21 @@ export function importYaml({
   isForced?: boolean
 } = {}): ImportReport {
   const db = bookOfRecord()
-  const current = fingerprint()
-  const recorded = readMeta(db, "sets", "yaml_fingerprint")
+  const recorded = recordedFingerprints(db)
+  // Hashed BEFORE the files are read below. An edit that lands in between is then imported once too
+  // often, and not missed.
+  const current = new Map(
+    SOURCES.filter((source) => !isBeingWritten(source)).map(
+      (source) => [source, fingerprintOf(source)],
+    ),
+  )
+  if (!isForced)
+    for (const [source, value] of current)
+      if (recorded.get(source) === value)
+        current.delete(source)
+  const sources = [...current.keys()]
 
-  if (!isForced && recorded === current) {
+  if (sources.length === 0) {
     return {
       isImported: false,
       reason:
@@ -409,14 +459,18 @@ export function importYaml({
   const backupDir = copyAside()
 
   const report = db.withTransaction(() => {
-    const setIds = importSets(db)
-    const queues = importQueues(db)
-    const groupIds = importGroups(db)
-    const pending = importPending(db)
+    const has = (source: Source) => sources.includes(source)
+    const setIds = has("sets") ? importSets(db) : []
+    const queues = has("queues")
+      ? importQueues(db)
+      : { ids: [], entries: 0 }
+    const groupIds = has("groups") ? importGroups(db) : []
+    const pending = has("pending")
+      ? importPending(db)
+      : { dismissed: 0, seenThrough: 0 }
 
-    for (const store of SOURCES as readonly StoreName[])
-      bumpVersion(db, store)
-    writeMeta(db, "sets", "yaml_fingerprint", current)
+    for (const source of sources) bumpVersion(db, source)
+    recordFingerprints(db, current)
     writeMeta(
       db,
       "sets",
@@ -428,7 +482,7 @@ export function importYaml({
       isImported: true,
       reason: isForced
         ? "forced"
-        : recorded === null
+        : recorded.size === 0
           ? "first import"
           : "the YAML changed",
       backupDir,
@@ -442,7 +496,7 @@ export function importYaml({
   })
 
   console.log(
-    `[store] imported YAML → queuepilot.sqlite: ${report.setIds.length} set(s), ` +
+    `[store] imported YAML (${sources.join(", ")}) → queuepilot.sqlite: ${report.setIds.length} set(s), ` +
       `${report.queueIds.length} queue(s), ${report.entryCount} entr(ies), ` +
       `${report.groupIds.length} group(s), ${report.dismissedCount} dismissal(s)` +
       (backupDir
@@ -454,7 +508,7 @@ export function importYaml({
 }
 
 let isDone = false
-let lastStamp: string | null = null
+const lastStamps = new Map<Source, string>()
 
 /**
  * The hook every SQLite store calls before a read or a write.
@@ -469,11 +523,18 @@ let lastStamp: string | null = null
 export function ensureImported(): void {
   // With the mirror off the files are relics; import once and never look again.
   if (isDone && !STORE_YAML_MIRROR) return
-
-  const stamp = sourceStamp()
-  if (isDone && stamp === lastStamp) return
   isDone = true
-  lastStamp = stamp
+
+  let hasMoved = false
+  for (const source of SOURCES) {
+    // Its stamp stays unrecorded, so a change is still seen when the write has ended.
+    if (isBeingWritten(source)) continue
+    const stamp = stampOf(source)
+    if (stamp === lastStamps.get(source)) continue
+    lastStamps.set(source, stamp)
+    hasMoved = true
+  }
+  if (!hasMoved) return
 
   try {
     importYaml()
@@ -485,21 +546,51 @@ export function ensureImported(): void {
 }
 
 /**
- * Called after a SUCCESSFUL mirror write: the files now hold what the rows hold, so record
- * that rather than letting the next read discover a "change" it made itself.
+ * Write one store's file from its rows. EVERY mirror write goes through here, and starts in the
+ * same step as the commit, with no `await` between them, so the turns below are in commit order.
  *
- * Not called when the mirror write threw — see the ⚠️ in the header.
+ * Until the write has ended the file is not imported. After it has succeeded, `text` is recorded as
+ * what the rows agree with. Nothing is recorded when it threw — see the ⚠️ in the header. Either
+ * way the next read hashes the file once, because a time and a size cannot tell our write from an
+ * edit in the same few milliseconds.
  */
-export function noteMirrorWrite(): void {
+export async function mirrorWrite(
+  source: Source,
+  text: string,
+  writeText: (text: string) => Promise<void>,
+): Promise<void> {
+  const previous =
+    mirrorTails.get(source) ?? Promise.resolve()
+  const turn = previous.then(() => writeText(text))
+  mirrorTails.set(
+    source,
+    turn.catch(() => undefined),
+  )
+  mirrorWrites.set(
+    source,
+    (mirrorWrites.get(source) ?? 0) + 1,
+  )
   try {
-    writeMeta(
-      bookOfRecord(),
-      "sets",
-      "yaml_fingerprint",
-      fingerprint(),
+    await turn
+    recordMirrorWrite(source, text)
+  } finally {
+    lastStamps.delete(source)
+    mirrorWrites.set(
+      source,
+      (mirrorWrites.get(source) ?? 1) - 1,
     )
-    lastStamp = sourceStamp()
-    isDone = true
+  }
+}
+
+function recordMirrorWrite(
+  source: Source,
+  text: string,
+): void {
+  try {
+    recordFingerprints(
+      bookOfRecord(),
+      new Map([[source, sha256(text)]]),
+    )
   } catch (error) {
     console.log(
       `[store] could not record the mirror write: ${errMessage(error)}`,

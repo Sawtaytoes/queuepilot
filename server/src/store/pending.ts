@@ -98,21 +98,25 @@ export async function read(): Promise<PendingState> {
   }
 }
 
-export async function write(
-  next: PendingState,
+/** The whole file as text, header and all. */
+export const toText = (next: PendingState): string =>
+  // `libraries` is omitted while it is `null` rather than written as an explicit null:
+  // the file is meant to be read and edited by hand, and a key that is present but empty
+  // reads like a choice when it is the absence of one.
+  `${HEADER}\n${stringify({
+    seen_through: next.seen_through,
+    dismissed: next.dismissed,
+    ...(next.libraries === null
+      ? {}
+      : { libraries: next.libraries }),
+  })}`
+
+export async function writeText(
+  text: string,
 ): Promise<void> {
   await fsp.mkdir(dirname(path), { recursive: true })
-  await fsp.writeFile(
-    path,
-    // `libraries` is omitted while it is `null` rather than written as an explicit null:
-    // the file is meant to be read and edited by hand, and a key that is present but empty
-    // reads like a choice when it is the absence of one.
-    `${HEADER}\n${stringify({
-      seen_through: next.seen_through,
-      dismissed: next.dismissed,
-      ...(next.libraries === null
-        ? {}
-        : { libraries: next.libraries }),
-    })}`,
-  )
+  await fsp.writeFile(path, text)
 }
+
+export const write = (next: PendingState): Promise<void> =>
+  writeText(toText(next))

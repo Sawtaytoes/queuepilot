@@ -246,10 +246,34 @@ function seqFor(doc: Document, setName: string): YAMLSeq {
   return fresh
 }
 
-async function writeDoc(doc: Document): Promise<void> {
-  _allCache = null // see listAll(): stat-keyed memo, busted explicitly on our own writes
-  await store.queues.writeDoc(doc)
+// Counts the beginning and the end of each of our own writes, so that a read can tell whether it ran
+// across one.
+let _writeSteps = 0
+
+// listAll() remembers its answer under the file's time and size, and two quick writes can share both.
+// So the memo is cleared when a write begins, and AGAIN when the file has landed: a read in between
+// still sees the old file.
+async function forgetAround(
+  write: () => Promise<void>,
+): Promise<void> {
+  _writeSteps += 1
+  _allCache = null
+  try {
+    await write()
+  } finally {
+    _writeSteps += 1
+    _allCache = null
+  }
 }
+
+const writeDoc = (doc: Document): Promise<void> =>
+  forgetAround(() => store.queues.writeDoc(doc))
+
+/** Put a whole snapshot back, for `history.ts`. */
+export const restoreRawSnapshot = (
+  text: string,
+): Promise<void> =>
+  forgetAround(() => store.queues.writeRawSnapshot(text))
 
 function entriesOf(
   doc: Document,
@@ -303,6 +327,7 @@ let _allCache: AllCache | null = null
 export async function listAll(): Promise<
   Map<string, QueueEntry[]>
 > {
+  const writeSteps = _writeSteps
   // null = no file yet: parse the empty document, don't memoize.
   const st = await store.queues.stat()
   if (
@@ -341,7 +366,7 @@ export async function listAll(): Promise<
     const parent = map.get(set.filtered_from)
     if (parent) map.set(set.id, parent)
   }
-  if (st)
+  if (st && writeSteps === _writeSteps)
     _allCache = { mtimeMs: st.mtimeMs, size: st.size, map }
   return map
 }

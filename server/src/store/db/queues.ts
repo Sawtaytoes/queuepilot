@@ -22,7 +22,7 @@ import { STORE_YAML_MIRROR } from "../../config.js"
 import type { QueuesStore, StoreStat } from "../index.js"
 import {
   ensureImported,
-  noteMirrorWrite,
+  mirrorWrite,
 } from "../migrate/yaml.js"
 import * as yamlQueues from "../queues.js"
 import {
@@ -230,10 +230,13 @@ export async function writeDoc(
   })
 
   if (STORE_YAML_MIRROR) {
-    await yamlQueues.writeDoc(doc)
-    // The files now hold what the rows hold. Recording that here is what stops the next
-    // read treating our own mirror write as somebody else's hand-edit.
-    noteMirrorWrite()
+    // Through `mirrorWrite`, which stops a read from taking our own write, or the old file before
+    // it lands, for somebody else's hand-edit.
+    await mirrorWrite(
+      "queues",
+      doc.toString(YAML_OUT),
+      yamlQueues.writeRawSnapshot,
+    )
   }
 }
 

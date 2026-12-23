@@ -200,10 +200,34 @@ function setsSeq(doc: Document): YAMLSeq {
   return seq
 }
 
-async function writeDoc(doc: Document): Promise<void> {
-  _regCache = null // see registryCache(): stat-keyed memo, busted on our own writes
-  await store.sets.writeDoc(doc)
+// Counts the beginning and the end of each of our own writes, so that a read can tell whether it ran
+// across one.
+let _writeSteps = 0
+
+// registryCache() remembers its answer under the file's time and size, and two quick writes can share both.
+// So the memo is cleared when a write begins, and AGAIN when the file has landed: a read in between
+// still sees the old file.
+async function forgetAround(
+  write: () => Promise<void>,
+): Promise<void> {
+  _writeSteps += 1
+  _regCache = null
+  try {
+    await write()
+  } finally {
+    _writeSteps += 1
+    _regCache = null
+  }
 }
+
+const writeDoc = (doc: Document): Promise<void> =>
+  forgetAround(() => store.sets.writeDoc(doc))
+
+/** Put a whole snapshot back, for `history.ts`. */
+export const restoreRawSnapshot = (
+  text: string,
+): Promise<void> =>
+  forgetAround(() => store.sets.writeRawSnapshot(text))
 
 const toInts = (values: unknown): number[] =>
   Array.isArray(values)
@@ -1138,6 +1162,7 @@ interface RegistryCache {
 let _regCache: RegistryCache | null = null
 
 async function registryCache(): Promise<RegistryCache> {
+  const writeSteps = _writeSteps
   // null = not seeded yet — readDoc() creates it, then the next call memoizes.
   const st = await store.sets.stat()
   if (
@@ -1163,7 +1188,7 @@ async function registryCache(): Promise<RegistryCache> {
     reg: { sets },
     byId: new Map(sets.map((set) => [set.id, set])),
   }
-  if (st) _regCache = entry
+  if (st && writeSteps === _writeSteps) _regCache = entry
   return entry
 }
 
