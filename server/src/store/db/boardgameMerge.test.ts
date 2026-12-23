@@ -802,7 +802,14 @@ describe("splitting a box back out", () => {
         defined(game(db, id).boxes[0]).id,
         NOW,
       )
-    merge(db, LANTERN, { fromIds: [DUEL, WRIGHT] })
+    db.exec(
+      `INSERT INTO board_game_modules (id, game_id, name, box_id, created_at)
+       VALUES ('solo-amber', 'amber-signal', 'Solo', NULL, '${NOW}')`,
+    )
+    // The last one names no box, and it is the first one asked.
+    merge(db, LANTERN, {
+      fromIds: [DUEL, WRIGHT, "amber-signal"],
+    })
     const soloBox = (id: string) =>
       prepareChecked<{ label: string | null }>(
         db,

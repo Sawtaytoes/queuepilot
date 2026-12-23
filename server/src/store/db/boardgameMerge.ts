@@ -781,7 +781,9 @@ const returnTitle = (
         labels.has(String(current.get(key)?.box_label))
       ) {
         const label = stays.find(
-          ({ row }) => !labels.has(String(row.box_label)),
+          ({ row }) =>
+            row.box_label != null &&
+            !labels.has(String(row.box_label)),
         )?.row.box_label
         if (label) repoint.set(key, String(label))
       }

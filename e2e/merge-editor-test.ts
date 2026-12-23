@@ -293,6 +293,20 @@ try {
       !(await listingLabels()).includes("Listing 100011"),
     (await listingLabels()).join(" | "),
   )
+  await page.click(
+    '[aria-label="Split out: Harbour Lantern: Night Watch"]',
+  )
+  await page.waitForTimeout(300)
+  ok(
+    "split out again, the box takes its listing with it",
+    (await listingShown()) === "Harbour Lantern" &&
+      !(await listingLabels()).includes("Listing 100011"),
+    (await listingLabels()).join(" | "),
+  )
+  await page.click(
+    '[aria-label="Keep: Harbour Lantern: Night Watch"]',
+  )
+  await page.waitForTimeout(300)
 
   // ── 4. A pasted link, and Enter in its box does not save the form ───────────────── //
   await paste(

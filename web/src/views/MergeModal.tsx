@@ -101,11 +101,6 @@ export function MergeModal({
       : listingValue(game.bggId)
   const [chosenListing, setChosenListing] =
     useState(currentListing)
-  // One of the boxes may carry a listing that was typed in, and then the box is the listing.
-  const keptBoxOf = (bggId: number) =>
-    keptBoxes.find(
-      (box) => box === currentBox && box.bggId === bggId,
-    ) ?? keptBoxes.find((box) => box.bggId === bggId)
   const isCurrentOffered =
     currentBox === undefined && game.bggId !== null
   const listings = [
@@ -124,7 +119,6 @@ export function MergeModal({
         ]
       : []),
     ...(foundListing &&
-    !keptBoxOf(foundListing.bggId) &&
     !(isCurrentOffered && foundListing.bggId === game.bggId)
       ? [
           {
@@ -138,19 +132,33 @@ export function MergeModal({
   const [listingSeed, setListingSeed] = useState(0)
   // The chosen box may have just been split out. The first one left takes over, on screen and in
   // what is saved.
-  const foundBox =
-    foundListing &&
-    chosenListing === listingValue(foundListing.bggId)
-      ? keptBoxOf(foundListing.bggId)
-      : undefined
-  const wantedListing = foundBox
-    ? boxValue(foundBox)
-    : chosenListing
   const listing =
-    listings.find((one) => one.value === wantedListing)
+    listings.find((one) => one.value === chosenListing)
       ?.value ??
     listings[0]?.value ??
     null
+  const chooseBox = (box: BoardGameBox) => {
+    setFoundListing(null)
+    setChosenListing(boxValue(box))
+  }
+
+  const keepBox = (label: string) => {
+    setSplitLabels((previous) =>
+      previous.filter((one) => one !== label),
+    )
+    // The box that comes back may carry the listing that was typed in, and then it speaks for
+    // itself again: one choice, and it leaves with the box.
+    const box = game.boxes.find(
+      (one) =>
+        one.label === label &&
+        one.bggId !== null &&
+        one.bggId === foundListing?.bggId,
+    )
+    if (!box) return
+    if (listing === listingValue(Number(box.bggId)))
+      chooseBox(box)
+    else setFoundListing(null)
+  }
 
   // ── The cover ──
   const [art, setArt] = useState(
@@ -379,14 +387,12 @@ export function MergeModal({
                       !isSplit && keptLabels.size === 1
                     }
                     onClick={() =>
-                      setSplitLabels((previous) =>
-                        isSplit
-                          ? previous.filter(
-                              (label) =>
-                                label !== box.label,
-                            )
-                          : [...previous, box.label],
-                      )
+                      isSplit
+                        ? keepBox(box.label)
+                        : setSplitLabels((previous) => [
+                            ...previous,
+                            box.label,
+                          ])
                     }
                     size="sm"
                   >
@@ -480,8 +486,18 @@ export function MergeModal({
         <ListingSearch
           isSearchAvailable={isListingSearchAvailable}
           onChoose={(found) => {
-            setFoundListing(found)
-            setChosenListing(listingValue(found.bggId))
+            // One of the boxes may already carry it, and then the box is the listing.
+            const carriers = keptBoxes.filter(
+              (box) => box.bggId === found.bggId,
+            )
+            const box =
+              carriers.find((one) => one === currentBox) ??
+              carriers[0]
+            if (box) chooseBox(box)
+            else {
+              setFoundListing(found)
+              setChosenListing(listingValue(found.bggId))
+            }
             setListingSeed((previous) => previous + 1)
           }}
         />
