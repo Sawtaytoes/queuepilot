@@ -196,50 +196,68 @@ export function libSelection(
   return { item: both, show: both }
 }
 
+/** The libraries a Rules form has checked, per picker group. */
+export type CheckedLibraries = {
+  item: number[]
+  show: number[]
+}
+
 /**
- * The two library fields to save: each library in the ONE field of the group that draws its box.
+ * What is checked after one box changes. An unchecked library leaves BOTH groups: `libSelection`
+ * can put it in both, and it would come back from the group where it has no box.
+ */
+export function toggleLibrary(
+  checked: CheckedLibraries,
+  group: keyof CheckedLibraries,
+  id: number,
+  isChecked: boolean,
+): CheckedLibraries {
+  if (isChecked)
+    return { ...checked, [group]: [...checked[group], id] }
+
+  return {
+    item: checked.item.filter(
+      (checkedId) => checkedId !== id,
+    ),
+    show: checked.show.filter(
+      (checkedId) => checkedId !== id,
+    ),
+  }
+}
+
+/**
+ * The two library fields to save, with each library in ONE of them: the field of the group that
+ * draws its box.
  *
- * `libSelection` can put a library in both groups, and a box changes only its own. Without this
- * split, a library that was unchecked left one field and stayed in the other, and it was back
- * after the next page load.
- *
- * At the Save and not when the form opens, because Plex can start to answer while it is open, and
- * the library list arrives then. A library that is not listed has no box, so it stays in the field
- * where it was.
+ * At the Save and not when the form opens, because the library list can change while it is open:
+ * it is empty while Plex does not answer. A library that is not listed then is kept in the group
+ * where it is. When it is in both, it stays in the field where the queue has it.
  * (decision `2026-07-29-rewatch-pool-follows-the-channels-own-libraries`)
  */
 export function librariesToSave(
-  checked: { item: number[]; show: number[] },
+  checked: CheckedLibraries,
   libraries: Pick<Library, "id" | "type">[],
   saved: RegistrySet | null | undefined,
 ) {
   const typeOf = new Map(
     libraries.map((library) => [library.id, library.type]),
   )
-  const pick = (
-    ids: number[],
-    type: string,
-    savedIds: number[],
-  ) =>
-    ids.filter((id) => {
-      const known = typeOf.get(id)
+  const isInShows = (id: number) => {
+    const type = typeOf.get(id)
 
-      return known === "show" || known === "movie"
-        ? known === type
-        : savedIds.includes(id)
-    })
+    if (type === "show") return true
+    if (type === "movie") return false
+    if (!checked.item.includes(id)) return true
+    if (!checked.show.includes(id)) return false
+
+    return (saved?.sections || []).includes(id)
+  }
 
   return {
-    item_sections: pick(
-      checked.item,
-      "movie",
-      saved?.item_sections || [],
+    item_sections: checked.item.filter(
+      (id) => !isInShows(id),
     ),
-    sections: pick(
-      checked.show,
-      "show",
-      saved?.sections || [],
-    ),
+    sections: checked.show.filter(isInShows),
   }
 }
 

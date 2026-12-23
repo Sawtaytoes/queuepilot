@@ -17,6 +17,7 @@ import {
   fetchRatings,
   librariesToSave,
   libSelection,
+  toggleLibrary,
 } from "../lib/channels"
 import type { RegistrySet, SearchHit } from "../lib/types"
 import {
@@ -93,12 +94,8 @@ export function ChannelFilters({
   const [seededKey, setSeededKey] = useState(savedKey)
   const [ratings, setRatings] = useState<string[]>(stored)
   const [audio, setAudio] = useState(audioLanguage)
-  const [showSections, setShowSections] = useState(
-    libraries.show,
-  )
-  const [itemSections, setItemSections] = useState(
-    libraries.item,
-  )
+  const [checkedLibraries, setCheckedLibraries] =
+    useState(libraries)
 
   // While rendering and not in an effect. A box reads `isChecked` once, when it is first drawn, so
   // the values must be there before it is.
@@ -106,8 +103,7 @@ export function ChannelFilters({
     setSeededKey(savedKey)
     setRatings(stored)
     setAudio(audioLanguage)
-    setShowSections(libraries.show)
-    setItemSections(libraries.item)
+    setCheckedLibraries(libraries)
   }
 
   // Ask again when the channel row or the profile key changes. `binding` is read when it does.
@@ -167,7 +163,7 @@ export function ChannelFilters({
   }
 
   const chosenLibraries = librariesToSave(
-    { item: itemSections, show: showSections },
+    checkedLibraries,
     reg?.libraries ?? [],
     channel,
   )
@@ -242,15 +238,16 @@ export function ChannelFilters({
         <fieldset>
           <legend>Show libraries</legend>
           <CheckboxGroup
-            checked={showSections}
+            checked={checkedLibraries.show}
             id="ch-showlibs"
             onToggle={(sectionId, isChecked) =>
-              setShowSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (existing) => existing !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "show",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }
             options={showLibs.map((showLibrary) => ({
@@ -270,15 +267,16 @@ export function ChannelFilters({
         <fieldset>
           <legend>Movie libraries</legend>
           <CheckboxGroup
-            checked={itemSections}
+            checked={checkedLibraries.item}
             id="ch-movielibs"
             onToggle={(sectionId, isChecked) =>
-              setItemSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (existing) => existing !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "item",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }
             options={movieLibs.map((movieLibrary) => ({
@@ -295,15 +293,16 @@ export function ChannelFilters({
         >
           <legend>Other videos</legend>
           <CheckboxGroup
-            checked={itemSections}
+            checked={checkedLibraries.item}
             id="ch-otherlibs"
             onToggle={(sectionId, isChecked) =>
-              setItemSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (existing) => existing !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "item",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }
             options={otherLibs.map((otherLibrary) => ({

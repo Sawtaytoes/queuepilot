@@ -12,6 +12,7 @@ import {
   fetchScopedRatings,
   librariesToSave,
   libSelection,
+  toggleLibrary,
 } from "./channels"
 import type { Binding, Library, RegistrySet } from "./types"
 
@@ -216,17 +217,37 @@ describe("librariesToSave", () => {
     ).toEqual({ item_sections: [1, 14], sections: [11] })
   })
 
-  test("a library that was unchecked is in neither field", () => {
-    const saved = queue("rewatch", [1], [14])
-    const { item, show } = libSelection(saved)
+  test("a library that was unchecked is in neither field, also after Plex stopped answering", () => {
+    const saved = queue("rewatch", [1], [])
+    const checked = toggleLibrary(
+      toggleLibrary(libSelection(saved), "item", 14, true),
+      "item",
+      1,
+      false,
+    )
+
+    for (const listed of [libraries, []])
+      expect(
+        librariesToSave(checked, listed, saved),
+      ).toEqual({ item_sections: [14], sections: [] })
+  })
+
+  test("a new queue keeps what was checked when Plex stops answering", () => {
+    expect(
+      librariesToSave({ item: [1], show: [11] }, [], null),
+    ).toEqual({ item_sections: [1], sections: [11] })
+  })
+
+  test("a library that is not listed is kept when the queue has moved it meanwhile", () => {
+    const saved = queue("progress", [], [99])
 
     expect(
       librariesToSave(
-        { item: item.filter((id) => id !== 1), show },
+        { item: [], show: [99] },
         libraries,
         saved,
       ),
-    ).toEqual({ item_sections: [14], sections: [] })
+    ).toEqual({ item_sections: [], sections: [99] })
   })
 
   test("while Plex does not answer, every library stays where it was", () => {

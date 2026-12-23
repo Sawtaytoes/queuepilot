@@ -202,6 +202,7 @@ await withPages(PORT, async ({ base, page, settled }) => {
   await page.click("#sub")
 
   // ── A movies queue ───────────────────────────────────────────────────────────────────── //
+  await settled()
   await page.goto(`${base}/channels/movies_rewatch`, {
     waitUntil: "domcontentloaded",
   })
@@ -278,6 +279,15 @@ await withPages(PORT, async ({ base, page, settled }) => {
   )
   await page.check('#dyn-movielibs input[value="1"]')
   await page.uncheck('#dyn-movielibs input[value="14"]')
+  await page.uncheck('#dyn-movielibs input[value="1"]')
+  ok(
+    "with no box checked, the form says that it draws from every library",
+    /^Every video library/.test(
+      await page.innerText("#dyn-alllibs"),
+    ),
+    await page.innerText("#dyn-alllibs"),
+  )
+  await page.check('#dyn-movielibs input[value="1"]')
   await page.click("#dyn-save")
   await eventually(
     "and a library that is unchecked there is gone too",

@@ -17,6 +17,7 @@ import { useNavigate } from "react-router"
 
 import { api } from "../lib/api"
 import {
+  type CheckedLibraries,
   fetchProfiles,
   fetchRatings,
   fetchScopedRatings,
@@ -24,6 +25,7 @@ import {
   libSelection,
   profileValue,
   ratingOptions,
+  toggleLibrary,
 } from "../lib/channels"
 import {
   followDefaultLength,
@@ -213,12 +215,8 @@ export function DynModal() {
     "progress" | "rewatch"
   >("progress")
   const [audio, setAudio] = useState("")
-  const [showSections, setShowSections] = useState<
-    number[]
-  >([])
-  const [itemSections, setItemSections] = useState<
-    number[]
-  >([])
+  const [checkedLibraries, setCheckedLibraries] =
+    useState<CheckedLibraries>({ item: [], show: [] })
   const [bindings, setBindings] = useState<BindingDraft[]>(
     [],
   )
@@ -341,10 +339,7 @@ export function DynModal() {
         : "whole",
     )
 
-    const checked = libSelection(editing)
-
-    setShowSections(checked.show)
-    setItemSections(checked.item)
+    setCheckedLibraries(libSelection(editing))
 
     const run = async () => {
       const [ps, known] = await Promise.all([
@@ -419,6 +414,12 @@ export function DynModal() {
       ),
     )
 
+  const chosenLibraries = librariesToSave(
+    checkedLibraries,
+    reg?.libraries ?? [],
+    editing,
+  )
+
   const onSubmit = async () => {
     // No name gate. An empty Name is a legitimate save: the queue is then called after its
     // ACTIVITY, and the server seeds its immutable id from the activity too
@@ -469,11 +470,7 @@ export function DynModal() {
       length: playbackLength,
       on_complete: onComplete,
       power_off_when_done: isPoweringOff,
-      ...librariesToSave(
-        { item: itemSections, show: showSections },
-        reg?.libraries ?? [],
-        editing,
-      ),
+      ...chosenLibraries,
       source: "rotation",
     }
 
@@ -732,16 +729,16 @@ export function DynModal() {
         <fieldset className="field">
           <legend>Show libraries</legend>
           <CheckboxGroup
-            checked={showSections}
+            checked={checkedLibraries.show}
             id="dyn-showlibs"
             onToggle={(sectionId, isChecked) => {
-              setShowSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (checkedId) =>
-                        checkedId !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "show",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }}
             options={libOptions(showLibs)}
@@ -751,16 +748,16 @@ export function DynModal() {
         <fieldset className="field">
           <legend>Movie libraries</legend>
           <CheckboxGroup
-            checked={itemSections}
+            checked={checkedLibraries.item}
             id="dyn-movielibs"
             onToggle={(sectionId, isChecked) => {
-              setItemSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (checkedId) =>
-                        checkedId !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "item",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }}
             options={libOptions(movieLibs)}
@@ -774,16 +771,16 @@ export function DynModal() {
         >
           <legend>Other videos</legend>
           <CheckboxGroup
-            checked={itemSections}
+            checked={checkedLibraries.item}
             id="dyn-otherlibs"
             onToggle={(sectionId, isChecked) => {
-              setItemSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (checkedId) =>
-                        checkedId !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "item",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }}
             options={libOptions(otherLibs)}
@@ -794,7 +791,8 @@ export function DynModal() {
             from every video library (decision
             `2026-08-17-no-libraries-checked-means-every-library`). */}
         <p className="subhint" id="dyn-alllibs">
-          {!showSections.length && !itemSections.length
+          {!chosenLibraries.sections.length &&
+          !chosenLibraries.item_sections.length
             ? "Every video library — check a box to narrow it."
             : "Uncheck every box to draw from all of them."}
         </p>
