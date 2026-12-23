@@ -269,6 +269,7 @@ export function useHomeDrags(
 
     const endHomePress = () => {
       if (hpress?.holdTimer) clearTimeout(hpress.holdTimer)
+      if (hpress) delete hpress.card.dataset.dragging
 
       document.body.classList.remove("hdrag")
       window.removeEventListener("pointermove", onHomeMove)
@@ -276,26 +277,6 @@ export function useHomeDrags(
       window.removeEventListener("pointercancel", onHomeUp)
       hpress = null
       busy.homePress = false
-    }
-
-    /** End a press that will not drop. The same as `abandonPress` in `useGridDrag`. */
-    const abandonHomePress = () => {
-      if (hpress?.isDragging) {
-        const { card, hiddenEmpty, nextSibling, parent } =
-          hpress
-
-        delete card.dataset.dragging
-        parent?.insertBefore(
-          card,
-          nextSibling?.parentNode === parent
-            ? nextSibling
-            : null,
-        )
-        if (hiddenEmpty) hiddenEmpty.style.display = ""
-        clearDropTargets()
-      }
-
-      endHomePress()
     }
 
     function onHomeMove(event: PointerEvent) {
@@ -451,8 +432,6 @@ export function useHomeDrags(
       if (hiddenEmpty) hiddenEmpty.style.display = ""
 
       if (!isDragging) return // a plain tap on a Home poster does nothing
-
-      delete card.dataset.dragging
 
       const strip = card.closest<HTMLElement>(".strip")
 
@@ -649,7 +628,7 @@ export function useHomeDrags(
         "touchmove",
         onTouchMove,
       )
-      abandonHomePress()
+      endHomePress()
     }
   }, [shelvesRef])
 }

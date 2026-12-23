@@ -181,6 +181,10 @@ export function useGridDrag(
       if (press?.card.hasPointerCapture?.(press.pointerId))
         press.card.releasePointerCapture(press.pointerId)
 
+      // React does not manage the mark, so it comes off here, on every way a press can end. Left
+      // on, the tile would look lifted for good, and every later drag would skip it.
+      if (press) delete press.card.dataset.dragging
+
       document.body.classList.remove("gdrag")
       window.removeEventListener("pointermove", onMove)
       window.removeEventListener("pointerup", onUp)
@@ -189,23 +193,20 @@ export function useGridDrag(
       busy.gridPress = false
     }
 
-    /**
-     * End a press that will not drop: put the tile back where React last rendered it, and take
-     * the mark off. React does not manage the mark, so it would stay on the tile for good: the
-     * tile would look lifted, and every later drag would skip it.
-     */
+    /** End a press that will not drop, and put a tile it moved back where React last drew it. */
     const abandonPress = () => {
-      if (press?.isDragging) {
+      if (press?.hasMoved) {
         const { card, nextSibling, parent } = press
 
-        delete card.dataset.dragging
-        parent?.insertBefore(
-          card,
-          // The list may have been drawn again under the drag, without this neighbor.
-          nextSibling?.parentNode === parent
-            ? nextSibling
-            : null,
-        )
+        // React may have drawn the lanes again under the drag. A tile it took off the page must
+        // stay off: putting it back would leave a copy that nothing removes.
+        if (card.isConnected && parent?.isConnected)
+          parent.insertBefore(
+            card,
+            nextSibling?.parentNode === parent
+              ? nextSibling
+              : null,
+          )
       }
 
       endPress()
@@ -512,8 +513,6 @@ export function useGridDrag(
 
         return
       }
-
-      delete card.dataset.dragging
 
       // A stationary touch hold only armed the drag. It did not move anything, so it must
       // not save the existing order or open the tile menu as a second gesture.

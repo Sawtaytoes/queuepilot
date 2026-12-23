@@ -124,6 +124,45 @@ try {
     method: string
     url: string
   }[] = []
+  // The page's own reads of the queues that have no answer yet.
+  const openReads = new Set<unknown>()
+  let lastReadAt = 0
+  page.on("request", (request) => {
+    // A page load drops the reads of the page before it, and not each of them reports its end.
+    if (request.url().startsWith(`${BASE}/q/`))
+      openReads.clear()
+    if (
+      request.method() === "GET" &&
+      /\/api\/queues(\?|$)/.test(request.url())
+    )
+      openReads.add(request)
+  })
+  const onReadEnd = (request: unknown) => {
+    if (openReads.delete(request)) lastReadAt = Date.now()
+  }
+  page.on("requestfinished", onReadEnd)
+  page.on("requestfailed", onReadEnd)
+  /**
+   * Wait until the page has read the queues after `since` and has started no other read for a
+   * second. After a load and after a write it reads twice: a kept answer first, then a fresh one.
+   */
+  const waitForReads = async (since = 0) => {
+    const deadline = Date.now() + 30000
+    while (
+      openReads.size > 0 ||
+      lastReadAt <= since ||
+      Date.now() - lastReadAt < 1000
+    ) {
+      if (Date.now() > deadline)
+        throw new Error(
+          `the page is still reading the queues (${openReads.size} open)`,
+        )
+      await page.waitForTimeout(100)
+    }
+  }
+
+  /** Holds back every write until it resolves. */
+  let writeGate: Promise<void> = Promise.resolve()
   await page.route(
     "**/api/queues/**",
     async (route, request) => {
@@ -133,6 +172,7 @@ try {
           method: request.method(),
           url: request.url(),
         })
+        await writeGate
       }
       await route.continue()
     },
@@ -261,16 +301,14 @@ try {
   await pointer("pointerup", early[0], early[1])
   await page.waitForTimeout(500)
 
-  // ── THE QUEUE STOPS BEING REORDERABLE DURING A HOLD ─────────────────────────────────────
-  // The registry can answer late, and say that this queue is a filtered view, which cannot be
-  // reordered. The drag ends then, and it must take its mark off the tile.
-  let sendRegistry = () => {}
-  const isRegistryWanted = new Promise<void>((resolve) => {
-    sendRegistry = resolve
-  })
-  let isFilteredView = true
+  // ── THE REGISTRY CHANGES THE QUEUE DURING A HOLD ────────────────────────────────────────
+  // The registry can answer late and end the drag: the queue is a filtered view, which cannot be
+  // reordered, or its tiles belong in the other lane. The mark must come off, and a tile that the
+  // page drew in the other lane must not stay in the first one as well.
+  let registryEdit: Record<string, unknown> | null = null
+  let isRegistryWanted: Promise<void> = Promise.resolve()
   await page.route(/\/api\/sets$/, async (route) => {
-    if (!isFilteredView) return route.continue()
+    if (!registryEdit) return route.continue()
     await isRegistryWanted
     const registry = (await (
       await fetch(`${BASE}/api/sets`)
@@ -280,45 +318,79 @@ try {
         ...registry,
         sets: registry.sets.map((set) =>
           set.id === ORDERED_QUEUE
-            ? { ...set, filtered_from: POOL_QUEUE }
+            ? { ...set, ...registryEdit }
             : set,
         ),
       }),
       contentType: "application/json",
     })
   })
-  await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {
-    waitUntil: "domcontentloaded",
-  })
-  await page.waitForSelector("#grid-priority li.tile", {
-    timeout: 30000,
-  })
-  await page.waitForTimeout(2500)
-  const unfiltered = await thumbBox()
-  if (!unfiltered)
-    throw new Error("no tile to press before the registry")
-  await pointer(
-    "pointerdown",
-    unfiltered[0],
-    unfiltered[1],
-    "#grid-priority li.tile .thumb",
-  )
-  await page.waitForTimeout(350)
-  const beforeRegistry = await state()
-  sendRegistry()
-  await page
-    .getByText("Set the order in")
-    .waitFor({ timeout: 15000 })
-  const afterRegistry = await state()
-  check(
-    "a drag that the queue ends takes its mark off the tile",
-    beforeRegistry.dragging === 1 &&
-      afterRegistry.dragging === 0 &&
-      !afterRegistry.gdrag,
-    `dragging ${beforeRegistry.dragging} -> ${afterRegistry.dragging}, gdrag=${afterRegistry.gdrag}`,
-  )
-  await pointer("pointerup", unfiltered[0], unfiltered[1])
-  isFilteredView = false
+  const tileKeys = async () =>
+    JSON.parse(
+      String(
+        await page.evaluate(
+          `JSON.stringify([...document.querySelectorAll("#grid-priority li.tile, #grid-pool li.tile")].map((tile) => tile.dataset.key))`,
+        ),
+      ),
+    ) as string[]
+  for (const { edit, name, sign } of [
+    {
+      edit: { filtered_from: POOL_QUEUE },
+      name: "becomes a filtered view",
+      sign: "text=Set the order in",
+    },
+    {
+      edit: { add_as: "random" },
+      name: "changes its lane",
+      sign: "#grid-pool li.tile",
+    },
+  ]) {
+    let sendRegistry = () => {}
+    isRegistryWanted = new Promise<void>((resolve) => {
+      sendRegistry = resolve
+    })
+    registryEdit = edit
+    await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {
+      waitUntil: "domcontentloaded",
+    })
+    await page.waitForSelector("#grid-priority li.tile", {
+      timeout: 30000,
+    })
+    await page.waitForTimeout(2500)
+    const at = await thumbBox()
+    if (!at)
+      throw new Error(
+        "no tile to press before the registry",
+      )
+    const keysBefore = (await tileKeys()).sort()
+    await pointer(
+      "pointerdown",
+      at[0],
+      at[1],
+      "#grid-priority li.tile .thumb",
+    )
+    await page.waitForTimeout(350)
+    const held = await state()
+    sendRegistry()
+    await page.waitForSelector(sign, { timeout: 15000 })
+    await page.waitForTimeout(200)
+    const after = await state()
+    const keysAfter = (await tileKeys()).sort()
+    check(
+      `a held tile loses its mark when the queue ${name}`,
+      held.dragging === 1 &&
+        after.dragging === 0 &&
+        !after.gdrag,
+      `dragging ${held.dragging} -> ${after.dragging}, gdrag=${after.gdrag}`,
+    )
+    check(
+      `and every tile is on the page once when the queue ${name}`,
+      keysBefore.join() === keysAfter.join(),
+      `${keysBefore.length} tiles before, ${keysAfter.length} after`,
+    )
+    await pointer("pointerup", at[0], at[1])
+  }
+  registryEdit = null
 
   // ── 2 + 3: a touch hold is the DRAG, never the later context menu ───────────────────────
   await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {
@@ -378,6 +450,9 @@ try {
     `menu=${released.menu} sheet=${released.sheet} writes=${writes.length}`,
   )
 
+  // The page is still reading the queue after its load, and that answer would land on top of the
+  // move below.
+  await waitForReads()
   // The menu remains available to a mouse right-click. Open it before the lane-row checks.
   await page.mouse.move(grab[0], grab[1])
   await page.mouse.down({ button: "right" })
@@ -411,28 +486,30 @@ try {
   )
 
   writes.length = 0
+  // The write is held back, so that "at once" cannot mean "after the answer".
+  let sendWrites = () => {}
+  writeGate = new Promise<void>((resolve) => {
+    sendWrites = resolve
+  })
+  const clickedAt = Date.now()
   await page
     .locator("#tilemenu button", {
       hasText: "Move to the Random pool",
     })
     .click()
-  // The tile moves at once. Then the page reads the queue again, and it can get an older answer
-  // first, with the tile back in its old lane, and the new one a moment later. So the check waits
-  // for the reload to end ("Ready"), however long that takes on this machine.
-  await page
-    .waitForFunction(
-      (key) =>
-        document.querySelector("#status")?.textContent ===
-          "Ready" &&
-        [
-          ...document.querySelectorAll<HTMLElement>(
-            "#grid-pool li.tile",
-          ),
-        ].some((tile) => tile.dataset.key === key),
-      demotedKey,
-      { timeout: 20000 },
+  const isInPool = async () =>
+    Boolean(
+      await page.evaluate(
+        `[...document.querySelectorAll("#grid-pool li.tile")].some((tile) => tile.dataset.key === ${JSON.stringify(demotedKey)})`,
+      ),
     )
-    .catch(() => undefined)
+  await page.waitForTimeout(300)
+  const hasMovedAtOnce = await isInPool()
+  sendWrites()
+  // Then the page reads the queue again. It can get an older answer first, with the tile back in
+  // its old lane, and the new one some seconds later. So the check below waits until those reads
+  // are over, however long they take on this machine.
+  await waitForReads(clickedAt)
 
   const placementWrite = writes.find((write) =>
     write.url.includes("/placement"),
@@ -458,14 +535,14 @@ try {
     "a scan landing between the two would read a half-written file",
   )
 
-  const hasLandedInPool = Boolean(
-    await page.evaluate(
-      `!!document.querySelector('#grid-pool li.tile[data-key=${JSON.stringify(demotedKey)}]')`,
-    ),
+  check(
+    "the tile is in the pool at once, before any answer",
+    hasMovedAtOnce,
+    "it waited for the server",
   )
   check(
     "and the tile is in the pool on screen",
-    hasLandedInPool,
+    await isInPool(),
     "it stayed put",
   )
 
