@@ -18,6 +18,8 @@ What happens to an older answer depends on who asked:
   It cannot only drop the answer, because the page would keep its first outline without posters.
 - **The live refresh** (`refreshOne()`) leaves it to the two-second retry, and forgets the ETag.
   With the tag kept, the retry gets `304` for an answer that the page never showed.
+  A forced refresh that had to wait, failed, or was dropped stays owed (`isFullReadOwed`), and the
+  retry asks for everything.
 - **The background pass** (`revalidate()`) and **the quick repaint after an undo**
   (`refreshHistorySnapshot()`) drop it. A full read follows each of them.
 

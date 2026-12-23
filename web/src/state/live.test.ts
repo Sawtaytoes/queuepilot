@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "vitest"
 
 import { api, forgetTag } from "../lib/api"
 import type { QueuesResponse } from "../lib/types"
-import { liveRefresh } from "./live"
+import { busy } from "./busy"
+import { liveRefresh, refreshData } from "./live"
 import {
   getState,
   refreshHistorySnapshot,
@@ -22,6 +23,7 @@ globalThis.document = {
 const realFetch = globalThis.fetch
 
 afterEach(() => {
+  busy.openModals = 0
   globalThis.fetch = realFetch
   forgetTag("/api/queues")
   forgetTag("/api/sets")
@@ -132,6 +134,55 @@ test("a forced refresh that had to wait still gets the full answer", async () =>
 
   expect(tagsSent).toEqual([null, null])
   expect(labelOnScreen()).toBe("other device")
+})
+
+test("a forced refresh that waited for the person is not answered by an older read", async () => {
+  const { hold, tagsSent } = fakeServer()
+  const deliver = hold("/api/queues")
+  const olderRefresh = liveRefresh()
+
+  busy.openModals = 1
+  await liveRefresh({ isForced: true })
+  busy.openModals = 0
+  // The older read ends with the tag that the server still has.
+  deliver()
+  await olderRefresh
+  await liveRefresh()
+
+  expect(tagsSent).toEqual([null, null])
+})
+
+test("the refresh after a failed save gets the full answer once its dialog closes", async () => {
+  const { tagsSent } = fakeServer()
+  await liveRefresh()
+  setState({ data: payload("a change that failed") })
+
+  busy.openModals = 1
+  refreshData()
+  expect(tagsSent).toEqual([null])
+
+  busy.openModals = 0
+  await liveRefresh()
+
+  expect(tagsSent).toEqual([null, null])
+  expect(labelOnScreen()).toBe("other device")
+})
+
+test("a forced refresh that failed is tried again in full", async () => {
+  const { tagsSent } = fakeServer()
+  await liveRefresh()
+  const answer = globalThis.fetch
+  globalThis.fetch = () =>
+    Promise.reject(new Error("no network"))
+  await liveRefresh({ isForced: true })
+  globalThis.fetch = answer
+
+  await liveRefresh()
+  expect(tagsSent).toEqual([null, null])
+
+  // And only once: what follows asks with the tag again.
+  await liveRefresh()
+  expect(tagsSent).toEqual([null, null, "same"])
 })
 
 test("the repaint after an undo does not put back a later move", async () => {

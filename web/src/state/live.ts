@@ -31,14 +31,19 @@ import {
 
 let isLivePending = false
 
+/**
+ * A forced refresh is still to come: it had to wait, or its answer was lost. The retry timer knows
+ * only that something is pending, so without this it asks with the last tag, and the server says
+ * "nothing changed" about a page that shows something else.
+ */
+let isFullReadOwed = false
+
 /** Background refresh — MUST go through the same guard as the SSE live updates. */
 export function refreshData() {
-  isLivePending = true
-
   // A click / explicit refresh has to re-read Kavita. The ETag only covers YAML
   // + cache generation, so a conditional GET would 304 and leave "Ch 35" sitting
   // after you marked it read in Kavita.
-  if (!uiBusy()) void liveRefresh({ isForced: true })
+  void liveRefresh({ isForced: true })
 }
 
 /**
@@ -105,22 +110,20 @@ export async function liveRefresh({
 }: {
   isForced?: boolean
 } = {}) {
+  if (isForced) isFullReadOwed = true
+
   // An answer asked for while this page writes cannot be used, so do not ask for it. The retry
   // timer comes back when the write has ended.
   if (uiBusy() || isWriting()) {
     isLivePending = true
 
-    // The retry asks with the last tag. A forced refresh is one that may not be told "nothing
-    // changed", so it leaves no tag for the retry to send.
-    if (isForced) {
-      forgetTag("/api/sets")
-      forgetTag("/api/queues")
-    }
-
     return
   }
 
+  const isFullRead = isFullReadOwed
+
   isLivePending = false
+  isFullReadOwed = false
 
   // `force` is the other half of the conditional-GET story: Kavita has no webhook, so
   // marking a chapter read there never bumps the ETag. Tab-focus and an explicit refresh
@@ -131,7 +134,7 @@ export async function liveRefresh({
     refreshOne<SetsResponse>(
       "/api/sets",
       () =>
-        isForced
+        isFullRead
           ? api<SetsResponse>("GET", "/api/sets")
           : apiConditional<SetsResponse>("/api/sets"),
       (reg) => setState({ reg }),
@@ -139,7 +142,7 @@ export async function liveRefresh({
     refreshOne<QueuesResponse>(
       "/api/queues",
       () =>
-        isForced
+        isFullRead
           ? api<QueuesResponse>("GET", "/api/queues")
           : apiConditional<QueuesResponse>("/api/queues"),
       (data) => setState({ data }),
@@ -150,6 +153,11 @@ export async function liveRefresh({
   ])
 
   if (!committed[2]) isLivePending = true
+
+  // A full read always commits, unless it failed or was dropped.
+  if (isFullRead && !(committed[0] && committed[1]))
+    isFullReadOwed = true
+
   if (committed.some(Boolean)) void refreshHistoryButtons()
 }
 
