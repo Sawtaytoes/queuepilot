@@ -39,6 +39,7 @@ process.env.STORE_BACKEND = "yaml"
 
 const queues = await import("./queues.js")
 const sets = await import("./sets.js")
+const history = await import("./history.js")
 
 const realRename = fs.rename.bind(fs)
 
@@ -163,5 +164,20 @@ describe("a read while the file is being written", () => {
     await reading
 
     expect(await order()).toEqual(["rk:222", "rk:111"])
+  })
+
+  test("an undo is seen at once, and not the order it took back", async () => {
+    vi.spyOn(fs, "rename").mockImplementation(
+      async (from, to) => {
+        await fs.utimes(from, ONE_STEP, ONE_STEP)
+        await realRename(from, to)
+      },
+    )
+    await history.snapshot()
+    await queues.reorder("bob", ["rk:222", "rk:111"])
+    expect(await order()).toEqual(["rk:222", "rk:111"])
+
+    await history.undo()
+    expect(await order()).toEqual(["rk:111", "rk:222"])
   })
 })

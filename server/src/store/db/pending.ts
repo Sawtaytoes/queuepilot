@@ -110,8 +110,10 @@ export async function write(
   if (STORE_YAML_MIRROR) {
     // Through `mirrorWrite`, which stops a read from taking our own write, or the old file before
     // it lands, for somebody else's hand-edit.
-    await mirrorWrite("pending", () =>
-      yamlPending.write(next),
+    await mirrorWrite(
+      "pending",
+      yamlPending.toText(next),
+      yamlPending.writeText,
     )
   }
 }

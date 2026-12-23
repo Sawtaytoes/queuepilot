@@ -7,8 +7,8 @@
 //     also serves the web UI, so losing the whole app to a bad group file is the worse
 //     failure. Kept, because the reason has not changed.
 //   * There is no advisory lock, because no second process ever wrote this file. `withLock` is
-//     not on `GroupsStore` at all — the mutations in `groups.ts` are already serialized by the
-//     single writer they go through.
+//     not on `GroupsStore` at all. Two writes at the same time are possible, and `mirrorWrite` puts
+//     their files in the order of their rows.
 //
 // `groups.id` is a WIRE ID and a URL: `/g/<id>` is bookmarked and shared. Verbatim, like the
 // set ids.
@@ -120,9 +120,6 @@ export async function seed(
   console.log(
     `[groups] seeded the store with ${groups.length} group(s) from the registry`,
   )
-  // The mirror is what keeps `groups.yaml` present for the rollback release; the seed header
-  // is the YAML store's and only reaches the file through its own seeder.
-  if (STORE_YAML_MIRROR) await yamlGroups.seed(groups)
   return true
 }
 
@@ -184,8 +181,10 @@ export async function writeDoc(
   if (STORE_YAML_MIRROR) {
     // Through `mirrorWrite`, which stops a read from taking our own write, or the old file before
     // it lands, for somebody else's hand-edit.
-    await mirrorWrite("groups", () =>
-      yamlGroups.writeDoc(doc),
+    await mirrorWrite(
+      "groups",
+      yamlGroups.toText(doc),
+      yamlGroups.writeText,
     )
   }
 }

@@ -204,19 +204,30 @@ function setsSeq(doc: Document): YAMLSeq {
 // across one.
 let _writeSteps = 0
 
-async function writeDoc(doc: Document): Promise<void> {
-  // registryCache() remembers its answer under the file's time and size, and two quick writes can share
-  // both. So the memo is cleared here as well, and AGAIN when the file has landed: a read in between
-  // still sees the old file.
+// registryCache() remembers its answer under the file's time and size, and two quick writes can share both.
+// So the memo is cleared when a write begins, and AGAIN when the file has landed: a read in between
+// still sees the old file.
+async function forgetAround(
+  write: () => Promise<void>,
+): Promise<void> {
   _writeSteps += 1
   _regCache = null
   try {
-    await store.sets.writeDoc(doc)
+    await write()
   } finally {
     _writeSteps += 1
     _regCache = null
   }
 }
+
+const writeDoc = (doc: Document): Promise<void> =>
+  forgetAround(() => store.sets.writeDoc(doc))
+
+/** Put a whole snapshot back, for `history.ts`. */
+export const restoreRawSnapshot = (
+  text: string,
+): Promise<void> =>
+  forgetAround(() => store.sets.writeRawSnapshot(text))
 
 const toInts = (values: unknown): number[] =>
   Array.isArray(values)

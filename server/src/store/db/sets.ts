@@ -147,7 +147,11 @@ export async function writeDoc(
   if (STORE_YAML_MIRROR) {
     // Through `mirrorWrite`, which stops a read from taking our own write, or the old file before
     // it lands, for somebody else's hand-edit.
-    await mirrorWrite("sets", () => yamlSets.writeDoc(doc))
+    await mirrorWrite(
+      "sets",
+      doc.toString(YAML_OUT),
+      yamlSets.writeRawSnapshot,
+    )
   }
 }
 

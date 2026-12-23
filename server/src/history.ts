@@ -6,8 +6,9 @@
 // queues.yaml) so a container restart keeps history; a persist failure only logs — the
 // YAML files themselves are the durable state.
 //
-// Both stores are reached THROUGH the seam — `store.<x>.readRawSnapshot()` /
-// `writeRawSnapshot()`, never a path and never `fs`. This module is an undo mirror OF the
+// Both stores are reached THROUGH the seam — `store.<x>.readRawSnapshot()` and
+// `restoreRawSnapshot()`, which also clears what `queues.ts` and `sets.ts` remember. Never a path
+// and never `fs`. This module is an undo mirror OF the
 // store, not a second writer beside it, and before WP-1 it was the second writer.
 // ⚠️ Raw text is what makes a byte-for-byte restore possible and it is exactly what a SQLite
 // book of record will not have. See the warning on `LockedDocumentStore.readRawSnapshot` in
@@ -18,6 +19,8 @@
 import { promises as fs } from "node:fs"
 import { HISTORY_PATH } from "./config.js"
 import { errMessage } from "./errors.js"
+import { restoreRawSnapshot as restoreQueues } from "./queues.js"
+import { restoreRawSnapshot as restoreSets } from "./sets.js"
 import { store } from "./store/index.js"
 import { migrateText } from "./tools/entryObjects.js"
 
@@ -150,11 +153,8 @@ async function reshapeQueues(
 async function writeBoth(snap: Snapshot) {
   // `sets.yaml` holds no entries, so only the queues half is reshaped.
   if (snap.q != null)
-    await store.queues.writeRawSnapshot(
-      await reshapeQueues(snap.q),
-    )
-  if (snap.s != null)
-    await store.sets.writeRawSnapshot(snap.s)
+    await restoreQueues(await reshapeQueues(snap.q))
+  if (snap.s != null) await restoreSets(snap.s)
 }
 
 // Call BEFORE a mutation. Clears the redo stack (a new edit forks history).

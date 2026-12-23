@@ -32,10 +32,11 @@
 // `mirrorWrite()` is what keeps our own writes out of this. The rows are committed first and the
 // file lands later, so in between that file holds the OLD content (or, for `pending.yaml`, half of
 // the new). While a write is under way its file is therefore not looked at, and when it has landed
-// its fingerprint is recorded — its own, and no other file's, because another one can have a
-// hand-edit in it that nobody has read yet.
+// the fingerprint of the text WE WROTE is recorded. Not of the file, which somebody can have edited
+// in the meantime, and not of the other three, which can have a hand-edit in them as well. Two
+// writes to one file take turns, in the order of their commits, so the file ends as the rows do.
 //
-// ⚠️ IF THE MIRROR WRITE FAILS the fingerprint is NOT updated and `writeDoc` throws. If the failed
+// ⚠️ IF THE MIRROR WRITE FAILS the fingerprint is NOT updated and the store's write throws. If the failed
 // write changed the file, the next read imports what is there. If it did not, the rows are ahead of
 // the file until the next write to that store.
 //
@@ -123,12 +124,13 @@ function stampOf(source: Source): string {
   }
 }
 
+const sha256 = (content: string | Buffer): string =>
+  createHash("sha256").update(content).digest("hex")
+
 /** sha256 of one file's bytes, or `absent`. */
 function fingerprintOf(source: Source): string {
   try {
-    return createHash("sha256")
-      .update(readFileSync(pathFor(source)))
-      .digest("hex")
+    return sha256(readFileSync(pathFor(source)))
   } catch {
     return "absent"
   }
@@ -165,8 +167,10 @@ function recordFingerprints(
   )
 }
 
-/** How many mirror writes to each file are under way. */
+/** How many mirror writes to each file are under way or waiting for their turn. */
 const mirrorWrites = new Map<Source, number>()
+/** The last of them, per file. */
+const mirrorTails = new Map<Source, Promise<void>>()
 
 const isBeingWritten = (source: Source): boolean =>
   (mirrorWrites.get(source) ?? 0) > 0
@@ -543,38 +547,48 @@ export function ensureImported(): void {
 
 /**
  * Write one store's file from its rows. EVERY mirror write goes through here, and starts in the
- * same step as the commit, with no `await` between them.
+ * same step as the commit, with no `await` between them, so the turns below are in commit order.
  *
- * Until `write` has ended the file is not imported. After it has succeeded, the file holds what the
- * rows hold, so that is recorded, rather than letting the next read discover a "change" we made
- * ourselves. Nothing is recorded when it threw — see the ⚠️ in the header.
+ * Until the write has ended the file is not imported. After it has succeeded, `text` is recorded as
+ * what the rows agree with, so the next read finds the file moved and its content known. Nothing is
+ * recorded when it threw — see the ⚠️ in the header.
  */
 export async function mirrorWrite(
   source: Source,
-  write: () => Promise<void>,
+  text: string,
+  writeText: (text: string) => Promise<void>,
 ): Promise<void> {
+  const previous =
+    mirrorTails.get(source) ?? Promise.resolve()
+  const turn = previous.then(() => writeText(text))
+  mirrorTails.set(
+    source,
+    turn.catch(() => undefined),
+  )
   mirrorWrites.set(
     source,
     (mirrorWrites.get(source) ?? 0) + 1,
   )
   try {
-    await write()
+    await turn
+    recordMirrorWrite(source, text)
   } finally {
     mirrorWrites.set(
       source,
       (mirrorWrites.get(source) ?? 1) - 1,
     )
   }
+}
 
-  // A second write to the same file is still under way, and it records the file when it ends.
-  if (isBeingWritten(source)) return
-
+function recordMirrorWrite(
+  source: Source,
+  text: string,
+): void {
   try {
     recordFingerprints(
       bookOfRecord(),
-      new Map([[source, fingerprintOf(source)]]),
+      new Map([[source, sha256(text)]]),
     )
-    lastStamps.set(source, stampOf(source))
   } catch (error) {
     console.log(
       `[store] could not record the mirror write: ${errMessage(error)}`,

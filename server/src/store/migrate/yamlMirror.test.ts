@@ -124,6 +124,13 @@ const saveTitle = async (value: string) =>
     ),
   )
 
+const savePending = (seenThrough: number) =>
+  store.pending.write({
+    dismissed: [],
+    libraries: null,
+    seen_through: seenThrough,
+  })
+
 beforeEach(() => {
   writeFileSync(pathOf("sets"), setsText("Old"))
   writeFileSync(pathOf("queues"), queuesText("Old"))
@@ -231,24 +238,100 @@ describe("a read while one store's file is still being written", () => {
   })
 })
 
+describe("two writes to the same file at the same time", () => {
+  /** Hold the first write that arrives, and let every later one through. */
+  const holdFirst = () => {
+    const released = signal()
+    vi.spyOn(fs, "writeFile").mockImplementationOnce(
+      async (file, text) => {
+        await released.fired
+        await realWriteFile(file, text)
+      },
+    )
+    return released
+  }
+  const seenInFile = () =>
+    /seen_through: (\d+)/.exec(
+      readFileSync(pathOf("pending"), "utf8"),
+    )?.[1]
+
+  test("the file ends with the newer one, also when the older one is slow", async () => {
+    const first = holdFirst()
+    const saving = [savePending(6), savePending(7)]
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+    first.fire()
+    await Promise.all(saving)
+
+    expect(seenInFile()).toBe("7")
+    expect((await store.pending.read()).seen_through).toBe(
+      7,
+    )
+  })
+
+  test("the older one does not come back when the newer one fails", async () => {
+    const failure = signal()
+    vi.spyOn(fs, "writeFile")
+      .mockImplementationOnce(realWriteFile)
+      .mockImplementationOnce(async () => {
+        await failure.fired
+        throw new Error("the disk is full")
+      })
+    const older = savePending(6)
+    const newer = savePending(7)
+    await older
+    failure.fire()
+    await expect(newer).rejects.toThrow("the disk is full")
+
+    expect(seenInFile()).toBe("6")
+    expect((await store.pending.read()).seen_through).toBe(
+      7,
+    )
+  })
+})
+
 describe("a hand edit", () => {
   test("is still imported after our own writes, with a copy of the files", async () => {
     await saveTitle("New")
     await saveLabel("New")
-    const before = copies()
 
     writeFileSync(pathOf("queues"), queuesText("By hand"))
     expect(title()).toBe("By hand")
     expect(label()).toBe("New")
-    expect(copies()).toBe(before + 1)
+    expect(
+      readdirSync(join(dir, "store-imports")).some((copy) =>
+        readFileSync(
+          join(dir, "store-imports", copy, "queues.yaml"),
+          "utf8",
+        ).includes("By hand"),
+      ),
+    ).toBe(true)
   })
 
   test("is imported when it came between two of our writes to other files", async () => {
-    await saveLabel("New")
+    // `pending.write` reads nothing first, so nobody has seen the edit when it records its file.
+    await savePending(6)
     writeFileSync(pathOf("queues"), queuesText("By hand"))
-    await saveLabel("Newer")
+    await savePending(7)
     expect(title()).toBe("By hand")
-    expect(label()).toBe("Newer")
+    expect((await store.pending.read()).seen_through).toBe(
+      7,
+    )
+  })
+
+  test("is imported when it came right after our own write landed", async () => {
+    vi.spyOn(fs, "rename").mockImplementationOnce(
+      async (from, to) => {
+        await realRename(from, to)
+        writeFileSync(
+          pathOf("queues"),
+          queuesText("By hand"),
+        )
+      },
+    )
+    await saveTitle("New")
+    expect(title()).toBe("By hand")
   })
 
   test("is imported after a write that failed, and the failed write is reported", async () => {

@@ -232,8 +232,10 @@ export async function writeDoc(
   if (STORE_YAML_MIRROR) {
     // Through `mirrorWrite`, which stops a read from taking our own write, or the old file before
     // it lands, for somebody else's hand-edit.
-    await mirrorWrite("queues", () =>
-      yamlQueues.writeDoc(doc),
+    await mirrorWrite(
+      "queues",
+      doc.toString(YAML_OUT),
+      yamlQueues.writeRawSnapshot,
     )
   }
 }
