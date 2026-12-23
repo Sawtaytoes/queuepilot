@@ -18,6 +18,8 @@ const realFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = realFetch
+  vi.useRealTimers()
+  forgetTag("/api/queues")
 })
 
 const ok = (body: unknown = {}) => ({
@@ -105,7 +107,12 @@ test("a write that hangs does not hold the page for good", async () => {
   answers[1]?.("the page")
 
   expect(await read).toBe("the page")
-  vi.useRealTimers()
+
+  // The write lands after all. An answer asked for before that does not know it.
+  const late = markRead()
+  answers[0]?.()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(late.isOutdated()).toBe(true)
 })
 
 test("an answer that breaks in the middle leaves no tag", async () => {

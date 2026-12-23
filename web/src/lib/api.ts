@@ -77,8 +77,15 @@ export async function api<T = unknown>(
       resolve()
     }
     const timer = setTimeout(end, LONGEST_WRITE_MS)
+    // An answer after all, when nobody waited for it any more. The file moved now, and not when
+    // the write began, so it counts once again.
+    const onAnswer = () => {
+      if (!openWrites.has(ended)) writes += 1
+
+      end()
+    }
     openWrites.add(ended)
-    void call.then(end, end)
+    void call.then(onAnswer, onAnswer)
   }
 
   return call

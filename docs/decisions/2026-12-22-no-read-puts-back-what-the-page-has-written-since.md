@@ -22,7 +22,7 @@ What happens to an older answer depends on who asked:
   (`refreshHistorySnapshot()`) drop it. A full read follows each of them.
 
 While a write has no answer yet, the page load and the live refresh do not ask, because they could
-not use the answer. They wait at most 30 seconds for one write.
+not use the answer. They wait at most 30 seconds for one write. One that lands later counts again.
 
 A command that changes no queue (play, control, a random pick, the TV PIN) does not count as a write.
 Every other write counts, also one that changes only people or the Pending list. A list of the

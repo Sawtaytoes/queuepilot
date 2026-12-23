@@ -110,6 +110,13 @@ export async function liveRefresh({
   if (uiBusy() || isWriting()) {
     isLivePending = true
 
+    // The retry asks with the last tag. A forced refresh is one that may not be told "nothing
+    // changed", so it leaves no tag for the retry to send.
+    if (isForced) {
+      forgetTag("/api/sets")
+      forgetTag("/api/queues")
+    }
+
     return
   }
 

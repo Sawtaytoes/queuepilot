@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vitest"
 
-import { api } from "../lib/api"
+import { api, forgetTag } from "../lib/api"
 import type { QueuesResponse } from "../lib/types"
 import { liveRefresh } from "./live"
 import {
@@ -23,6 +23,8 @@ const realFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = realFetch
+  forgetTag("/api/queues")
+  forgetTag("/api/sets")
   setState({ data: null, reg: null })
 })
 
@@ -111,7 +113,25 @@ test("nothing is asked for while a write is open", async () => {
   deliver()
   await write
   await liveRefresh()
-  expect(tagsSent).toHaveLength(1)
+  expect(tagsSent).toEqual([null])
+})
+
+test("a forced refresh that had to wait still gets the full answer", async () => {
+  const { hold, tagsSent } = fakeServer()
+  await liveRefresh()
+  // A move that the server refused, so its tag stays the same and only a full answer puts the
+  // tile back.
+  setState({ data: payload("a move that failed") })
+
+  const deliver = hold("/api/people/ada")
+  const write = api("PATCH", "/api/people/ada", {})
+  await liveRefresh({ isForced: true })
+  deliver()
+  await write
+  await liveRefresh()
+
+  expect(tagsSent).toEqual([null, null])
+  expect(labelOnScreen()).toBe("other device")
 })
 
 test("the repaint after an undo does not put back a later move", async () => {
