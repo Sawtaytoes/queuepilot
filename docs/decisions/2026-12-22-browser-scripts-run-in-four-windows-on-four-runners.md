@@ -37,3 +37,14 @@ modal had been tested on a phone or in an ultrawide window.
   another window could merge and deploy.
 - **The result job runs with `always()`.** A job is skipped when one that it needs failed, and
   GitHub accepts a skipped required check.
+
+## Evidence
+
+- One job before (`main` run 51167540148): 21 min 30 s for the run, about 6 min of it in these
+  scripts.
+- Split (pull request run 51202685995): 13 min 6 s for the run. `gates` took 12 min 21 s, and each
+  window took between 6 min 28 s and 6 min 43 s.
+- The runners do more work in total, about 39 minutes where it was 21, and nobody waits for it.
+- The first pass over the four windows found two faults that one size had hidden: the open search
+  results lay over the filters in the `tall` window, and a dragged tile lost its mark when the queue
+  list arrived.

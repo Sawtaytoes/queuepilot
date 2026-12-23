@@ -189,6 +189,28 @@ export function useGridDrag(
       busy.gridPress = false
     }
 
+    /**
+     * End a press that will not drop: put the tile back where React last rendered it, and take
+     * the mark off. React does not manage the mark, so it would stay on the tile for good: the
+     * tile would look lifted, and every later drag would skip it.
+     */
+    const abandonPress = () => {
+      if (press?.isDragging) {
+        const { card, nextSibling, parent } = press
+
+        delete card.dataset.dragging
+        parent?.insertBefore(
+          card,
+          // The list may have been drawn again under the drag, without this neighbor.
+          nextSibling?.parentNode === parent
+            ? nextSibling
+            : null,
+        )
+      }
+
+      endPress()
+    }
+
     function onMove(event: PointerEvent) {
       if (!press) return
 
@@ -732,20 +754,9 @@ export function useGridDrag(
         return
       }
 
-      if (press) {
-        // Put the node back where React last rendered it before dropping the press, the
-        // same restore `onUp` does. With the pick-up deferred a still finger is never
-        // dragging by now, so this is a belt-and-braces branch, not the common path.
-        if (press.isDragging) {
-          delete press.card.dataset.dragging
-          press.parent?.insertBefore(
-            press.card,
-            press.nextSibling,
-          )
-        }
-
-        endPress()
-      }
+      // With the pick-up deferred a still finger is never dragging by now, so putting the
+      // tile back is a belt-and-braces branch here, not the common path.
+      if (press) abandonPress()
 
       if ((event.target as HTMLElement).closest(".thumb"))
         event.preventDefault()
@@ -769,7 +780,9 @@ export function useGridDrag(
         true,
       )
       grid.removeEventListener("contextmenu", onContextMenu)
-      endPress()
+      // Not only an unmount: this effect runs again when the registry changes the queue's lane
+      // or makes it a filtered one, and that can happen under a live drag.
+      abandonPress()
     }
   }, [currentSet, gridRef, isReorderable, setLane])
 }

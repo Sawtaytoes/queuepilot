@@ -32,7 +32,7 @@ The claim of each of these does not depend on the window, so it must hold in all
 | `board-game-play-test` | The shelf is one column on the phone and a grid elsewhere |
 | `calendar-view-test` | |
 | `collection-reorder-test` | |
-| `drag-stability-test` | The limit is per slot passed: one column passes more slots in the same 50 steps |
+| `drag-stability-test` | The limit follows how far the tile was carried: in the phone's one column it reaches the bottom edge, and the page scrolls more slots past it |
 | `history-profiles-ui-test` | |
 | `lane-drag-test` | A lane below the window is reached by holding the tile at the edge. The last section has a fixed size; see below |
 | `pending-dismiss-test` | |
@@ -45,7 +45,7 @@ The claim of each of these does not depend on the window, so it must hold in all
 | `pool-editor-keeps-blocked-test` | |
 | `routing-test` | |
 | `section-ui-test` | |
-| `shared-plex-search-ui-test` | On the phone, the open results cover the filters, so the script closes them first |
+| `shared-plex-search-ui-test` | On the phone, the results open right under the box and over the filters, to stay above the keyboard, so the script closes them first. Elsewhere they must open below the filters |
 | `shelf-remove-test` | The ✕ always shows for a finger, and Undo is in the actions menu |
 | `tile-lane-test` | |
 | `tile-menu-test` | Has touch in every window, because a touch hold is what it tests |
@@ -63,18 +63,18 @@ The smoke suite (`e2e/smoke/`) opens every route in all four windows by itself. 
 | `narrow-scroll-test` | 390 and 320 wide | It is about phones narrower than `narrow`: 320 is the smallest screen the app supports |
 | `lane-drag-test`, touch section | 390x640 | The page must scroll under a held tile, so the list must be taller than the window |
 | `native-now-playing-test` | Changes size itself | It resizes one open page through all four windows, because the bar has to survive a resize |
+| `vrt-capture` | Its own list | It takes the pictures for the `vrt` job, which compares them with the approved ones |
 | `reader-handoff-test` | Opens all four itself | The page has no app behind it, so one run opens each window |
 
 ## Not in CI
 
-These need a real Plex server, so CI skips them. They are not a gate, and a green CI run says
-nothing about them.
+CI does not run these, so a green CI run says nothing about them.
 
 | Script | Window | Why |
 | --- | --- | --- |
 | `kbd-undo-test`, `ui-test`, `homedrag-test`, `channels-test`, `sse-test` | `E2E_WINDOW` | CI runs them only when the `PLEX_TOKEN` secret is set, and it is not set. `kbd-undo-test` and `sse-test` pass in all four. The other three also fail on the version of `main` before the windows came in: they look for controls that the page no longer has |
 | `verify-members`, `verify-pr4-cutover`, `verify-preview-dedupe`, `verify-profile-bindings`, `verify-shorts-pool`, `verify-start-modal`, `verify-ui`, `live-smoke` | Their own fixed sizes | Each one checked a single pull request by hand against one real library. They run only by hand |
-| `shot-*`, `shots`, `vrt-capture`, `borrowed-class-audit` | Their own sizes | They take pictures or list classes, and they claim nothing |
+| `shot-*`, `shots`, `borrowed-class-audit` | Their own sizes | They take pictures or list classes, and they claim nothing |
 
 ## A new script
 

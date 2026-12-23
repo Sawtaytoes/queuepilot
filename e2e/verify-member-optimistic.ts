@@ -27,7 +27,7 @@ import {
   killServer,
   spawnServer,
 } from "./stubs/server-process.mjs"
-import { testWindow } from "./testWindow.js"
+import { clickUndo, testWindow } from "./testWindow.js"
 
 const PORT = parseInt(
   process.env.WEB_PORT_MEMBERS || "18785",
@@ -803,15 +803,7 @@ try {
     "the members are read after the save",
     () => membersReads > readsBefore,
   )
-  // Pressed in the page, not with the mouse: the undo must follow the save at once, and on the
-  // phone the button is behind the actions menu.
-  await page.waitForSelector("#undo:not([disabled])", {
-    state: "attached",
-    timeout: 15000,
-  })
-  await page.evaluate(() =>
-    document.querySelector<HTMLElement>("#undo")?.click(),
-  )
+  await clickUndo(page)
   await waitUntil("the undo is answered", () => isUndone)
   await waitForQuiet()
   ok(

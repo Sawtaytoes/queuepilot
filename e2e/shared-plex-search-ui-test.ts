@@ -159,8 +159,9 @@ try {
     await page.goto(`${base}/q/bob`, {
       waitUntil: "domcontentloaded",
     })
-    // On the phone the filters sit under the search box, so the open results list covers them.
-    // It closes when the box loses the focus, which is what a person's tap elsewhere does.
+    // On the phone the list opens right under the search box, above the keyboard, so it covers
+    // the filters (`.add > .results` in app.css). It closes when the box loses the focus, which
+    // is what a person's tap elsewhere does.
     const closeResults = async () => {
       if (!testWindow.isNarrow) return
       await page
@@ -177,6 +178,26 @@ try {
     await page
       .locator('[data-testid="searchtype"]')
       .waitFor({ state: "visible" })
+    if (!testWindow.isNarrow) {
+      const covered = await page.evaluate(() => {
+        const list = document.querySelector("#results")
+        const listTop =
+          list?.getBoundingClientRect().top ?? 0
+        return [
+          ...document.querySelectorAll(".add > .addpos"),
+        ]
+          .filter(
+            (filter) =>
+              filter.getBoundingClientRect().bottom >
+              listTop,
+          )
+          .map((filter) => filter.textContent)
+      })
+      if (covered.length)
+        throw new Error(
+          `The open results cover filters: ${covered.join(", ")}`,
+        )
+    }
     if (mode === "after") {
       await closeResults()
       await page

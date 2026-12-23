@@ -153,16 +153,11 @@ check(
   `${reversals} direction reversals across ${Math.max(0, path.length - 2)} steps — path ${path.join(" ")}`,
 )
 
-// How many slots the same 50 steps pass depends on the window: a handful across two rows of a
-// wide grid, and one per card down the phone's single column. So the limit is per slot passed.
-// Many more re-inserts than slots means it is thrashing even if it ends up monotonic.
-const slotsPassed = path
-  .slice(1)
-  .reduce(
-    (sum, slot, index) =>
-      sum + Math.abs(slot - defined(path[index])),
-    0,
-  )
+// How far the same 50 steps carry the tile depends on the window: a few slots in a wide grid,
+// and one per card in the phone's single column, where the tile reaches the bottom edge and the
+// page scrolls under it. So the limit follows the distance between the first and the last slot
+// it reached. NOT the sum of the hops: a tile that flips back and forth would raise its own limit.
+const slotsPassed = Math.max(...path) - Math.min(...path)
 const slotLimit = Math.max(8, slotsPassed + 1)
 check(
   "re-inserts stay proportional to the distance travelled",

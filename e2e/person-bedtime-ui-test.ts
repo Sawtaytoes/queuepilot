@@ -212,8 +212,17 @@ try {
   console.log("PASS No bedtime clears it")
 
   // ── 5. it fits the window ────────────────────────────────────────────────────────────── //
+  // With a bedtime again: that is the panel at its widest, with "No bedtime" as a third button.
+  await fetch(`${server.base}/api/people/ada`, {
+    body: JSON.stringify({ bedtime: "20:30" }),
+    headers: { "Content-Type": "application/json" },
+    method: "PATCH",
+  })
+  await openEditor(page)
   await page
-    .getByRole("button", { name: "Bedtime for Ada: none" })
+    .getByRole("button", {
+      name: "Bedtime 8:30 PM for Ada",
+    })
     .click()
   await page.waitForSelector(
     '[data-testid="bedtimepanel-ada"]',

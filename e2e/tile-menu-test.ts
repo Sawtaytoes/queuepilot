@@ -261,6 +261,65 @@ try {
   await pointer("pointerup", early[0], early[1])
   await page.waitForTimeout(500)
 
+  // ── THE QUEUE STOPS BEING REORDERABLE DURING A HOLD ─────────────────────────────────────
+  // The registry can answer late, and say that this queue is a filtered view, which cannot be
+  // reordered. The drag ends then, and it must take its mark off the tile.
+  let sendRegistry = () => {}
+  const isRegistryWanted = new Promise<void>((resolve) => {
+    sendRegistry = resolve
+  })
+  let isFilteredView = true
+  await page.route(/\/api\/sets$/, async (route) => {
+    if (!isFilteredView) return route.continue()
+    await isRegistryWanted
+    const registry = (await (
+      await fetch(`${BASE}/api/sets`)
+    ).json()) as { sets: Record<string, unknown>[] }
+    await route.fulfill({
+      body: JSON.stringify({
+        ...registry,
+        sets: registry.sets.map((set) =>
+          set.id === ORDERED_QUEUE
+            ? { ...set, filtered_from: POOL_QUEUE }
+            : set,
+        ),
+      }),
+      contentType: "application/json",
+    })
+  })
+  await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {
+    waitUntil: "domcontentloaded",
+  })
+  await page.waitForSelector("#grid-priority li.tile", {
+    timeout: 30000,
+  })
+  await page.waitForTimeout(2500)
+  const unfiltered = await thumbBox()
+  if (!unfiltered)
+    throw new Error("no tile to press before the registry")
+  await pointer(
+    "pointerdown",
+    unfiltered[0],
+    unfiltered[1],
+    "#grid-priority li.tile .thumb",
+  )
+  await page.waitForTimeout(350)
+  const beforeRegistry = await state()
+  sendRegistry()
+  await page
+    .getByText("Set the order in")
+    .waitFor({ timeout: 15000 })
+  const afterRegistry = await state()
+  check(
+    "a drag that the queue ends takes its mark off the tile",
+    beforeRegistry.dragging === 1 &&
+      afterRegistry.dragging === 0 &&
+      !afterRegistry.gdrag,
+    `dragging ${beforeRegistry.dragging} -> ${afterRegistry.dragging}, gdrag=${afterRegistry.gdrag}`,
+  )
+  await pointer("pointerup", unfiltered[0], unfiltered[1])
+  isFilteredView = false
+
   // ── 2 + 3: a touch hold is the DRAG, never the later context menu ───────────────────────
   await page.goto(`${BASE}/q/${ORDERED_QUEUE}`, {
     waitUntil: "domcontentloaded",
@@ -357,7 +416,23 @@ try {
       hasText: "Move to the Random pool",
     })
     .click()
-  await page.waitForTimeout(1200)
+  // The tile moves at once. Then the page reads the queue again, and it can get an older answer
+  // first, with the tile back in its old lane, and the new one a moment later. So the check waits
+  // for the reload to end ("Ready"), however long that takes on this machine.
+  await page
+    .waitForFunction(
+      (key) =>
+        document.querySelector("#status")?.textContent ===
+          "Ready" &&
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            "#grid-pool li.tile",
+          ),
+        ].some((tile) => tile.dataset.key === key),
+      demotedKey,
+      { timeout: 20000 },
+    )
+    .catch(() => undefined)
 
   const placementWrite = writes.find((write) =>
     write.url.includes("/placement"),

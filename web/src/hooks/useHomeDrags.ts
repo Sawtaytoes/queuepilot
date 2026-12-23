@@ -278,6 +278,26 @@ export function useHomeDrags(
       busy.homePress = false
     }
 
+    /** End a press that will not drop. The same as `abandonPress` in `useGridDrag`. */
+    const abandonHomePress = () => {
+      if (hpress?.isDragging) {
+        const { card, hiddenEmpty, nextSibling, parent } =
+          hpress
+
+        delete card.dataset.dragging
+        parent?.insertBefore(
+          card,
+          nextSibling?.parentNode === parent
+            ? nextSibling
+            : null,
+        )
+        if (hiddenEmpty) hiddenEmpty.style.display = ""
+        clearDropTargets()
+      }
+
+      endHomePress()
+    }
+
     function onHomeMove(event: PointerEvent) {
       if (!hpress) return
 
@@ -629,7 +649,7 @@ export function useHomeDrags(
         "touchmove",
         onTouchMove,
       )
-      endHomePress()
+      abandonHomePress()
     }
   }, [shelvesRef])
 }

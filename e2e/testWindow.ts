@@ -39,14 +39,12 @@ const windows = createViewportProjects().map(
   },
 )
 
-export const windowNames = windows.map(({ name }) => name)
-
 const wanted = process.env.E2E_WINDOW || "wide"
 const found = windows.find(({ name }) => name === wanted)
 
 if (!found)
   throw new Error(
-    `E2E_WINDOW=${wanted} is not a test window. Use one of: ${windowNames.join(", ")}`,
+    `E2E_WINDOW=${wanted} is not a test window. Use one of: ${windows.map(({ name }) => name).join(", ")}`,
   )
 
 export const testWindow = {

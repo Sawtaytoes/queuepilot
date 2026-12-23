@@ -1065,13 +1065,20 @@ ul.grid .empty {
     /* The search box owns its line — it is the point of this bar. */
     flex-basis: 100%;
   }
+  .add > .results {
+    /* On a phone the list stays right under the box. The filters take a row each, so below them
+       it would open behind the on-screen keyboard. A tap outside the box closes it. */
+    top: 54px;
+  }
 }
 .results {
   list-style: none;
   margin: 0;
   padding: 0;
   position: absolute;
-  top: 54px;
+  /* Under the WHOLE bar, not under its first row. The filters wrap onto more rows, and a fixed
+     distance laid the open list over them. */
+  top: calc(100% + 10px);
   left: 0;
   right: 0;
   max-height: 380px;
