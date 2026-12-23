@@ -17,7 +17,8 @@ games to it, splits a box back out, and chooses the listing and the cover. It is
    links, and ways to play are added to the ones the game has.
 2. **`board_game_merged_titles` remembers what came from where.** Each row is one merged title: its
    old row, its owner settings, the ids of its plays, and its claims, tags, links, and ways to
-   play, with a mark on the ones the combined game did not have before.
+   play. Each of those also says what the combined game has of its own, so a split can tell a
+   record that belongs to the game from one that a merged title brought.
 3. **A split gives them back.** Splitting out the box that IS a merged title brings that title back
    with its id, its settings, and its records. A record that it alone brought leaves the combined
    game. One that another title also brought stays.
@@ -35,6 +36,12 @@ games to it, splits a box back out, and chooses the listing and the cover. It is
 9. **Every edit except the cover writes an owner rule for each box of the game**
    (`board_game_groupings`, `source = 'owner'`), and the import reads those before anything else. A
    cover is an owner setting (`board_game_overrides.image_path`), which no import writes.
+10. **An edit does not move the boxes of another game.** A new name can match the boxes of another
+    game, and the next import would then move them and delete that game. The save compares the
+    grouping before and after, and writes an owner rule for each box that would have moved.
+11. **One save splits first, then adds, then renames**, so a title that leaves takes nothing from a
+    title that arrives. The editor refuses to take the last box out of a game, and refuses to add a
+    game that has no box, because no rule can name it.
 
 ## Context
 

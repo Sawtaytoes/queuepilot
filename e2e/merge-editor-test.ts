@@ -60,7 +60,11 @@ const playsOf = (gameId: string) =>
     .map((row) => row.id)
     .join(", ")
 const gameRow = (gameId: string) =>
-  rows<{ bgg_id: string; cover: string; name: string }>(
+  rows<{
+    bgg_id: string
+    cover: string | null
+    name: string
+  }>(
     `SELECT name, bgg_id, COALESCE(o.image_path, g.image_path) AS cover FROM board_games g
        LEFT JOIN board_game_overrides o ON o.game_id = g.id WHERE g.id = '${gameId}'`,
   )[0]
@@ -225,7 +229,7 @@ try {
   ok(
     "and another box is the cover",
     dressed?.cover === "/images/quarry-duel.png",
-    dressed?.cover,
+    String(dressed?.cover),
   )
 
   await openEditor("harbour-lantern")
@@ -242,23 +246,49 @@ try {
     chosen.join(" | "),
   )
 
-  // ── 4. A pasted link, and Enter in its box does not save the form ───────────────── //
-  await page.fill(
-    "#merge-listing-search",
-    "https://boardgamegeek.com/boardgame/900001/night-harbour",
-  )
-  await page.focus("#merge-listing-search")
-  await page.keyboard.press("Enter")
-  await page.waitForTimeout(300)
-  ok(
-    "a pasted link becomes the chosen listing, and the editor stays open",
+  // ── 3b. The radios show what will be saved, also when the choice came from the box below ─ //
+  const listingShown = async () =>
     (
       await page.$$eval(
         '#merge-listing [role="radio"][aria-checked="true"]',
         (list) =>
           list.map((el) => el.textContent?.trim() ?? ""),
       )
-    ).join() === "Listing 900001",
+    ).join(" | ")
+  const paste = async (listing: string) => {
+    await page.fill("#merge-listing-search", listing)
+    await page.focus("#merge-listing-search")
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+  }
+  await paste("100001")
+  ok(
+    "a pasted number that an owned box carries checks that box",
+    (await listingShown()) === "Harbour Lantern",
+    await listingShown(),
+  )
+  await page.click(
+    '[aria-label="Split out: Harbour Lantern: Night Watch"]',
+  )
+  await paste("100011")
+  ok(
+    "and the listing of a box being split out can be kept",
+    (await listingShown()) === "Listing 100011",
+    await listingShown(),
+  )
+  await page.click(
+    '[aria-label="Keep: Harbour Lantern: Night Watch"]',
+  )
+  await page.waitForTimeout(300)
+
+  // ── 4. A pasted link, and Enter in its box does not save the form ───────────────── //
+  await paste(
+    "https://boardgamegeek.com/boardgame/900001/night-harbour",
+  )
+  ok(
+    "a pasted link becomes the chosen listing, and the editor stays open",
+    (await listingShown()) === "Listing 900001",
+    await listingShown(),
   )
 
   // ── 5. Split it back out ────────────────────────────────────────────────────────── //
@@ -299,9 +329,9 @@ try {
     JSON.stringify(left),
   )
   ok(
-    "and does not show the cover of the box that left",
-    left?.cover !== "/images/quarry-duel.png",
-    left?.cover,
+    "and has no cover of its own until that listing has a picture",
+    left?.cover === null,
+    String(left?.cover),
   )
   ok(
     "its card is back on the shelf",

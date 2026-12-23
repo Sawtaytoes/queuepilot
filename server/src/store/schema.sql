@@ -986,8 +986,8 @@ CREATE TABLE IF NOT EXISTS board_game_merged_titles (
   into_game_id   TEXT NOT NULL REFERENCES board_games (id) ON DELETE CASCADE ON UPDATE CASCADE,
   name           TEXT NOT NULL,
   -- The box that IS the title. Splitting this one out brings the title back; splitting another
-  -- of its boxes makes that box its own game. NULL for a title that had no box.
-  main_box_label TEXT,
+  -- of its boxes makes that box its own game. A title with no box cannot be merged.
+  main_box_label TEXT NOT NULL,
   -- `MergedTitleRecord` in `store/db/boardgameMerge.ts`.
   record         TEXT NOT NULL CHECK (json_valid(record)),
   merged_at      TEXT NOT NULL

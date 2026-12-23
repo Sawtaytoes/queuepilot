@@ -1249,7 +1249,7 @@ export type MergedTitle = {
   id: string
   name: string
   boxLabels: string[]
-  mainBoxLabel: string | null
+  mainBoxLabel: string
   /** How many of the combined game's plays are its own. */
   playCount: number
 }

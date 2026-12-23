@@ -1,5 +1,10 @@
+import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { readFile, writeFile } from "node:fs/promises"
+import {
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises"
 import { join } from "node:path"
 
 import { cacheDirectory } from "./cache.js"
@@ -27,8 +32,12 @@ export const fetchListingArt = async (
   const payload: unknown = isCached
     ? JSON.parse(await readFile(cachePath, "utf8"))
     : await fetchGeekdoItem(bggId)
-  if (!isCached)
-    await writeFile(cachePath, JSON.stringify(payload))
+  if (!isCached) {
+    // Whole or not at all: two people can open the same game at once, and the second one reads this.
+    const partPath = `${cachePath}.${randomUUID()}`
+    await writeFile(partPath, JSON.stringify(payload))
+    await rename(partPath, cachePath)
+  }
 
   const imageUrl = parseGeekdoItem(payload)?.imageUrl
   return imageUrl

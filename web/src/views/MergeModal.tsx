@@ -125,6 +125,8 @@ export function MergeModal({
         ]
       : []),
   ]
+  // Set from outside the radios, which read their choice on mount only.
+  const [listingSeed, setListingSeed] = useState(0)
   // The chosen box may have just been split out. The first one left takes over, on screen and in
   // what is saved.
   const listing =
@@ -410,7 +412,10 @@ export function MergeModal({
           options={games
             .filter(
               (other) =>
-                other.id !== game.id && !other.isExcluded,
+                other.id !== game.id &&
+                !other.isExcluded &&
+                // A game with no box could never be split out again, so the server refuses it.
+                other.boxLabels.length > 0,
             )
             .map((other) => ({
               label: other.name,
@@ -447,9 +452,7 @@ export function MergeModal({
         {listing === null ? null : (
           <RadioGroup
             items={listings}
-            // It seeds on mount only, and a split or a found listing changes the choice from
-            // outside it.
-            key={`${splitLabels.join("|")}:${foundListing?.bggId ?? ""}`}
+            key={`${splitLabels.join("|")}:${listingSeed}`}
             label="Listing"
             onChange={(value) => {
               if (value) setChosenListing(value)
@@ -464,8 +467,12 @@ export function MergeModal({
             const box = keptBoxes.find(
               (one) => one.bggId === found.bggId,
             )
-            if (!box && found.bggId !== game.bggId)
-              setFoundListing(found)
+            const isOffered = listings.some(
+              (one) =>
+                one.value === listingValue(found.bggId),
+            )
+            if (!box && !isOffered) setFoundListing(found)
+            setListingSeed((previous) => previous + 1)
             setChosenListing(
               box
                 ? boxValue(box)

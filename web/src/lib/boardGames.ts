@@ -304,17 +304,14 @@ export function splitNotes({
 
   for (const title of mergedTitles) {
     const { mainBoxLabel } = title
-    if (mainBoxLabel === null || !waiting.has(mainBoxLabel))
-      continue
+    if (!waiting.has(mainBoxLabel)) continue
 
     const labels = title.boxLabels.filter((label) =>
       waiting.has(label),
     )
     const plays = mergedTitles
-      .filter(
-        (other) =>
-          other.mainBoxLabel !== null &&
-          labels.includes(other.mainBoxLabel),
+      .filter((other) =>
+        labels.includes(other.mainBoxLabel),
       )
       .reduce((sum, other) => sum + other.playCount, 0)
 

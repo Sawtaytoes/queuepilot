@@ -29,6 +29,7 @@
 import { randomUUID } from "node:crypto"
 
 import {
+  groupBoxes,
   normalize,
   slugify,
 } from "../../boardgames/import/grouping.js"
@@ -38,7 +39,8 @@ import type {
   SqliteDatabase,
 } from "../sqlite.js"
 import { asBggText } from "./boardgameImport.js"
-import { getBoardGame } from "./boardgames.js"
+import { loadGroupingRules } from "./boardgameRules.js"
+import { getBoardGame, toBggId } from "./boardgames.js"
 import { bookOfRecord, prepareChecked } from "./open.js"
 
 /** What the editor asks for. Every part is optional and they are applied together or not at all. */
@@ -105,9 +107,14 @@ const FACT_KINDS = Object.keys(FACT_TABLES) as FactKind[]
 interface Fact {
   kind: FactKind
   key: string
-  /** The survivor did not have it before this title brought it, so it leaves with this title. */
-  isAdded: boolean
+  /** As this title had it. */
   row: StoredRow
+  /**
+   * What the COMBINED game has of its own for the same key, or `null`. Every title in one game that
+   * brought the same key holds the same answer, so what is left after a split does not depend on
+   * the order of the merges or of the splits.
+   */
+  base: StoredRow | null
 }
 
 /** `board_game_merged_titles.record`. */
@@ -122,7 +129,7 @@ interface MergedTitleRecord {
 
 interface MergedTitle {
   id: string
-  mainBoxLabel: string | null
+  mainBoxLabel: string
   name: string
   record: MergedTitleRecord
 }
@@ -243,10 +250,11 @@ const moveBox = (
     db,
     "UPDATE board_game_boxes SET id = :id, game_id = :game_id WHERE id = :old_id",
   ).run({ game_id: toGameId, id, old_id: box.id })
+  // A way to play names a box of its own game. `giveFact` points the copy at the moved box.
   prepareChecked(
     db,
-    "UPDATE board_game_modules SET box_id = :id WHERE box_id = :old_id",
-  ).run({ id, old_id: box.id })
+    "UPDATE board_game_modules SET box_id = NULL WHERE box_id = :old_id",
+  ).run({ old_id: box.id })
 }
 
 // ── Facts ─────────────────────────────────────────────────────────────────────────────── //
@@ -260,7 +268,11 @@ const factsOf = (
   return new Map(
     prepareChecked<StoredRow>(
       db,
-      `SELECT * FROM ${table} WHERE game_id = :game_id`,
+      // A box gets a new id when it moves, so a way to play remembers its box by name.
+      kind === "module"
+        ? `SELECT m.*, b.label AS box_label FROM ${table} m
+             LEFT JOIN board_game_boxes b ON b.id = m.box_id WHERE m.game_id = :game_id`
+        : `SELECT * FROM ${table} WHERE game_id = :game_id`,
     )
       .all({ game_id: gameId })
       .map((row) => [String(row[key]), row]),
@@ -273,7 +285,16 @@ const giveFact = (
   gameId: string,
   kind: FactKind,
   row: StoredRow,
-): void =>
+): void => {
+  // A tag that was deleted from the whole collection since the merge does not come back.
+  if (
+    kind === "tag" &&
+    !prepareChecked(
+      db,
+      "SELECT 1 FROM board_game_categories WHERE name = :name",
+    ).get({ name: row.name ?? null })
+  )
+    return
   insertRow(
     db,
     FACT_TABLES[kind].table,
@@ -283,29 +304,69 @@ const giveFact = (
       ...(FACT_TABLES[kind].hasId
         ? { id: randomUUID() }
         : {}),
+      ...(kind === "module"
+        ? {
+            box_id:
+              boxesOf(db, gameId).find(
+                (box) => box.label === row.box_label,
+              )?.id ?? null,
+          }
+        : {}),
     },
     kind === "claim"
       ? `ON CONFLICT (person_id, game_id) DO UPDATE SET
            confirmed_at = MAX(confirmed_at, excluded.confirmed_at)`
       : "ON CONFLICT DO NOTHING",
   )
+}
 
-const isSameFact = (
-  left: Pick<Fact, "key" | "kind">,
-  right: Pick<Fact, "key" | "kind">,
-): boolean =>
-  left.kind === right.kind && left.key === right.key
+/** The record with the newest claim date. For the other kinds, which carry none, the first. */
+const newest = (
+  rows: readonly (StoredRow | null)[],
+): StoredRow | null =>
+  rows.reduce(
+    (best, row) =>
+      best === null ||
+      (row !== null &&
+        String(row.confirmed_at) >
+          String(best.confirmed_at))
+        ? row
+        : best,
+    null,
+  )
+
+const sameKey = (
+  titles: readonly MergedTitle[],
+  kind: FactKind,
+  key: string,
+): Fact[] =>
+  titles
+    .flatMap((title) => title.record.facts)
+    .filter(
+      (fact) => fact.kind === kind && fact.key === key,
+    )
 
 /**
- * A claim whose date moved was stated or renewed on the combined game, so it is the combined
- * game's own now. The other kinds carry no such mark.
+ * What a combined game has of its own: the part of `current` that no merged title accounts for.
+ *
+ * A claim with another date than the merge gave it was stated or renewed on the combined game
+ * since, so it is the combined game's own now.
  */
-const isUntouched = (
-  fact: Fact,
-  current: StoredRow,
-): boolean =>
-  fact.kind !== "claim" ||
-  fact.row.confirmed_at === current.confirmed_at
+const ownFact = (
+  current: StoredRow | undefined,
+  brought: readonly Fact[],
+): StoredRow | null => {
+  if (!current) return null
+  const [first] = brought
+  if (!first) return current
+  const given = newest([
+    first.base,
+    ...brought.map((fact) => fact.row),
+  ])
+  return given?.confirmed_at === current.confirmed_at
+    ? first.base
+    : current
+}
 
 // ── The merge records ─────────────────────────────────────────────────────────────────── //
 
@@ -316,7 +377,7 @@ const mergedInto = (
 ): MergedTitle[] =>
   prepareChecked<{
     id: string
-    main_box_label: string | null
+    main_box_label: string
     name: string
     record: string
   }>(
@@ -331,6 +392,55 @@ const mergedInto = (
       name: row.name,
       record: JSON.parse(row.record) as MergedTitleRecord,
     }))
+
+/** The same, without the claims that a person has taken back on the combined game since. */
+const mergedTitlesNow = (
+  db: SqliteDatabase,
+  gameId: string,
+): MergedTitle[] => {
+  const claims = factsOf(db, gameId, "claim")
+  return mergedInto(db, gameId).map((title) => ({
+    ...title,
+    record: {
+      ...title.record,
+      facts: title.record.facts.filter(
+        (fact) =>
+          fact.kind !== "claim" || claims.has(fact.key),
+      ),
+    },
+  }))
+}
+
+/** A person's id changed (`migrate/people.ts`), so the claims in the merge records follow. */
+export const rekeyMergedTitlePerson = (
+  fromId: string,
+  toId: string,
+  db: SqliteDatabase = bookOfRecord(),
+): void => {
+  const rekey = (row: StoredRow): StoredRow =>
+    row.person_id === fromId
+      ? { ...row, person_id: toId }
+      : row
+  for (const { into_game_id: gameId } of prepareChecked<{
+    into_game_id: string
+  }>(
+    db,
+    "SELECT DISTINCT into_game_id FROM board_game_merged_titles",
+  ).all({}))
+    for (const title of mergedInto(db, gameId)) {
+      title.record.facts = title.record.facts.map((fact) =>
+        fact.kind === "claim" && fact.key === fromId
+          ? {
+              ...fact,
+              base: fact.base && rekey(fact.base),
+              key: toId,
+              row: rekey(fact.row),
+            }
+          : fact,
+      )
+      saveMergedTitle(db, title, gameId)
+    }
+}
 
 const saveMergedTitle = (
   db: SqliteDatabase,
@@ -355,7 +465,7 @@ export const listMergedTitles = (
 ): {
   boxLabels: string[]
   id: string
-  mainBoxLabel: string | null
+  mainBoxLabel: string
   name: string
   playCount: number
 }[] => {
@@ -395,40 +505,50 @@ const absorbTitle = (
     bggId: game.bgg_id ?? null,
     name: String(game.name),
   })
-  const nested = mergedInto(db, fromId)
+  // A split is by box, so a title without one could never come back.
+  if (!mainBox)
+    throw new MergeRefusal(
+      `No box is recorded for “${game.name}”, so it cannot be merged.`,
+      400,
+    )
 
   // Every record belongs to ONE title: the one that brought it. What an earlier merge brought to
   // this title is already in that title's own record, so it is left out of this one.
+  const already = mergedTitlesNow(db, intoId)
+  const nested = mergedTitlesNow(db, fromId)
   const facts: Fact[] = []
+  const moving: [FactKind, StoredRow][] = []
   for (const kind of FACT_KINDS) {
-    const survivorHas = factsOf(db, intoId, kind)
-    for (const [key, row] of factsOf(db, fromId, kind)) {
-      const isFromNested = nested.some((title) =>
-        title.record.facts.some(
-          (fact) =>
-            fact.isAdded &&
-            isSameFact(fact, { key, kind }) &&
-            isUntouched(fact, row),
-        ),
+    const intoFacts = factsOf(db, intoId, kind)
+    const ownOf = (key: string) =>
+      ownFact(
+        intoFacts.get(key),
+        sameKey(already, kind, key),
       )
-      if (!isFromNested)
+    for (const [key, row] of factsOf(db, fromId, kind)) {
+      moving.push([kind, row])
+      const own = ownFact(row, sameKey(nested, kind, key))
+      if (own)
         facts.push({
-          isAdded: !survivorHas.has(key),
+          base: ownOf(key),
           key,
           kind,
-          row,
+          row: own,
         })
-      giveFact(db, intoId, kind, row)
     }
-    for (const title of nested)
+    // All of them at once, from what the survivor had before this merge.
+    const bases = new Map(
+      [...already, ...nested]
+        .flatMap((title) => title.record.facts)
+        .filter((fact) => fact.kind === kind)
+        .map((fact) => [fact.key, ownOf(fact.key)]),
+    )
+    for (const title of [...already, ...nested])
       for (const fact of title.record.facts)
         if (fact.kind === kind)
-          fact.isAdded =
-            fact.isAdded &&
-            !survivorHas.has(fact.key) &&
-            !facts.some((own) => isSameFact(own, fact))
+          fact.base = bases.get(fact.key) ?? null
   }
-  for (const title of nested)
+  for (const title of [...already, ...nested])
     saveMergedTitle(db, title, intoId)
 
   const nestedPlayIds = new Set(
@@ -468,55 +588,32 @@ const absorbTitle = (
     playIds,
   }
 
-  // The same title a second time: a new box re-created it after the first merge, and here it is
-  // merged again. One record holds both, or the first merge's plays could not go back.
-  const earlier = mergedInto(db, intoId).find(
-    (title) => title.id === fromId,
-  )
-  const whole: MergedTitleRecord = earlier
-    ? {
-        ...earlier.record,
-        boxLabels: [
-          ...new Set([
-            ...earlier.record.boxLabels,
-            ...record.boxLabels,
-          ]),
-        ],
-        facts: [
-          ...earlier.record.facts,
-          ...facts.filter(
-            (fact) =>
-              !earlier.record.facts.some((known) =>
-                isSameFact(known, fact),
-              ),
-          ),
-        ],
-        playIds: [...earlier.record.playIds, ...playIds],
-      }
-    : record
-
-  prepareChecked(
-    db,
-    "DELETE FROM board_game_merged_titles WHERE id = :id",
-  ).run({ id: fromId })
+  // A box bought after a merge can make the same title again, and its id then names two titles: the
+  // one already merged, here or into another game, and this one. Each keeps its own record.
+  const isIdMerged =
+    prepareChecked(
+      db,
+      "SELECT 1 FROM board_game_merged_titles WHERE id = :id",
+    ).get({ id: fromId }) !== undefined
   prepareChecked(
     db,
     `INSERT INTO board_game_merged_titles
        (id, into_game_id, name, main_box_label, record, merged_at)
      VALUES (:id, :into_game_id, :name, :main_box_label, :record, :merged_at)`,
   ).run({
-    id: fromId,
+    id: isIdMerged
+      ? freeGameId(db, String(game.name))
+      : fromId,
     into_game_id: intoId,
-    main_box_label:
-      earlier?.mainBoxLabel ?? mainBox?.label ?? null,
+    main_box_label: mainBox.label,
     merged_at: now,
-    name: earlier?.name ?? String(game.name),
-    record: JSON.stringify(whole),
+    name: String(game.name),
+    record: JSON.stringify(record),
   })
 
   // The enrichment stores a title's picture on the title. The box needs its own copy now, or the
   // picture is gone the moment the title is.
-  if (mainBox && mainBox.bgg_id === game.bgg_id)
+  if (mainBox.bgg_id === game.bgg_id)
     prepareChecked(
       db,
       `UPDATE board_game_boxes SET image_path = COALESCE(image_path, :image_path)
@@ -526,6 +623,8 @@ const absorbTitle = (
       image_path: game.image_path ?? null,
     })
   for (const box of boxes) moveBox(db, box, intoId)
+  for (const [kind, row] of moving)
+    giveFact(db, intoId, kind, row)
 
   for (const table of [
     "board_game_plays",
@@ -556,87 +655,25 @@ const absorbTitle = (
 
 // ── Split ─────────────────────────────────────────────────────────────────────────────── //
 
-/** Hand one merged title's plays and records from the combined game to the game it is in now. */
-const handBack = (
-  db: SqliteDatabase,
-  fromId: string,
-  toId: string,
-  title: MergedTitle,
-  staying: readonly MergedTitle[],
-): void => {
-  prepareChecked(
-    db,
-    `UPDATE board_game_plays SET game_id = :to_id
-      WHERE game_id = :from_id AND id IN (SELECT value FROM json_each(:ids))`,
-  ).run({
-    from_id: fromId,
-    ids: JSON.stringify(title.record.playIds),
-    to_id: toId,
-  })
-
-  for (const fact of title.record.facts) {
-    const { key, table } = FACT_TABLES[fact.kind]
-    const current = factsOf(db, fromId, fact.kind).get(
-      fact.key,
-    )
-    // A person who took the claim back on the combined game took it back for this title too.
-    if (fact.kind === "claim" && !current) continue
-
-    const isNewHere = !factsOf(db, toId, fact.kind).has(
-      fact.key,
-    )
-    giveFact(db, toId, fact.kind, fact.row)
-
-    if (
-      fact.isAdded &&
-      current &&
-      isUntouched(fact, current)
-    ) {
-      // Another merged title may have brought the same record. It stays then, as that title's.
-      const other = staying
-        .flatMap((one) => one.record.facts)
-        .find((one) => isSameFact(one, fact))
-      if (other) other.isAdded = true
-      if (!other)
-        prepareChecked(
-          db,
-          `DELETE FROM ${table} WHERE game_id = :game_id AND ${key} = :key`,
-        ).run({ game_id: fromId, key: fact.key })
-      else if (fact.kind === "claim")
-        prepareChecked(
-          db,
-          `UPDATE board_game_known_how SET confirmed_at = :confirmed_at
-            WHERE game_id = :game_id AND person_id = :person_id`,
-        ).run({
-          confirmed_at: other.row.confirmed_at ?? null,
-          game_id: fromId,
-          person_id: fact.key,
-        })
-    }
-    fact.isAdded = isNewHere
-  }
-}
-
-/** Bring a merged title back, with the boxes of it that were chosen. Returns its id. */
+/** Bring a merged title back, with the boxes of it that were chosen. */
 const returnTitle = (
   db: SqliteDatabase,
   gameId: string,
-  title: MergedTitle,
+  titleId: string,
   boxes: readonly BoxRow[],
   now: string,
 ): string => {
   const labels = new Set(boxes.map((box) => box.label))
-  const others = mergedInto(db, gameId).filter(
-    (one) => one.id !== title.id,
-  )
+  const titles = mergedTitlesNow(db, gameId)
+  const title = titles.find((one) => one.id === titleId)
+  if (!title) throw new MergeRefusal(STALE, 409)
   // A title that had been merged into THIS one before, and whose box goes with it.
-  const following = others.filter(
-    (one) =>
-      one.mainBoxLabel !== null &&
-      labels.has(one.mainBoxLabel),
+  const following = titles.filter(
+    (one) => one !== title && labels.has(one.mainBoxLabel),
   )
-  const staying = others.filter(
-    (one) => !following.includes(one),
+  const leaving = [title, ...following]
+  const staying = titles.filter(
+    (one) => !leaving.includes(one),
   )
 
   prepareChecked(
@@ -658,13 +695,69 @@ const returnTitle = (
       game_id: id,
     })
 
-  for (const one of [title, ...following])
-    handBack(db, gameId, id, one, staying)
-  for (const one of following) saveMergedTitle(db, one, id)
+  // What the combined game keeps: what it has of its own, and what a title that stays brought.
+  for (const kind of FACT_KINDS) {
+    const { key: column, table } = FACT_TABLES[kind]
+    const current = factsOf(db, gameId, kind)
+    const keys = new Set(
+      leaving
+        .flatMap((one) => one.record.facts)
+        .filter((fact) => fact.kind === kind)
+        .map((fact) => fact.key),
+    )
+    for (const key of keys) {
+      const own = ownFact(
+        current.get(key),
+        sameKey(titles, kind, key),
+      )
+      const stays = sameKey(staying, kind, key)
+      for (const fact of stays) fact.base = own
+      const kept = newest([
+        own,
+        ...stays.map((fact) => fact.row),
+      ])
+      if (!kept)
+        prepareChecked(
+          db,
+          `DELETE FROM ${table} WHERE game_id = :game_id AND ${column} = :key`,
+        ).run({ game_id: gameId, key })
+      else if (kind === "claim")
+        prepareChecked(
+          db,
+          `UPDATE board_game_known_how SET confirmed_at = :confirmed_at
+            WHERE game_id = :game_id AND person_id = :person_id`,
+        ).run({
+          confirmed_at: kept.confirmed_at ?? null,
+          game_id: gameId,
+          person_id: key,
+        })
+    }
+  }
+
+  for (const box of boxes) moveBox(db, box, id)
+  for (const one of leaving) {
+    prepareChecked(
+      db,
+      `UPDATE board_game_plays SET game_id = :to_id
+        WHERE game_id = :from_id AND id IN (SELECT value FROM json_each(:ids))`,
+    ).run({
+      from_id: gameId,
+      ids: JSON.stringify(one.record.playIds),
+      to_id: id,
+    })
+    for (const { kind, row } of one.record.facts)
+      giveFact(db, id, kind, row)
+  }
+  for (const one of following) {
+    for (const fact of one.record.facts)
+      fact.base =
+        sameKey([title], fact.kind, fact.key)[0]?.row ??
+        null
+    saveMergedTitle(db, one, id)
+  }
   for (const one of staying)
     saveMergedTitle(db, one, gameId)
 
-  for (const box of boxes) moveBox(db, box, id)
   // Rulings about boxes of this title that are not on the shelf today go back with it.
   prepareChecked(
     db,
@@ -741,10 +834,7 @@ const splitBoxes = (
     )
     if (first) moving.set(label, [first, ...copies])
   }
-  if (
-    boxes.every((box) => moving.has(box.label)) &&
-    gameRow(db, gameId)?.source === "import"
-  )
+  if (boxes.every((box) => moving.has(box.label)))
     throw new MergeRefusal(
       "Leave at least one box in this game.",
       400,
@@ -752,16 +842,8 @@ const splitBoxes = (
 
   const madeIds: string[] = []
   // Latest merge first: a title that had already absorbed another one takes it along.
-  for (const { id } of mergedInto(db, gameId)) {
-    // Read again each time: handing one title back changes what the others are recorded with.
-    const title = mergedInto(db, gameId).find(
-      (one) => one.id === id,
-    )
-    if (
-      !title?.mainBoxLabel ||
-      !moving.has(title.mainBoxLabel)
-    )
-      continue
+  for (const title of mergedInto(db, gameId)) {
+    if (!moving.has(title.mainBoxLabel)) continue
     const labels = title.record.boxLabels.filter((label) =>
       moving.has(label),
     )
@@ -769,7 +851,7 @@ const splitBoxes = (
       returnTitle(
         db,
         gameId,
-        title,
+        title.id,
         labels.flatMap((label) => moving.get(label) ?? []),
         now,
       ),
@@ -792,8 +874,11 @@ const setListing = (
 ): void => {
   prepareChecked(
     db,
-    `UPDATE board_games SET bgg_id = :bgg_id, image_path = COALESCE(:image_path, image_path),
-            updated_at = :now
+    // Another listing never keeps this one's picture. Without one of its own the card shows the
+    // first box that has a picture, until the listing's arrives.
+    `UPDATE board_games SET updated_at = :now, bgg_id = :bgg_id,
+            image_path = CASE WHEN bgg_id IS :bgg_id
+              THEN COALESCE(:image_path, image_path) ELSE :image_path END
       WHERE id = :id`,
   ).run({
     bgg_id: bggId,
@@ -850,6 +935,64 @@ const writeRulings = (
   ).run(ruling)
 }
 
+/**
+ * Give an owner row to every OTHER game that this edit would take a box from.
+ *
+ * A box with no row of its own is grouped by its name against the names of the other titles. So a
+ * rename can claim one: call a game "Harbour Lantern", and at the next sync the box that says
+ * Harbour Lantern joins it, and the game it left is deleted with its plays. This groups the shelf
+ * with the rules as they were and as they are now, and pins every game that would lose a box.
+ */
+const pinOtherGames = (
+  db: SqliteDatabase,
+  before: ReturnType<typeof loadGroupingRules>,
+  editedIds: ReadonlySet<string>,
+  now: string,
+): void => {
+  const boxes = prepareChecked<
+    BoxRow & { game_id: string; is_gone: number }
+  >(
+    db,
+    `SELECT b.id, b.label, b.kind, b.bgg_id, b.image_path, b.game_id,
+            COALESCE(o.is_excluded, 0) AS is_gone
+       FROM board_game_boxes b LEFT JOIN board_game_overrides o ON o.game_id = b.game_id`,
+  ).all({})
+  // Boxes the next sync may not carry can hide a match, so the shelf is tried with and without them.
+  for (const shelf of [
+    boxes,
+    boxes.filter((box) => box.is_gone === 0),
+  ]) {
+    const source = shelf.map((box) => ({
+      bggId: toBggId(box.bgg_id),
+      kind:
+        box.kind === "expansion"
+          ? ("expansion" as const)
+          : ("standalone" as const),
+      name: box.label,
+    }))
+    const was = groupBoxes(source, before).assignments
+    // Each round pins at least one more game, and pinning one can move a match to another.
+    for (;;) {
+      const is = groupBoxes(
+        source,
+        loadGroupingRules(db),
+      ).assignments
+      const losing = new Set(
+        shelf
+          .filter(
+            (box) =>
+              !editedIds.has(box.game_id) &&
+              was.get(box.label) === box.game_id &&
+              is.get(box.label) !== box.game_id,
+          )
+          .map((box) => box.game_id),
+      )
+      if (losing.size === 0) break
+      for (const id of losing) writeRulings(db, id, now)
+    }
+  }
+}
+
 /** The picture of a listing arrives after the save, from the network. */
 export const setListingPicture = (
   gameId: string,
@@ -898,6 +1041,21 @@ export function saveBoardGameMerge(
       )
     const editedIds = new Set<string>()
 
+    const rulesBefore = loadGroupingRules(db)
+
+    // Split first: a box that leaves was never part of a game that is added in the same save.
+    const hadBoxes = boxesOf(db, gameId)
+    if (change.splitBoxIds?.length) {
+      for (const id of splitBoxes(
+        db,
+        gameId,
+        change.splitBoxIds,
+        now,
+      ))
+        editedIds.add(id)
+      editedIds.add(gameId)
+    }
+
     for (const fromId of new Set(change.fromIds)) {
       if (fromId === gameId)
         throw new MergeRefusal(
@@ -922,17 +1080,6 @@ export function saveBoardGameMerge(
       editedIds.add(gameId)
     }
 
-    const hadBoxes = boxesOf(db, gameId)
-    if (change.splitBoxIds?.length) {
-      for (const id of splitBoxes(
-        db,
-        gameId,
-        change.splitBoxIds,
-        now,
-      ))
-        editedIds.add(id)
-      editedIds.add(gameId)
-    }
     const boxes = boxesOf(db, gameId)
     const gone = hadBoxes.filter(
       (box) => !boxes.some((kept) => kept.id === box.id),
@@ -987,11 +1134,6 @@ export function saveBoardGameMerge(
         next?.image_path ?? null,
         now,
       )
-      if (!next?.image_path)
-        prepareChecked(
-          db,
-          "UPDATE board_games SET image_path = NULL WHERE id = :id",
-        ).run({ id: gameId })
     }
 
     if (change.coverBoxId !== undefined) {
@@ -1022,6 +1164,8 @@ export function saveBoardGameMerge(
     }
 
     for (const id of editedIds) writeRulings(db, id, now)
+    if (editedIds.size > 0)
+      pinOtherGames(db, rulesBefore, editedIds, now)
     return gameRow(db, gameId)?.bgg_id !== before.bgg_id
   })
 

@@ -364,6 +364,10 @@ export const groupBoxes = (
         status: "distinctAfterNormalizing",
       })
 
+      // Not an id an owner row uses either. That game's box may have a longer name and not have
+      // been read yet, and it would then join this one.
+      for (const { gameId } of rules.owner)
+        usedIds.add(gameId)
       const distinctId = uniqueId(box.name)
       addGame(
         { gameId: distinctId, gameName: box.name },
