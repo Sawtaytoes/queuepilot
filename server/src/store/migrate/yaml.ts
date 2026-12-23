@@ -550,8 +550,9 @@ export function ensureImported(): void {
  * same step as the commit, with no `await` between them, so the turns below are in commit order.
  *
  * Until the write has ended the file is not imported. After it has succeeded, `text` is recorded as
- * what the rows agree with, so the next read finds the file moved and its content known. Nothing is
- * recorded when it threw — see the ⚠️ in the header.
+ * what the rows agree with. Nothing is recorded when it threw — see the ⚠️ in the header. Either
+ * way the next read hashes the file once, because a time and a size cannot tell our write from an
+ * edit in the same few milliseconds.
  */
 export async function mirrorWrite(
   source: Source,
@@ -573,6 +574,7 @@ export async function mirrorWrite(
     await turn
     recordMirrorWrite(source, text)
   } finally {
+    lastStamps.delete(source)
     mirrorWrites.set(
       source,
       (mirrorWrites.get(source) ?? 1) - 1,

@@ -296,15 +296,18 @@ describe("a hand edit", () => {
     await saveTitle("New")
     await saveLabel("New")
 
-    writeFileSync(pathOf("queues"), queuesText("By hand"))
-    expect(title()).toBe("By hand")
+    writeFileSync(
+      pathOf("queues"),
+      queuesText("Copied aside"),
+    )
+    expect(title()).toBe("Copied aside")
     expect(label()).toBe("New")
     expect(
       readdirSync(join(dir, "store-imports")).some((copy) =>
         readFileSync(
           join(dir, "store-imports", copy, "queues.yaml"),
           "utf8",
-        ).includes("By hand"),
+        ).includes("Copied aside"),
       ),
     ).toBe(true)
   })
@@ -332,6 +335,24 @@ describe("a hand edit", () => {
     )
     await saveTitle("New")
     expect(title()).toBe("By hand")
+  })
+
+  test("is imported when its size and time are those of the file before our write", async () => {
+    const step = new Date("2026-01-01T00:00:00Z")
+    await saveTitle("Old")
+    await fs.utimes(pathOf("queues"), step, step)
+    expect(title()).toBe("Old")
+
+    await saveTitle("New")
+    writeFileSync(
+      pathOf("queues"),
+      readFileSync(pathOf("queues"), "utf8").replace(
+        "New",
+        "Alt",
+      ),
+    )
+    await fs.utimes(pathOf("queues"), step, step)
+    expect(title()).toBe("Alt")
   })
 
   test("is imported after a write that failed, and the failed write is reported", async () => {
