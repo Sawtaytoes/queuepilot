@@ -32,6 +32,8 @@ beforeAll(async () => {
   process.env.QUEUES_PATH = join(directory, "queues.yaml")
   process.env.HISTORY_PATH = join(directory, "history.json")
   process.env.CACHE_PATH = join(directory, "cache.sqlite")
+  // The live channel connects to a broker on import when there is one to connect to.
+  process.env.MQTT_HOST = ""
   store = await import("../store/db/open.js")
   const { buildServer } = await import("../buildServer.js")
   api = buildServer({ publicDir: directory })

@@ -36,6 +36,8 @@ beforeAll(async () => {
     "queuepilot.sqlite",
   )
   process.env.QUEUES_PATH = join(directory, "queues.yaml")
+  // The live channel connects to a broker on import when there is one to connect to.
+  process.env.MQTT_HOST = ""
   delete process.env.BOARD_GAME_GEEK_API_TOKEN
   delete process.env.BGG_USERNAME
   delete process.env.BOARD_GAME_CACHE_PATH
