@@ -23,7 +23,7 @@ import { setStatus } from "../state/store"
  * (decision `2026-07-29-drop-set-auto-from-ui-every-play-explicit`).
  *
  * With no MQTT broker the fetch fails and the menu shows the error text — which is
- * what `channels-test` asserts (`.playmenu p` matching `/MQTT/i`), so the failure
+ * what `rules-page-test` asserts (`.playmenu p` matching `/MQTT/i`), so the failure
  * message must stay inside the menu rather than becoming a toast.
  *
  * ## Why this one is still hand-rolled, when the two Add-to menus are not
@@ -59,7 +59,7 @@ export function PlayMenu() {
   // (`@charcuterie/logic/query`). Only runs while the menu is open. `retry: false`
   // keeps the existing UX: the device registry is served by the Python side over
   // MQTT, so with no broker the fetch fails and the menu must show that error
-  // immediately (`channels-test` asserts `.playmenu p` matches /MQTT/i) rather than
+  // immediately (`rules-page-test` asserts `.playmenu p` matches /MQTT/i) rather than
   // spending react-query's default backoff first.
   const { data: devicesData, error } = useQuery({
     enabled: Boolean(playMenu),
@@ -144,7 +144,7 @@ export function PlayMenu() {
           // Charcuterie `Button`, `ghost` (nothing until hover) — the app's own row
           // skin is DELETED per 2026-08-02-adopting-a-component-means-deleting-its-skin;
           // `.qmenu button` keeps only layout. Still a native <button> with the label,
-          // so `channels-test`/`live-smoke`'s `.playmenu button` reads are unchanged.
+          // so `rules-page-test`/`live-smoke`'s `.playmenu button` reads are unchanged.
           <Button
             appearance="ghost"
             intent="neutral"

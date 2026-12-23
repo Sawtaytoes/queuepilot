@@ -408,8 +408,8 @@ export function PlayView() {
           which is the same reason Pending sets the class. `ChannelsView` already solves it
           this way with its own ＋ Rules queue / ＋ Picks queue pair.
 
-          Its own id, NOT a second `#newqueue`: `narrow-scroll-test` and `ui-test` both
-          `click('#newqueue')` on /queues, PlayView renders BEFORE QueuesView, and a
+          Its own id, NOT a second `#newqueue`: `narrow-scroll-test` and `queues-page-test`
+          both `click('#newqueue')` on /queues, PlayView renders BEFORE QueuesView, and a
           duplicate id would hand them this hidden button instead.
 
           It seeds `movies` — Priority-by-default Picks, still the stored value until

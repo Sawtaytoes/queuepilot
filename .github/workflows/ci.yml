@@ -102,11 +102,6 @@ jobs:
     # never killed, and short enough that a wedged one costs minutes.
     timeout-minutes: 30
     env:
-      # Job-level so the browser-suite step can gate on `env.PLEX_TOKEN != ''`
-      # (GitHub forbids referencing `secrets` in a job-level `if:`, but a
-      # step-level `if:` can read `env`). Empty when the secret is unset → the
-      # browser suites are skipped and the job still concludes success.
-      PLEX_TOKEN: ${{ secrets.PLEX_TOKEN }}
       # server/src is TypeScript since the Hono conversion: plain `node` can neither load an
       # entry point ending .ts nor resolve the `./foo.js` specifiers inside it, so every
       # harness and every server boot below goes through tsx. It is a server/ devDependency,
@@ -786,19 +781,14 @@ jobs:
           # both plans armed, so the precedence between them is asserted rather than argued.
           "$TSX" e2e/section-playback-test.ts
 
-      # Narrow-view layout gate — ALWAYS runs, unlike the Plex-gated browser suites below.
+      # Narrow-view layout gate.
       #
       # It needs a browser but NOT Plex: it drives the Play landing on the degraded
       # no-Plex path and measures `documentElement.scrollWidth`. That measurement is the
       # only thing that catches the class of bug it guards — the 2026-08-10 narrow-view
       # horizontal scroll passed typecheck, the unit tests, the build and all seventeen
       # Playwright suites, because every one of them asserts behaviour and none asserts
-      # geometry. Putting it in the PLEX_TOKEN-gated step below would mean it never runs:
-      # the secret is unset, so that step is skipped on every PR today.
-      #
-      # Cost: ~1 min for the chromium download. If that is judged too expensive, move this
-      # step's `"$TSX" e2e/narrow-scroll-test.ts` into the gated loop below and accept that
-      # the gate only fires when the secret is present.
+      # geometry.
       - name: Narrow-view horizontal-scroll gate (browser, no Plex needed)
         # Tighter than the job, because this is where the browser install lives and where
         # every one of the 2026-08-19 stalls happened. A failure here names the step.
@@ -858,37 +848,6 @@ jobs:
       # (decision `2026-08-26-a-provider-read-is-cached-and-the-page-revalidates-after-it-paints`).
       - name: A warm page makes no provider call (stub Plex, counting)
         run: $TSX e2e/provider-cache-test.ts
-
-      # Browser e2e (Playwright) — GATED on the PLEX_TOKEN secret. These suites
-      # import chromium from `e2e/playwright.ts` and drive a Chromium browser,
-      # and the shared server they hit talks to Plex. We can't call e2e/run.sh
-      # directly (it `source`s the sandbox-only /mnt/.../agentic/.env), so we
-      # replicate its per-suite loop inline: fresh server + fixture files per
-      # suite. Playwright is installed at the repo ROOT because that is the first
-      # entry in `e2e/playwright.ts`'s lookup list — it resolves the package at
-      # runtime through `createRequire`, so it is never a typecheck dependency
-      # (the `e2e typecheck` step above runs long before this install).
-      - name: Browser e2e (Playwright, gated on PLEX_TOKEN secret)
-        if: env.PLEX_TOKEN != ''
-        env:
-          QUEUES_PATH: /tmp/queues-ui.yaml
-          SETS_PATH: /tmp/sets-ui.yaml
-          WEB_PORT: '18768'
-          NODE_TLS_REJECT_UNAUTHORIZED: '0'
-        run: |
-          # suites assert the degraded no-broker path — keep MQTT unset
-          unset MQTT_HOST MQTT_PORT MQTT_USER MQTT_PASS
-          fail=0
-          for t in kbd-undo-test ui-test homedrag-test channels-test sse-test; do
-            echo "=== $t ==="
-            rm -rf /tmp/sets-ui.yaml /tmp/sets-ui.yaml.lock /tmp/queues-ui.yaml.lock /tmp/.history.json
-            cp e2e/fixtures/queues.fixture.yaml /tmp/queues-ui.yaml
-            "$TSX" server/src/index.ts >/tmp/web-e2e.log 2>&1 &
-            SRV=$!; sleep 1.5
-            "$TSX" "e2e/$t.ts" || fail=$((fail+1))
-            kill $SRV 2>/dev/null || true; wait $SRV 2>/dev/null || true
-          done
-          echo "browser suites failed: $fail"; exit $fail
 
   # THE BROWSER SCRIPTS WHOSE CLAIM DOES NOT DEPEND ON THE WINDOW, once in each of the fleet's
   # four windows. One runner per window, side by side: in one job the four passes would add
@@ -961,9 +920,7 @@ jobs:
       - name: The bedtime form (offline)
         run: $TSX e2e/person-bedtime-ui-test.ts
 
-      # Drag stability — ALWAYS runs, for the same reason as the narrow-view gate in `gates`: the
-      # PLEX_TOKEN-gated browser suites are skipped on every PR, and `homedrag-test` /
-      # `ui-test` live there. Neither would have caught this anyway.
+      # Drag stability. The scripts that drag a tile and check where it lands cannot see this bug.
       #
       # Every symptom of the bug is in the TIME domain. A janky drag and a smooth one produce
       # the same final order, the same saved YAML and the same still screenshot — what differs
@@ -990,7 +947,7 @@ jobs:
       # reach: the lane a tile lands in is read off the DOM at pointerup, from geometry
       # captured at grab, after a drag that deliberately never re-renders. It spawns its own
       # server (its two queues need different fixtures from the shared one) and needs no
-      # Plex, so it runs on every PR rather than in the PLEX_TOKEN-gated block.
+      # Plex.
       - name: Lane drag — promote and demote (browser, no Plex needed)
         run: $TSX e2e/lane-drag-test.ts
 
@@ -1073,10 +1030,7 @@ jobs:
         run: $TSX e2e/history-profiles-ui-test.ts
 
       # Path routing: the client router and the server's SPA fallback, pinned together.
-      # ALWAYS runs, like the narrow-view gate in `gates` and for the same reason — the
-      # PLEX_TOKEN-gated suites below are skipped on every PR, so a routing regression
-      # would otherwise reach main unchallenged. It needs no token (URLs and header chrome
-      # render on the degraded no-Plex path).
+      # It needs no token: URLs and header chrome render on the degraded no-Plex path.
       #
       # What it exists to catch: `hasSpaFallback` reads like tidiness and was deliberately
       # `false` for the whole hash-routing era. Flip it back and lint, typecheck, the unit
@@ -1100,11 +1054,9 @@ jobs:
 
       # The pick.ts <-> SelectListbox contract — browser, no Plex, no app
       # server. Every picker is a Charcuterie `Listbox` behind a button, and
-      # `e2e/pick.ts` is how all seventeen browser suites drive one; but those
-      # suites are all in the PLEX_TOKEN-gated step below, which is skipped on
-      # every PR. So the contract that replaced `selectOption()` had NO
-      # coverage on a pull request, and the 2026-08-13 Picker migration had to
-      # be verified by hand. This step is that verification made permanent.
+      # `e2e/pick.ts` is how the browser scripts drive one. The 2026-08-13 Picker
+      # migration had to be verified by hand. This step is that verification made
+      # permanent.
       #
       # Runs a `vite` dev server on its own port against a dependency-free
       # harness page (web/e2e-harness/) that mounts the real component. The
@@ -1115,10 +1067,8 @@ jobs:
 
       # The pool editor must not blank the lists it renders no control for. It spawns its
       # own server against an unroutable Plex, and its assertions are all `GET /api/sets`
-      # reads of sets.yaml — so it belongs here in the always-on block rather than in the
-      # PLEX_TOKEN-gated one below, which is skipped on every PR. That placement is the
-      # point: the bug it pins shipped BECAUSE the suites that drive this editor only run
-      # when a secret happens to be present.
+      # reads of sets.yaml. The bug it pins shipped BECAUSE the scripts that drove this editor
+      # then ran only when a secret happened to be present.
       - name: Pool editor keeps Blocked (browser, no Plex needed)
         run: $TSX e2e/pool-editor-keeps-blocked-test.ts
 
@@ -1145,11 +1095,8 @@ jobs:
 
       # The shelf's ✕. Browser, no Plex, its own server and temp files.
       #
-      # It belongs in this always-on block rather than in the PLEX_TOKEN-gated one below for
-      # the reason the bug itself demonstrates: the Ordered Queues page is driven by
-      # `homedrag-test` and `ui-test`, both of which are gated, so they are skipped on every
-      # PR — and neither asserts anything about the tile chrome anyway. The page shipped with
-      # a reorder gesture, a move-between-queues gesture and no way to remove.
+      # The page shipped with a reorder gesture, a move-between-queues gesture and no way to
+      # remove.
       #
       # Its sharpest assertion is a COMPUTED style, not a selector lookup. Two independent
       # things gate the ✕ (the `onRemove` prop, and CSS that used to hang off an `.editable`
@@ -1169,8 +1116,7 @@ jobs:
 
       # The Tonight surface (WP-6). Browser, no Plex, its own server and temp files.
       #
-      # Always-on rather than PLEX_TOKEN-gated, and the reason is the whole point of the
-      # screen: every assertion in it is something the OWNER settled — six tiles in a fixed
+      # Every assertion in it is something the OWNER settled — six tiles in a fixed
       # order with Surprise Me last, no provider brand on any of them, the segment defaulted
       # by the activity, no second "Mode" row, one queue implied and two asked. All of those
       # fail SILENTLY. A tile reordered or a brand added to a hint passes lint, typecheck,
@@ -1205,11 +1151,35 @@ jobs:
       # "The writer was fine and every caller passed `[]`" is exactly how it happened, so
       # this drives the control in a browser and then reads the table with plain SQL.
       #
-      # Always-on rather than PLEX_TOKEN-gated. Nothing in it touches Plex, and every
-      # assertion is either a settled decision (one card and not three, a shortlist behind
+      # Nothing in it touches Plex, and every assertion is either a settled decision (one card and not three, a shortlist behind
       # a control, no reroll on a queue arrival) or the defect itself.
       - name: A play records who played (browser, no Plex needed)
         run: $TSX e2e/board-game-play-test.ts
+
+      # The five scripts below ran only when a `PLEX_TOKEN` secret was set, and it never was, so
+      # three of them broke without a red check. They now start their own server against a stub Plex
+      # (`e2e/pages-harness.ts`), and nothing in this file reads a secret for Plex.
+      #
+      # The Queues page: what a shelf says, the toolbar, and a queue's life from New to Delete.
+      - name: The Queues page (browser, stub Plex)
+        run: $TSX e2e/queues-page-test.ts
+
+      # The Rules page: the form shows what the queue has saved, Save writes one binding and
+      # leaves the rest of the file, and the preview says when it could not load.
+      - name: The Rules page (browser, stub Plex)
+        run: $TSX e2e/rules-page-test.ts
+
+      # A tile dragged along its shelf, and onto another shelf, with the result read after a reload.
+      - name: Shelf tile drag (browser, stub Plex)
+        run: $TSX e2e/shelf-tile-drag-test.ts
+
+      # The search driven by keys alone, and Undo and Redo of an add.
+      - name: Keys, Undo, and Redo (browser, stub Plex)
+        run: $TSX e2e/kbd-undo-test.ts
+
+      # A queue file changed behind the page's back reaches the open page without a reload.
+      - name: A live update reaches the page (browser, stub Plex)
+        run: $TSX e2e/sse-test.ts
 
   # THE ONE RESULT. Branch protection requires a check named `ci`, and `docker-deploy.yml` reads
   # the job of that name, so it must fail when any window or gate did.

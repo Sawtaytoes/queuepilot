@@ -1,0 +1,62 @@
+# The Queues page and the Rules page, with one queue of every kind they draw. Invented data.
+# The library numbers are `e2e/stubs/plex-title-library.mjs`; the people and groups come from the
+# landing fixtures.
+global:
+  excluded_sections: []
+
+sets:
+  - id: bob
+    label: Bob — Movies
+    kind: movies
+    source: queue
+    sections: [1, 14]
+  - id: bob_alice
+    label: Bob & Alice — Movies
+    kind: movies
+    source: queue
+    sections: [1, 14]
+  # Random-lane Picks queues: they live on the same page, and their shelf names the lane.
+  - id: bob_anime
+    label: Bob — Anime
+    kind: anime
+    source: queue
+    sections: [11]
+  - id: family_anime
+    label: Family — Anime
+    kind: anime
+    source: queue
+    sections: [11]
+  # Empty, so it is in neither lane.
+  - id: bob_docs
+    label: Bob — Documentaries
+    kind: movies
+    source: queue
+    sections: [14]
+  - id: younger
+    label: Shows & Shorts
+    kind: cartoons
+    source: rotation
+    behavior: progress
+    sections: [5]
+    item_sections: [15]
+    profiles:
+      - plex_user: Younger Kids
+        account_id: 11111111
+        allowed_ratings: [TV-Y, TV-G, G]
+        movie_ratings: [G]
+      - plex_user: Older Kids
+        account_id: 22222222
+        allowed_ratings: [TV-PG, PG]
+        movie_ratings: [PG]
+  - id: movies_rewatch
+    label: Movies
+    kind: movies
+    source: rotation
+    behavior: rewatch
+    # The older field, where a real movies queue can still have its library.
+    sections: [1]
+    profiles:
+      - plex_user: Younger Kids
+        account_id: 11111111
+        allowed_ratings: [TV-Y, PG]
+        movie_ratings: [G]

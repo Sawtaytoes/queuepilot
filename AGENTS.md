@@ -1720,14 +1720,20 @@ gate that compares a status code before against after passes on two 404s while p
 `people-test.ts` pins the 200 and fails loudly; `board-game-absorb-test.ts` now pins it too, for
 exactly this reason.
 
-The Playwright browser suites are gated on the `PLEX_TOKEN` secret and are **skipped on every
-PR**; the no-Plex browser gates always run, which is why picker/layout/routing claims belong
-there rather than in the gated block:
+**No browser script may need a real Plex.** CI has no `PLEX_TOKEN`, and a step that waits for one
+is skipped without a red check: three scripts broke that way and nobody saw it. Give a new claim a
+stub Plex (`e2e/pages-harness.ts` starts a server, a small stub library, and a browser page). The
+browser gates that always run:
 
 | Gate | What it pins |
 | --- | --- |
 | `narrow-scroll-test.ts` | the Narrow View never scrolls horizontally |
 | `drag-stability-test.ts` | a drag's PATH, not its result — reversals, re-inserts, style writes |
+| `queues-page-test.ts` | the Queues page — shelves, toolbar, a queue from New to Delete, the queue's own page |
+| `rules-page-test.ts` | the Rules page — saved values drawn on load, Save writes one binding, the preview's failure |
+| `shelf-tile-drag-test.ts` | a tile dragged along its shelf and onto another shelf, read again after a reload |
+| `kbd-undo-test.ts` | the search by keys alone, and Undo and Redo of an add |
+| `sse-test.ts` | a file changed behind the page reaches the open page |
 | `lane-drag-test.ts` | dragging across the lane divider — the promote and the demote |
 | `tile-lane-test.ts` | the tile's three controls: the select mark PAINTS when checked, and the lane button promotes / demotes |
 | `shared-plex-search-ui-test.ts` | switching to a shared Plex server reruns search; the settings accordion saves a shared-library scope, reopens checked, and the default Add search combines the home server with checked shared libraries under a synthetic grant |

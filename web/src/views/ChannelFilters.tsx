@@ -15,7 +15,9 @@ import {
   activeBinding,
   cachedRatings,
   fetchRatings,
+  librariesToSave,
   libSelection,
+  toggleLibrary,
 } from "../lib/channels"
 import type { RegistrySet, SearchHit } from "../lib/types"
 import {
@@ -67,39 +69,51 @@ export function ChannelFilters({
     ? `${channel.id}::${binding.plex_user || ""}`
     : channel.id
 
+  const libraries = libSelection(channel)
+  const audioLanguage = channel.audio_language || ""
+
+  /**
+   * What the queue has SAVED, as one string, and the identity of every box below. The page gets a
+   * new `channel` object from each background refresh, and most of them change nothing here, so
+   * the object must not reset the form: a box that was checked and not yet saved stayed checked on
+   * screen, and Save sent the value from before.
+   */
+  const savedKey = JSON.stringify([
+    profileKey,
+    stored,
+    libraries,
+    audioLanguage,
+  ])
+
   // Render the ratings checkboxes SYNCHRONOUSLY from the cache/fallback so they
   // exist immediately, then upgrade to the per-account list from Plex when it
   // arrives — the checked set is the same either way.
   const [known, setKnown] = useState<string[]>(() =>
     cachedRatings(profileKey),
   )
+  const [seededKey, setSeededKey] = useState(savedKey)
   const [ratings, setRatings] = useState<string[]>(stored)
-  const [audio, setAudio] = useState(
-    channel.audio_language || "",
-  )
-  const [showSections, setShowSections] = useState<
-    number[]
-  >([])
-  const [itemSections, setItemSections] = useState<
-    number[]
-  >([])
+  const [audio, setAudio] = useState(audioLanguage)
+  const [checkedLibraries, setCheckedLibraries] =
+    useState(libraries)
 
-  // Re-seed when the channel row or the profile key changes. `binding` and `stored` are read
-  // when it does, and a change to either alone does not re-seed.
-  const seedFilters = useEffectEvent(
-    (seedChannel: RegistrySet, seedProfileKey: string) => {
-      setKnown(cachedRatings(seedProfileKey))
-      setRatings(stored)
-      setAudio(seedChannel.audio_language || "")
+  // While rendering and not in an effect. A box reads `isChecked` once, when it is first drawn, so
+  // the values must be there before it is.
+  if (seededKey !== savedKey) {
+    setSeededKey(savedKey)
+    setRatings(stored)
+    setAudio(audioLanguage)
+    setCheckedLibraries(libraries)
+  }
 
-      const checked = libSelection(seedChannel)
-
-      setShowSections(checked.show)
-      setItemSections(checked.item)
+  // Ask again when the channel row or the profile key changes. `binding` is read when it does.
+  const loadKnownRatings = useEffectEvent(
+    (forChannel: RegistrySet, forProfileKey: string) => {
+      setKnown(cachedRatings(forProfileKey))
 
       let isStale = false
 
-      void fetchRatings(seedChannel, binding).then(
+      void fetchRatings(forChannel, binding).then(
         (found) => {
           if (!isStale) setKnown(found)
         },
@@ -112,12 +126,12 @@ export function ChannelFilters({
   )
 
   useEffect(
-    () => seedFilters(channel, profileKey),
+    () => loadKnownRatings(channel, profileKey),
     [channel, profileKey],
   )
 
   const ratingOptions = [
-    ...new Set([...known, ...stored]),
+    ...new Set([...known, ...stored, ...ratings]),
   ].map((rating) => ({
     label: rating,
     value: rating,
@@ -148,6 +162,12 @@ export function ChannelFilters({
     onChanged()
   }
 
+  const chosenLibraries = librariesToSave(
+    checkedLibraries,
+    reg?.libraries ?? [],
+    channel,
+  )
+
   const onSave = async () => {
     if (!ratings.length) {
       setStatus("Pick at least one rating", "err")
@@ -173,8 +193,7 @@ export function ChannelFilters({
           : { allowed_ratings: ratings },
         {
           audio_language: audio.trim(),
-          item_sections: itemSections,
-          sections: showSections,
+          ...chosenLibraries,
         },
       )
       await resync()
@@ -195,7 +214,7 @@ export function ChannelFilters({
 
       {/* F5: the 7 fieldsets scroll inside here; `#ch-save` stays OUTSIDE as the aside's
           pinned footer, always on screen. Every fieldset id and `.showsonly` is untouched,
-          so channels-test / verify-pr4-cutover keep passing. */}
+          so rules-page-test / verify-pr4-cutover keep passing. */}
       <div className="chfilters-scroll">
         <fieldset>
           <legend>Allowed ratings</legend>
@@ -212,29 +231,30 @@ export function ChannelFilters({
               )
             }
             options={ratingOptions}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
         </fieldset>
 
         <fieldset>
           <legend>Show libraries</legend>
           <CheckboxGroup
-            checked={showSections}
+            checked={checkedLibraries.show}
             id="ch-showlibs"
             onToggle={(sectionId, isChecked) =>
-              setShowSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (existing) => existing !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "show",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }
             options={showLibs.map((showLibrary) => ({
               label: showLibrary.title,
               value: showLibrary.id,
             }))}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
           {/* On a rewatch channel a show library means its FILMS: entries scanned as a
             single-episode series (that is how anime movies land in Plex).
@@ -247,22 +267,23 @@ export function ChannelFilters({
         <fieldset>
           <legend>Movie libraries</legend>
           <CheckboxGroup
-            checked={itemSections}
+            checked={checkedLibraries.item}
             id="ch-movielibs"
             onToggle={(sectionId, isChecked) =>
-              setItemSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (existing) => existing !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "item",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }
             options={movieLibs.map((movieLibrary) => ({
               label: movieLibrary.title,
               value: movieLibrary.id,
             }))}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
         </fieldset>
 
@@ -272,22 +293,23 @@ export function ChannelFilters({
         >
           <legend>Other videos</legend>
           <CheckboxGroup
-            checked={itemSections}
+            checked={checkedLibraries.item}
             id="ch-otherlibs"
             onToggle={(sectionId, isChecked) =>
-              setItemSections((prev) =>
-                isChecked
-                  ? [...prev, sectionId]
-                  : prev.filter(
-                      (existing) => existing !== sectionId,
-                    ),
+              setCheckedLibraries((prev) =>
+                toggleLibrary(
+                  prev,
+                  "item",
+                  sectionId,
+                  isChecked,
+                ),
               )
             }
             options={otherLibs.map((otherLibrary) => ({
               label: otherLibrary.title,
               value: otherLibrary.id,
             }))}
-            seedKey={profileKey}
+            seedKey={savedKey}
           />
         </fieldset>
 
@@ -307,7 +329,8 @@ export function ChannelFilters({
             libraries" already wears.
             (decision `2026-08-21-a-component-configured-by-props-not-a-borrowed-class`) */}
         <p className="hint" id="ch-alllibs">
-          {!showSections.length && !itemSections.length
+          {!chosenLibraries.sections.length &&
+          !chosenLibraries.item_sections.length
             ? "Every video library — check a box to narrow it."
             : "Uncheck every box to draw from all of them."}
         </p>

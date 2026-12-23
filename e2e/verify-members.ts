@@ -356,7 +356,7 @@ try {
   // Switching channels goes through the CHANNEL dropdown — since "every dynamic channel is a
   // first-class entry" (decision 2026-07-29) the profile dropdown lists only the current
   // channel's bindings, so the old `selectOption('#chprofile', 'older')` could never work.
-  // (The rewatch/movies sub-view is covered by channels-test; this fixture has no rewatch
+  // (The rewatch/movies sub-view is covered by rules-page-test; this fixture has no rewatch
   // channel, and adding one would break that suite's channel-count assertions.)
   await pickValue(
     page,

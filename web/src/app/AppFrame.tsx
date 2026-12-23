@@ -20,8 +20,8 @@ import { load } from "../state/store"
  * mounted all at once and toggle the `hidden` attribute, which is what the vanilla app did;
  * the route table replaced that on 2026-08-27. A `Suspense` boundary INSIDE a view would
  * still be wrong: the e2e suites read a view's internals in the same tick they assert the
- * container is on screen — `channels-test` does `waitForSelector('#queue:not([hidden])')` and
- * then `$('#qplay:not([hidden])')` — so the shell must not paint one commit before the body.
+ * container is on screen — `queues-page-test` waits for the queue's tiles and then reads
+ * `#qplay` — so the shell must not paint one commit before the body.
  *
  * The overlays have no such contract: every suite CLICKS them open first, and Playwright's
  * selectors auto-wait, so the one-time chunk fetch is invisible.

@@ -43,7 +43,7 @@ have dissolved**, which reopens D2 (and the D2/D4 gates):
 **CI exists now** (workflow name must stay `"CI"` — `docker-deploy.yml` keys off it). It runs:
 server `npm ci` + `node --check`, web typecheck/unit/build, `pip install -r requirements.txt`,
 Python parse+import smoke, the Python engine tests, and the browserless node e2e. Browser
-(Playwright) e2e is gated on the `PLEX_TOKEN` secret. **Any new parity gate must be added to a CI
+(Playwright) e2e runs in the `windows` job, against stubs. **Any new parity gate must be added to a CI
 step to actually guard the port.**
 
 ### D2 — LANDED (2026-08-07)

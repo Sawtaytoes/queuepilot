@@ -11,7 +11,7 @@
 // SELF-CONTAINED and NO PLEX: its own server, its own temp files, an unroutable PLEX_API_SERVER_URL.
 // The pool editor's Save is a plain PATCH, and the sets it edits come from sets.yaml — the pool
 // PREVIEW is the only thing that needs Plex, and it is allowed to fail on screen here. That is
-// what lets this run in CI's always-on browser block rather than the PLEX_TOKEN-gated one.
+// what lets this run in CI's always-on browser block.
 import { chromium } from "./playwright.js"
 import {
   killServer,

@@ -10,8 +10,11 @@ import {
   channelAccountLabel,
   fetchRatings,
   fetchScopedRatings,
+  librariesToSave,
+  libSelection,
+  toggleLibrary,
 } from "./channels"
-import type { Binding, RegistrySet } from "./types"
+import type { Binding, Library, RegistrySet } from "./types"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -182,5 +185,128 @@ describe("a rules profile gets its complete ratings vocabulary", () => {
     expect(request.mock.calls[0]?.[0]).toBe(
       "/api/ratings?uuid=profile-uuid-picked",
     )
+  })
+})
+
+describe("librariesToSave", () => {
+  const libraries: Pick<Library, "id" | "type">[] = [
+    { id: 1, type: "movie" },
+    { id: 11, type: "show" },
+    { id: 14, type: "movie" },
+  ]
+  const queue = (
+    behavior: string,
+    sections: number[],
+    itemSections: number[],
+  ) =>
+    ({
+      behavior,
+      item_sections: itemSections,
+      sections,
+    }) as unknown as RegistrySet
+
+  test("a movies queue saves each library in one field, whichever field it was in", () => {
+    const saved = queue("rewatch", [1], [11, 14])
+
+    expect(
+      librariesToSave(
+        libSelection(saved),
+        libraries,
+        saved,
+      ),
+    ).toEqual({ item_sections: [1, 14], sections: [11] })
+  })
+
+  test("a library that was unchecked is in neither field, also after Plex stopped answering", () => {
+    const saved = queue("rewatch", [1], [])
+    const checked = toggleLibrary(
+      toggleLibrary(libSelection(saved), "item", 14, true),
+      "item",
+      1,
+      false,
+    )
+
+    for (const listed of [libraries, []])
+      expect(
+        librariesToSave(checked, listed, saved),
+      ).toEqual({ item_sections: [14], sections: [] })
+  })
+
+  test("a new queue keeps what was checked when Plex stops answering", () => {
+    expect(
+      librariesToSave({ item: [1], show: [11] }, [], null),
+    ).toEqual({ item_sections: [1], sections: [11] })
+  })
+
+  test("a library that is not listed is kept when the queue has moved it meanwhile", () => {
+    const saved = queue("progress", [], [99])
+
+    expect(
+      librariesToSave(
+        { item: [], show: [99] },
+        libraries,
+        saved,
+      ),
+    ).toEqual({ item_sections: [], sections: [99] })
+  })
+
+  test("a box that is checked moves its library to the box's own field", () => {
+    const cases = [
+      ["item", 1, queue("progress", [1], [])],
+      ["show", 11, queue("progress", [], [11])],
+    ] as const
+
+    for (const [group, id, saved] of cases)
+      for (const listed of [libraries, []])
+        expect(
+          librariesToSave(
+            toggleLibrary(
+              libSelection(saved),
+              group,
+              id,
+              true,
+            ),
+            listed,
+            saved,
+          ),
+        ).toEqual({
+          item_sections: group === "item" ? [id] : [],
+          sections: group === "show" ? [id] : [],
+        })
+  })
+
+  test("a box that is unchecked and checked again saves its library once", () => {
+    const saved = queue("rewatch", [1], [])
+    const checked = toggleLibrary(
+      toggleLibrary(libSelection(saved), "item", 1, false),
+      "item",
+      1,
+      true,
+    )
+
+    for (const listed of [libraries, []])
+      expect(
+        librariesToSave(checked, listed, saved),
+      ).toEqual({ item_sections: [1], sections: [] })
+  })
+
+  test("while Plex does not answer, every library stays where it was", () => {
+    const saved = queue("rewatch", [11, 99], [1])
+
+    expect(
+      librariesToSave(libSelection(saved), [], saved),
+    ).toEqual({ item_sections: [1], sections: [11, 99] })
+  })
+
+  test("a movie library in the shows field has no checked box, so it is not saved", () => {
+    const saved = queue("progress", [1, 11], [])
+
+    expect(
+      librariesToSave(
+        libSelection(saved),
+        libraries,
+        saved,
+      ),
+    ).toEqual({ item_sections: [], sections: [11] })
   })
 })

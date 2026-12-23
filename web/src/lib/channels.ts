@@ -1,5 +1,10 @@
 import { api } from "./api"
-import type { Binding, Profile, RegistrySet } from "./types"
+import type {
+  Binding,
+  Library,
+  Profile,
+  RegistrySet,
+} from "./types"
 
 /**
  * Content ratings come from Plex per-account (`GET /api/ratings`); this list is
@@ -186,9 +191,76 @@ export function libSelection(
   if ((ch?.behavior || ch?.mode) !== "rewatch")
     return { item: items, show: secs }
 
-  const both = [...secs, ...items]
+  const both = [...new Set([...secs, ...items])]
 
   return { item: both, show: both }
+}
+
+/** The libraries a Rules form has checked, per picker group. */
+export type CheckedLibraries = {
+  item: number[]
+  show: number[]
+}
+
+/**
+ * What is checked after one box changes. The library leaves BOTH groups first, because
+ * `libSelection` can put it in both, or in the one where it has no box. Then a checked one goes to
+ * the group of its box.
+ */
+export function toggleLibrary(
+  checked: CheckedLibraries,
+  group: keyof CheckedLibraries,
+  id: number,
+  isChecked: boolean,
+): CheckedLibraries {
+  const rest = {
+    item: checked.item.filter(
+      (checkedId) => checkedId !== id,
+    ),
+    show: checked.show.filter(
+      (checkedId) => checkedId !== id,
+    ),
+  }
+
+  return isChecked
+    ? { ...rest, [group]: [...rest[group], id] }
+    : rest
+}
+
+/**
+ * The two library fields to save, with each library in ONE of them: the field of the group that
+ * draws its box.
+ *
+ * At the Save and not when the form opens, because the library list can change while it is open:
+ * it is empty while Plex does not answer. A library that is not listed then is kept in the group
+ * where it is. When it is in both, it stays in the field where the queue has it.
+ * (decision `2026-07-29-rewatch-pool-follows-the-channels-own-libraries`)
+ */
+export function librariesToSave(
+  checked: CheckedLibraries,
+  libraries: Pick<Library, "id" | "type">[],
+  saved: RegistrySet | null | undefined,
+) {
+  const typeOf = new Map(
+    libraries.map((library) => [library.id, library.type]),
+  )
+  const isInShows = (id: number) => {
+    const type = typeOf.get(id)
+
+    if (type === "show") return true
+    if (type === "movie") return false
+    if (!checked.item.includes(id)) return true
+    if (!checked.show.includes(id)) return false
+
+    return (saved?.sections || []).includes(id)
+  }
+
+  return {
+    item_sections: checked.item.filter(
+      (id) => !isInShows(id),
+    ),
+    sections: checked.show.filter(isInShows),
+  }
 }
 
 /**
