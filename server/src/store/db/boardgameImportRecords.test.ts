@@ -4,7 +4,10 @@
 // Everything here runs the REAL import, and most of it asks one question: is the full record of
 // one game still there? Cast and titles are invented. This repo is public.
 import { describe, expect, test } from "vitest"
-import { normalize } from "../../boardgames/import/grouping.js"
+import {
+  normalize,
+  slugify,
+} from "../../boardgames/import/grouping.js"
 import { defined } from "../../defined.js"
 import {
   openSqlite,
@@ -425,6 +428,35 @@ describe("a box is sold", () => {
     expect(recordOf(db, "lantern")).toEqual(FULL)
   })
 
+  test.each([
+    ["alone", [BASE, DUEL]],
+    [
+      "beside another edition",
+      [BASE, DUEL, row("Lantern: Anniversary", 100033)],
+    ],
+  ])(
+    "both boxes, and the base is bought again %s: it goes back to its game",
+    (_name, rows) => {
+      const db = shelf([BASE, DELUXE, DUEL])
+      fill(db, "lantern")
+      applyBoardGameSync([DELUXE, DUEL], db)
+      applyBoardGameSync([DUEL], db)
+      expect(isExcluded(db, "lantern")).toBe(true)
+      applyBoardGameSync(rows, db)
+      expect(isExcluded(db, "lantern")).toBe(false)
+      expect(labels(db, "lantern")).toContain("Lantern")
+      expect(recordOf(db, "lantern")).toEqual(FULL)
+      applyBoardGameSync([...rows, DELUXE], db)
+      expect(labels(db, "lantern")).toEqual(
+        expect.arrayContaining([
+          "Lantern",
+          "Lantern: Deluxe",
+        ]),
+      )
+      expect(listBoardGames(db)).toHaveLength(2)
+    },
+  )
+
   test("the base of an expansion: the expansion does not go to another game", () => {
     const rows = [BASE, STORM, row("Lantern: Duel", 100035)]
     const db = shelf(rows)
@@ -809,6 +841,49 @@ describe("a rule moves every box of a game", () => {
     },
   )
 
+  test.each([
+    ["first", "quarry", "quarry-2", "Quarry!"],
+    ["last", "quarry-2", "quarry", "Quarry?"],
+  ])(
+    "a game that was sold and bought again does not count as taken off by the owner (%s)",
+    (_name, owners, sold, kept) => {
+      const ox = row("Ox", 100061)
+      const rows = [
+        row("Quarry!", 100041),
+        row("Quarry?", 100042),
+        ox,
+      ]
+      const db = shelf(rows)
+      takeOff(db, owners)
+      applyBoardGameSync(
+        rows.filter(
+          (one) => one === ox || one.name === kept,
+        ),
+        db,
+      )
+      expect(isExcluded(db, sold)).toBe(true)
+      prefixRule(db, "quarry", "quarries", "Quarries")
+      applyBoardGameSync(rows, db)
+      expect(isExcluded(db, "quarries")).toBe(false)
+    },
+  )
+
+  test("a new game starts with the settings of the title that has some", () => {
+    const rows = [
+      row("Quarry!", 100041),
+      row("Quarry?", 100042),
+      row("Ox", 100061),
+    ]
+    const db = shelf(rows)
+    // Sold and bought again, so it has a row of settings with nothing in it.
+    applyBoardGameSync(rows.slice(1), db)
+    applyBoardGameSync(rows, db)
+    fill(db, "quarry-2")
+    prefixRule(db, "quarry", "quarries", "Quarries")
+    applyBoardGameSync(rows, db)
+    expect(recordOf(db, "quarries")).toEqual(FULL)
+  })
+
   test("a rule that sends a game away and then back", () => {
     const db = shelf([DELUXE, DUEL])
     fill(db, EDITION)
@@ -897,6 +972,29 @@ test("a way to play of a game that a rule moves names its box there", () => {
     { boxId: boxId(db, "all-lanterns", "Lantern: Deluxe") },
   ])
 })
+
+test.each([
+  [
+    "a title that differs by a symbol",
+    "Quarry?",
+    "quarry-2",
+  ],
+  ["the base of an edition", "Lantern", EDITION],
+])(
+  "two copies of %s are two boxes of one game",
+  (_n, name, id) => {
+    const rows = [row("Quarry!", 100041), DELUXE]
+    const db = shelf(rows)
+    const copy = row(name, 100045)
+    for (let night = 0; night < 2; night += 1) {
+      applyBoardGameSync([copy, ...rows, copy], db)
+      expect(
+        labels(db, id).filter((label) => label === name),
+      ).toHaveLength(2)
+      expect(boxNames(db)).toHaveLength(4)
+    }
+  },
+)
 
 test("a box whose id another game's box has gets another id", () => {
   const db = shelf([])
@@ -1144,6 +1242,14 @@ describe("a title with no box left", () => {
     },
   )
 
+  test("gets the box with its name back, also beside its base", () => {
+    const db = bare()
+    fill(db, EDITION)
+    applyBoardGameSync([DUEL, BASE, DELUXE], db)
+    expect(labels(db, EDITION)).toContain("Lantern: Deluxe")
+    expect(recordOf(db, EDITION)).toEqual(FULL)
+  })
+
   test("goes when it holds only what the server wrote", () => {
     const db = bare()
     insert(db, "board_game_links", {
@@ -1219,6 +1325,7 @@ test("whatever the shelf does, no import loses a record", () => {
     }
     const db = shelf(rows)
     let plays = 0
+    let sold: SourceRow[] = []
     const story = [rows.map((one) => one.name).join(", ")]
     for (let night = 0; night < 8; night += 1) {
       for (const { id } of listBoardGames(db)) {
@@ -1232,6 +1339,9 @@ test("whatever the shelf does, no import loses a record", () => {
       const event = pick([
         "buy",
         "buy",
+        "buy again",
+        "copy",
+        "sell",
         "sell",
         "rename",
         "short",
@@ -1242,8 +1352,21 @@ test("whatever the shelf does, no import loses a record", () => {
         const one = bought()
         rows = [...without(rows, one.name), one]
         answer = rows
-      } else if (event === "sell" && rows.length > 1) {
-        rows = without(rows, pick(rows).name)
+      } else if (event === "buy again" && sold.length > 0) {
+        const one = pick(sold)
+        rows = [...without(rows, one.name), one]
+        answer = rows
+      } else if (event === "copy") {
+        rows = [...rows, pick(rows)]
+        answer = rows
+      } else if (event === "sell") {
+        const { name } = pick(rows)
+        if (without(rows, name).length === 0) continue
+        sold = [
+          ...sold,
+          ...rows.filter((one) => one.name === name),
+        ]
+        rows = without(rows, name)
         answer = rows
       } else if (event === "rename") {
         const old = pick(rows)
@@ -1266,6 +1389,9 @@ test("whatever the shelf does, no import loses a record", () => {
           prefixRule(db, word, `family-${night}`, word)
       }
       const before = homes(db)
+      const games = new Map(
+        listBoardGames(db).map((one) => [one.id, one.name]),
+      )
       applyBoardGameSync(
         random() < 0.5 ? answer : [...answer].reverse(),
         db,
@@ -1287,14 +1413,42 @@ test("whatever the shelf does, no import loses a record", () => {
             after.get(name),
             `${name} in ${story.join(" | ")}`,
           ).toBe(home)
+        // A box that has a game of its own name goes to a game of that name.
+        const isGame = answer.some(
+          (one) =>
+            one.name === name && one.kind === "standalone",
+        )
+        if (
+          home === undefined &&
+          !isRuled &&
+          isGame &&
+          games.get(slugify(name)) === name
+        )
+          expect(
+            games.get(after.get(name) ?? ""),
+            `${name} came back in ${story.join(" | ")}`,
+          ).toBe(name)
       }
       expect(
         listBoardGamePlays(db),
         story.join(" | "),
       ).toHaveLength(plays)
-      expect(boxNames(db)).toEqual([
-        ...new Set(boxNames(db)),
-      ])
+      // One box for each copy, and all of them in one game.
+      const boxes = listBoardGames(db).flatMap((one) =>
+        one.boxes.map((box) => `${box.label} in ${one.id}`),
+      )
+      for (const { kind, name } of answer)
+        if (kind === "standalone")
+          expect(
+            boxes.filter((box) =>
+              box.startsWith(`${name} in `),
+            ),
+            story.join(" | "),
+          ).toEqual(
+            answer
+              .filter((one) => one.name === name)
+              .map(() => `${name} in ${after.get(name)}`),
+          )
     }
   }
 })

@@ -103,11 +103,10 @@ export function loadGroupingRules(
       ),
   )
 
-  const gamesWithoutBox = new Map(
+  const gameNames = new Map(
     prepareChecked<{ id: string; name: string }>(
       db,
-      `SELECT id, name FROM board_games
-        WHERE id NOT IN (SELECT game_id FROM board_game_boxes)`,
+      "SELECT id, name FROM board_games",
     )
       .all({})
       .map(({ id, name }) => [id, name] as const),
@@ -116,7 +115,7 @@ export function loadGroupingRules(
   return {
     confirmedSeparate,
     currentGames,
-    gamesWithoutBox,
+    gameNames,
     owner,
     prefixes,
   }

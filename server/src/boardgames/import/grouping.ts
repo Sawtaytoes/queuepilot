@@ -130,8 +130,8 @@ export interface GroupingRules {
    * new to the shelf is matched by its name.
    */
   currentGames?: ReadonlyMap<string, CurrentGame>
-  /** Game id → name, for the games that have no box. Only a box with that very name joins one. */
-  gamesWithoutBox?: ReadonlyMap<string, string>
+  /** Game id → name, for every game there is, also one that is off the shelf or has no box. */
+  gameNames?: ReadonlyMap<string, string>
 }
 
 export const NO_GROUPING_RULES: GroupingRules = {
@@ -305,21 +305,20 @@ export const groupBoxes = (
     .map(({ box }) => box)
 
   /**
-   * Ids a new game must not take: those of the games on the shelf, and those a rule gives a box.
-   * A box that needs a new id is in no game, so an old game's plays are not its plays. The one
-   * exception is a box with the very name and id of a game that is here without it.
+   * Id → name of every game there is, on the shelf or not, and of every game a rule gives a box.
+   * A new game takes none of these ids: a box that needs a new id is in no game, so an old game's
+   * plays are not its plays. The one exception is a box with the very name and id of a game that
+   * is here without it, such as a base game that was sold and is bought again.
    */
-  const reservedIds = new Set([
-    ...rules.owner.map((row) => row.gameId),
-    ...placed.keys(),
-    ...[...(rules.currentGames?.values() ?? [])].map(
-      (game) => game.id,
+  const nameById = new Map([
+    ...rules.owner.map(
+      (row) => [row.gameId, row.gameName] as const,
     ),
-    ...(rules.gamesWithoutBox?.keys() ?? []),
+    ...(rules.gameNames ?? []),
+    ...[...placed.values()].map(
+      (game) => [game.id, game.name] as const,
+    ),
   ])
-  const isMissingFrom = (name: string, id: string) =>
-    (placed.get(id)?.name ??
-      rules.gamesWithoutBox?.get(id)) === name
 
   const freeId = (name: string): string => {
     const base = slugify(name) || "game"
@@ -327,7 +326,7 @@ export const groupBoxes = (
     for (
       let suffix = 2;
       usedIds.has(id) ||
-      (reservedIds.has(id) && !isMissingFrom(name, id));
+      (nameById.has(id) && nameById.get(id) !== name);
       suffix += 1
     )
       id = `${base}-${suffix}`
@@ -553,6 +552,19 @@ export const groupBoxes = (
       continue
     }
 
+    // A second copy is a second box of the same game, whatever put the first one there.
+    const copyId = assignments.get(box.name)
+    if (copyId !== undefined) {
+      addGame(
+        {
+          gameId: copyId,
+          gameName: nameOf(copyId, box.name),
+        },
+        box.name,
+      )
+      continue
+    }
+
     // Already have this EXACT title? A second copy is a second box, not a second game. Same
     // normalized form but a different original is the symbol case above: two games, reported
     // rather than merged.
@@ -579,6 +591,10 @@ export const groupBoxes = (
       continue
     }
 
+    /** The game with this very name is here, without this box. */
+    const isBack =
+      nameById.get(freeId(box.name)) === box.name
+
     // A box whose title is another title plus an edition marker is another BOX of it. Anything
     // else is a new game, flagged so somebody can say otherwise.
     const parent = longestPrefixMatch(
@@ -590,6 +606,7 @@ export const groupBoxes = (
         .slice(parent.prefix.length)
         .trim()
       if (
+        !isBack &&
         EDITION_MARKER.test(remainder) &&
         !rules.confirmedSeparate.has(normalized)
       ) {
@@ -604,10 +621,7 @@ export const groupBoxes = (
       }
     }
 
-    const editionGameId = isMissingFrom(
-      box.name,
-      freeId(box.name),
-    )
+    const editionGameId = isBack
       ? undefined
       : editionGameOf(box.name)
     if (editionGameId !== undefined) {

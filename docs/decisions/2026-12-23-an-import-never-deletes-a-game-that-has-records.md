@@ -18,8 +18,8 @@
    - When two editions are two games, the base starts a third game, because either could be meant.
    - An edition that somebody confirmed as a game of its own stays alone.
 3. **A sold game stays, off the shelf.** This does not change: the sync marks it removed, and it
-   comes back with its records when the box does. When one of two boxes is sold, the game stays on
-   the shelf.
+   comes back with its records when the box does, or when a box with the game's own name does. When
+   one of two boxes is sold, the game stays on the shelf.
 4. **A listing with a new name is the same box.** The import knows it by its BoardGameGeek id, when
    one old name left the collection and one new name arrived for that id. The owner's rules and the
    merge records that name the box follow it. When the new name already belongs to another box, a
@@ -31,7 +31,8 @@
 6. **The last step deletes only a game with no box and nothing a person gave it.** A play, a "knows
    the rules" record, a tag, a link, a way to play, a merged title, a note, a chosen cover, a
    corrected number, or the owner's choice about the shelf each keep the game. What only the server
-   wrote does not. Such a game keeps its id too: a new box joins it only when it has the same name.
+   wrote does not. A new box never takes the id of another game, also one that is
+   off the shelf or has no box, unless it has that game's name.
 7. **A failed or empty answer writes nothing.** This does not change. A short answer takes games off
    the shelf until the next good one, and costs no record.
 

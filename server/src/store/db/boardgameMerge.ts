@@ -698,31 +698,45 @@ export const absorbTitle = (
 }
 
 /**
- * A game that a rule has just made has no settings of its own. It starts with those of the title
- * it is made from, so a note or a cover does not leave the screen, and a game that somebody took
- * off the shelf stays off it.
+ * A game that a rule has just made has no settings of its own. It starts with those of the first
+ * title that has any, so a note or a cover does not leave the screen. It is off the shelf only when
+ * the OWNER took every one of those titles off it: a sync decides about its own removals again.
  */
 export const startWithSettings = (
   db: SqliteDatabase,
   gameId: string,
   fromIds: readonly string[],
 ): void => {
-  const settings = fromIds.map((id) =>
-    prepareChecked<StoredRow>(
+  const settings = fromIds.map((id) => {
+    const {
+      is_excluded: isExcluded,
+      is_excluded_source: source,
+      ...corrections
+    } = prepareChecked<StoredRow>(
       db,
       "SELECT * FROM board_game_overrides WHERE game_id = :id",
-    ).get({ id }),
+    ).get({ id }) ?? {}
+    return {
+      corrections,
+      isOffShelf: isExcluded === 1 && source === "owner",
+    }
+  })
+  const isOffShelf = settings.every((one) => one.isOffShelf)
+  const first = settings.find(({ corrections }) =>
+    Object.entries(corrections).some(
+      ([name, value]) =>
+        value !== null &&
+        name !== "game_id" &&
+        name !== "updated_at",
+    ),
   )
-  const first = settings.find((row) => row !== undefined)
-  if (!first) return
-  const isOffShelf = settings.every(
-    (row) => row?.is_excluded === 1,
-  )
+  if (!first && !isOffShelf) return
   insertRow(db, "board_game_overrides", {
-    ...first,
+    updated_at: new Date().toISOString(),
+    ...first?.corrections,
     game_id: gameId,
-    ...(first.is_excluded === 1 && !isOffShelf
-      ? { is_excluded: null, is_excluded_source: null }
+    ...(isOffShelf
+      ? { is_excluded: 1, is_excluded_source: "owner" }
       : {}),
   })
 }
