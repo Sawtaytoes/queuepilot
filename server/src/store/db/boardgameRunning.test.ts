@@ -238,7 +238,7 @@ describe("end", () => {
       () => cancelRunningGame(old, db),
     ])
       expect(refusal(work)).toBe(
-        "409 That game is not running any more.",
+        "409 That game is not running anymore.",
       )
     expect(running(db, 5)).toMatchObject({
       pausedAt: null,

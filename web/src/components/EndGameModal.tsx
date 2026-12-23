@@ -6,10 +6,7 @@ import {
   BEDTIME_MERIDIEM_OPTIONS,
   bedtimeMinuteOptions,
 } from "../lib/bedtime"
-import {
-  claimsFailedLabel,
-  proposeClaims,
-} from "../lib/knownHow"
+import { proposeClaims } from "../lib/knownHow"
 import {
   checkEnd,
   durationLabel,
@@ -31,7 +28,6 @@ import {
   refreshRunningGame,
   useRunningGame,
 } from "../state/runningGame"
-import { setStatus } from "../state/store"
 import {
   LoggedPlay,
   type LoggedPlayResult,
@@ -65,9 +61,17 @@ export function EndGameModal({
   )
   const [isSaving, setIsSaving] = useState(false)
   const [logged, setLogged] = useState<
-    | (LoggedPlayResult & { gameId: string; note: string })
+    | (LoggedPlayResult & {
+        gameId: string
+        note: string
+        title: string
+      })
     | null
   >(null)
+  // Said here, because the dialog covers the header and the front page has none.
+  const [problem, setProblem] = useState<string | null>(
+    null,
+  )
   const isGone =
     running?.playId !== opened.playId &&
     !logged &&
@@ -81,9 +85,12 @@ export function EndGameModal({
       : null)
   const endedAt =
     parts && endPartsMs(parts, game.startedAt, serverNow)
-  const end = parts
-    ? checkEnd(game, endedAt, serverNow)
-    : { seconds: playedSeconds }
+  const end =
+    isForgotten && !chosen
+      ? { problem: "Choose when the game ended." }
+      : parts
+        ? checkEnd(game, endedAt, serverNow)
+        : { seconds: playedSeconds }
 
   const pick =
     (key: keyof EndParts) =>
@@ -94,6 +101,7 @@ export function EndGameModal({
   const log = async () => {
     if ("problem" in end || isSaving) return
     setIsSaving(true)
+    setProblem(null)
     try {
       const { knownHow, play } = await endGame(
         game.playId,
@@ -112,19 +120,17 @@ export function EndGameModal({
             people.some((person) => person.id === id),
         ),
       })
-      if (claims.failed !== null)
-        setStatus(claimsFailedLabel(claims.failed), "err")
       noteClaimsChanged()
       setLogged({
         ...claims,
         gameId: play.gameId,
         note: `Play time ${durationLabel(play.durationSeconds ?? 0)}.`,
         personIds: play.personIds,
+        title: game.title,
       })
     } catch (error) {
-      setStatus(
+      setProblem(
         `Could not log the play: ${(error as Error).message}`,
-        "err",
       )
       // A page that slept does not know what runs now.
       void refreshRunningGame()
@@ -181,7 +187,7 @@ export function EndGameModal({
       onSubmit={() => void log()}
       title={
         logged
-          ? `Logged: ${game.title}`
+          ? `Logged: ${logged.title}`
           : `End ${game.title}?`
       }
       titleId="endgamemodal-title"
@@ -274,6 +280,15 @@ export function EndGameModal({
               ? end.problem
               : `Play time ${durationLabel(end.seconds)}`}
           </p>
+          {problem ? (
+            <p
+              className="subhint"
+              id="endgame-problem"
+              role="alert"
+            >
+              {problem}
+            </p>
+          ) : null}
         </>
       )}
     </Modal>

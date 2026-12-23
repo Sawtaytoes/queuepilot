@@ -127,7 +127,7 @@ const runningGame = (): RunningGameState | null => {
   }
 }
 
-/** The running game changed: started, paused, resumed, ended, cancelled, renamed, or merged. */
+/** The running game changed: started, paused, resumed, ended, canceled, renamed, or merged. */
 export const broadcastRunningGame = (): void => {
   const state = runningGame()
   if (state) broadcast("board-game", state)

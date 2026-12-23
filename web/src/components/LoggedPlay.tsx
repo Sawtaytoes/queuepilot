@@ -1,7 +1,10 @@
 import { Button } from "@charcuterie/ui"
 import { useState } from "react"
 import { knownHowLabel } from "../lib/boardGames"
-import { setClaim } from "../lib/knownHow"
+import {
+  claimsFailedLabel,
+  setClaim,
+} from "../lib/knownHow"
 import type { ActivityId } from "../lib/tonight"
 import type { Person } from "../lib/types"
 import { noteClaimsChanged } from "../state/runningGame"
@@ -13,6 +16,8 @@ export type LoggedPlayResult = {
   personIds: readonly string[]
   /** Who this finish CREATED a claim for. Exactly what Undo takes back — no more. */
   created: readonly string[]
+  /** Why a claim was not saved, or null. */
+  failed: string | null
   /** Everybody who knows the game now. */
   known: readonly string[]
 }
@@ -45,6 +50,12 @@ export function LoggedPlay({
     ...result.created,
   ])
   const [known, setKnown] = useState([...result.known])
+  // Said here and not in the header, which a dialog covers and the front page does not have.
+  const [problem, setProblem] = useState(
+    result.failed === null
+      ? null
+      : claimsFailedLabel(result.failed),
+  )
 
   const label = knownHowLabel(activity)
   const listOf = (ids: readonly string[]) =>
@@ -59,6 +70,7 @@ export function LoggedPlay({
   /** Take back exactly the claims this finish created, and say so. */
   const undo = async () => {
     setIsBusy(true)
+    setProblem(null)
     try {
       for (const personId of created) {
         setKnown(await setClaim(gameId, personId, false))
@@ -71,15 +83,24 @@ export function LoggedPlay({
         "ok",
       )
     } catch (error) {
-      setStatus(
+      setProblem(
         `Could not undo that: ${(error as Error).message}`,
-        "err",
       )
     } finally {
       setIsBusy(false)
       noteClaimsChanged()
     }
   }
+
+  const problemLine = problem ? (
+    <p
+      className="subhint"
+      id={`${idPrefix}-problem`}
+      role="alert"
+    >
+      {problem}
+    </p>
+  ) : null
 
   if (isCustomizing) {
     return (
@@ -104,13 +125,13 @@ export function LoggedPlay({
               )
               void setClaim(gameId, value, isChecked)
                 .then((saved) => {
+                  setProblem(null)
                   setKnown(saved)
                   noteClaimsChanged()
                 })
                 .catch((error: unknown) =>
-                  setStatus(
+                  setProblem(
                     `Could not save that: ${(error as Error).message}`,
-                    "err",
                   ),
                 )
             }}
@@ -121,6 +142,7 @@ export function LoggedPlay({
             seedKey={`${gameId}:known:${known.join(",")}`}
           />
         </div>
+        {problemLine}
         <div className="mpactions">
           <Button
             id={`${idPrefix}-donecustom`}
@@ -147,6 +169,7 @@ export function LoggedPlay({
           ? `Nobody is marked as "${label.toLowerCase()}" for this one.`
           : `${label}: ${listOf(known)}.`}
       </p>
+      {problemLine}
       <div className="mpactions">
         <Button
           id={`${idPrefix}-change`}

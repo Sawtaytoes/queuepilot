@@ -106,7 +106,7 @@ const coverUrlOf = (
     : null
 }
 
-/** The game with this id, or a refusal: it ended, it was cancelled, or another one runs now. */
+/** The game with this id, or a refusal: it ended, it was canceled, or another one runs now. */
 const requireRow = (
   db: SqliteDatabase,
   id: string,
@@ -114,7 +114,7 @@ const requireRow = (
   const row = readRow(db)
   if (row?.id !== id)
     throw new RunningGameRefusal(
-      "That game is not running any more.",
+      "That game is not running anymore.",
       409,
     )
   return row

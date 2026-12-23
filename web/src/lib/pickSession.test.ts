@@ -8,6 +8,7 @@ import {
   PICK_SESSION_MAX_AGE_MS,
   type QueuePickSession,
   readPickSession,
+  withFreshGames,
   writePickSession,
 } from "./pickSession"
 
@@ -291,4 +292,30 @@ describe("a queue session is its own shape", () => {
       ),
     ).toBeNull()
   })
+})
+
+test("a card gets the plays its game has now, and an unknown game stays as it was drawn", () => {
+  const drawn = session()
+  const [first] = drawn.candidates
+  if (!first) throw new Error("the fixture has a card")
+  const fresh = withFreshGames(
+    drawn,
+    new Map([
+      [
+        first.game.id,
+        {
+          ...first.game,
+          averagePlaySeconds: 3_600,
+          playCount: 7,
+          timedPlayCount: 1,
+        },
+      ],
+    ]),
+  ) as BoardGamePickSession
+  expect(fresh.candidates[0]).toMatchObject({
+    game: { averagePlaySeconds: 3_600 },
+    playCount: 7,
+    verdict: first.verdict,
+  })
+  expect(withFreshGames(drawn, new Map())).toEqual(drawn)
 })

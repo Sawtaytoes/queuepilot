@@ -78,10 +78,10 @@ The web app uses these. Each answers with the state above, or with `{"error": "�
 | Request | Body | Refused |
 | --- | --- | --- |
 | `POST /api/board-games/plays/running` | `{gameId, personIds}` | 409 while another game runs |
-| `POST /api/board-games/plays/running/<playId>/pause` | — | 409 when that game is not running any more |
+| `POST /api/board-games/plays/running/<playId>/pause` | — | 409 when that game is not running anymore |
 | `POST /api/board-games/plays/running/<playId>/resume` | — | the same |
 | `POST /api/board-games/plays/running/<playId>/end` | `{endedAt?}`, ISO 8601 with its time zone | the same, and 400 for an end time before the start or in the future, or for none after `forgottenAfterSeconds` |
-| `DELETE /api/board-games/plays/running/<playId>` | — | 409 when that game is not running any more |
+| `DELETE /api/board-games/plays/running/<playId>` | — | 409 when that game is not running anymore |
 
 End also answers with `play`, the play it logged, and `knownHow`, the "Knows the rules" records of
 the game. A second End for the same `playId` gives the same play.

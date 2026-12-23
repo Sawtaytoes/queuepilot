@@ -27,7 +27,7 @@ export function durationLabel(seconds: number): string {
 
 /** In an open question about a game that stopped on another page. */
 export const GAME_GONE =
-  "This game is not running any more. Somebody ended it or cancelled it on another page."
+  "This game is not running anymore. Somebody ended it or canceled it on another page."
 
 /** "3 people", "1 person", "nobody named". */
 export const peopleLabel = (count: number): string =>

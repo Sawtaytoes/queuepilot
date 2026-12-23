@@ -24,19 +24,33 @@ export function CancelGameModal({
   const isGone =
     running?.playId !== opened.playId && !isSaving
 
+  // Said here, because the dialog covers the header and the front page has none.
+  const [problem, setProblem] = useState<string | null>(
+    null,
+  )
+
+  const close = () => {
+    if (!isSaving) closeRunningGameDialog()
+  }
+
   const cancel = async () => {
+    if (isSaving || isGone) return
     setIsSaving(true)
+    setProblem(null)
     try {
       await cancelGame(game.playId)
       setStatus(
-        `Cancelled ${game.title}. No play was logged.`,
+        `Canceled ${game.title}. No play was logged.`,
         "ok",
       )
+      closeRunningGameDialog()
     } catch (error) {
-      setStatus((error as Error).message, "err")
+      setProblem(
+        `Could not cancel the game: ${(error as Error).message}`,
+      )
       void refreshRunningGame()
     } finally {
-      closeRunningGameDialog()
+      setIsSaving(false)
     }
   }
 
@@ -49,7 +63,8 @@ export function CancelGameModal({
             appearance="outline"
             id="cancelgame-keep"
             intent="neutral"
-            onClick={closeRunningGameDialog}
+            isDisabled={isSaving}
+            onClick={close}
           >
             {isGone ? "Close" : "Keep playing"}
           </Button>
@@ -67,7 +82,7 @@ export function CancelGameModal({
       }
       id="cancelgamemodal"
       isOpen
-      onClose={closeRunningGameDialog}
+      onClose={close}
       onSubmit={() => void cancel()}
       title={`Cancel ${game.title}?`}
       titleId="cancelgamemodal-title"
@@ -77,6 +92,15 @@ export function CancelGameModal({
           ? GAME_GONE
           : "The time is thrown away, and no play is logged."}
       </p>
+      {problem && !isGone ? (
+        <p
+          className="subhint"
+          id="cancelgame-problem"
+          role="alert"
+        >
+          {problem}
+        </p>
+      ) : null}
     </Modal>
   )
 }

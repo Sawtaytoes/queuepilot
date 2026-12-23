@@ -13,6 +13,7 @@ import {
   type PickSession,
   type QueuePickSession,
   readPickSession,
+  withFreshGames,
   writePickSession,
 } from "../lib/pickSession"
 import { WATCH_PLAY_PATH } from "../lib/routePaths"
@@ -189,28 +190,46 @@ export function ResultView({
     }
   }
 
-  const claimsRead = useRef(0)
-  const refreshClaims = async () => {
+  const gamesRead = useRef(0)
+  /** Read each card's game again: its plays, its average play time, and who knows the rules. */
+  const refreshGames = async () => {
     if (session?.kind !== "board-game") return
-    const first = session.candidates[0]
-    if (!first) return
-    claimsRead.current += 1
-    const read = claimsRead.current
-    const answer = await api<BoardGameResponse>(
-      "GET",
-      `/api/board-games/${encodeURIComponent(first.game.id)}`,
+    gamesRead.current += 1
+    const read = gamesRead.current
+    const answers = await Promise.all(
+      session.candidates.map(
+        async ({ game }) =>
+          [
+            game.id,
+            await api<BoardGameResponse>(
+              "GET",
+              `/api/board-games/${encodeURIComponent(game.id)}`,
+            ),
+          ] as const,
+      ),
     )
     // Two changes close together ask twice, and the first answer can come last.
-    if (read === claimsRead.current)
-      setKnownHow(answer.knownHow ?? [])
+    if (read !== gamesRead.current) return
+    const games = new Map(
+      answers.map(([id, answer]) => [id, answer.game]),
+    )
+    setKnownHow(
+      answers.flatMap(([, answer]) => answer.knownHow),
+    )
+    setSession((shown) =>
+      shown ? withFreshGames(shown, games) : shown,
+    )
+    const kept = readPickSession()
+    if (kept && session.origin === "pick")
+      writePickSession(withFreshGames(kept, games))
   }
 
-  // The end of a running game can renew a claim, and Change and Undo write one.
+  // The end of a running game logs a play, and Change and Undo write a claim.
   const { logCount } = useRunningGame()
   useEffectOnChange(logCount, () => {
     if (logCount > 0)
-      void refreshClaims().catch(() => {
-        /* the card keeps the claims it has */
+      void refreshGames().catch(() => {
+        /* the cards keep what they have */
       })
   })
 
@@ -258,7 +277,7 @@ export function ResultView({
                 guestCount={session.guestCount}
                 idPrefix="result"
                 knownHow={knownHow}
-                onLogged={refreshClaims}
+                onLogged={refreshGames}
                 people={people}
                 personIds={session.personIds}
               />
@@ -354,7 +373,7 @@ export function ResultView({
                             guestCount={session.guestCount}
                             idPrefix={`shortlist-${candidate.game.id}`}
                             knownHow={knownHow}
-                            onLogged={refreshClaims}
+                            onLogged={refreshGames}
                             people={people}
                             personIds={session.personIds}
                           />

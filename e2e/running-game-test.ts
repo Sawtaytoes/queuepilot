@@ -271,6 +271,24 @@ try {
   )
   await page.click("#running-game-end")
   await page.waitForSelector("#endgame-log")
+  await page.route("**/running/*/end", (route) =>
+    route.fulfill({
+      json: { error: "invented" },
+      status: 500,
+    }),
+  )
+  await page.click("#endgame-log")
+  const refused = await waitText(
+    page,
+    "#endgame-problem",
+    "Could not log",
+  )
+  ok(
+    "an End that fails says so in the dialog, and the game runs on",
+    refused.includes("invented") && runningId() === id,
+    refused,
+  )
+  await page.unroute("**/running/*/end")
   await page.click("#endgame-log")
   await page.waitForSelector("#endgame-result", {
     timeout: 15000,
@@ -474,7 +492,7 @@ try {
       await waitText(
         other,
         "#endgame-gone",
-        "not running any more",
+        "not running anymore",
       )
     ).length > 0 &&
       (await other.$("#endgame-log")) === null,
@@ -483,6 +501,23 @@ try {
 
   await startGame("amber-signal", [])
   await waitText(other, "#running-game-what", "Amber")
+  await other.route("**/running/*/pause", (route) =>
+    route.fulfill({
+      json: { error: "invented" },
+      status: 500,
+    }),
+  )
+  await other.click("#mode-landing #running-game-pause")
+  const unpaused = await waitText(
+    other,
+    "#running-game-problem",
+    "Could not pause",
+  )
+  ok(
+    "the front page, which has no header, says that a pause failed",
+    unpaused.includes("invented"),
+    unpaused,
+  )
   await other.click("#running-game-cancel")
   await other.waitForSelector("#cancelgame-confirm")
   await page.click("#running-game-cancel")
@@ -494,7 +529,7 @@ try {
       await waitText(
         other,
         "#cancelgame-what",
-        "not running any more",
+        "not running anymore",
       )
     ).length > 0 &&
       (await other.$("#cancelgame-confirm")) === null,
@@ -518,6 +553,13 @@ try {
     "the others are still marked, and Undo is there",
     known === "Knows the rules: Ada." &&
       (await page.$("#endgame-undo")) !== null &&
+      (
+        await waitText(
+          page,
+          "#endgame-problem",
+          "not everybody is marked",
+        )
+      ).length > 0 &&
       playsOf("amber-signal").length === 1,
     known,
   )

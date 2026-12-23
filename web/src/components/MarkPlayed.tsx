@@ -1,10 +1,7 @@
 import { Button } from "@charcuterie/ui"
 import { useState } from "react"
 import { api } from "../lib/api"
-import {
-  claimsFailedLabel,
-  proposeClaims,
-} from "../lib/knownHow"
+import { proposeClaims } from "../lib/knownHow"
 import { peopleLabel } from "../lib/runningGame"
 import type { ActivityId } from "../lib/tonight"
 import type { KnownHowClaim, Person } from "../lib/types"
@@ -115,22 +112,18 @@ export function MarkPlayed({
         personIds: chosen,
       })
       setLogged({ ...claims, personIds: chosen })
-      if (claims.failed !== null)
-        setStatus(claimsFailedLabel(claims.failed), "err")
-      else
-        setStatus(
-          chosen.length
-            ? `Logged ${gameName} for ${chosen
-                .map(
-                  (id) =>
-                    people.find(
-                      (person) => person.id === id,
-                    )?.displayName ?? id,
-                )
-                .join(", ")}.`
-            : `Logged ${gameName}. Nobody named.`,
-          "ok",
-        )
+      setStatus(
+        chosen.length
+          ? `Logged ${gameName} for ${chosen
+              .map(
+                (id) =>
+                  people.find((person) => person.id === id)
+                    ?.displayName ?? id,
+              )
+              .join(", ")}.`
+          : `Logged ${gameName}. Nobody named.`,
+        "ok",
+      )
       await onLogged()
     } catch (error) {
       setStatus(

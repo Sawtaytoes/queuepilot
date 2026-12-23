@@ -4409,6 +4409,10 @@ body.rowdragging {
   flex-wrap: wrap;
   gap: 8px;
 }
+.rgbar-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 @media (max-width: 735px) {
   .rgbar {
     grid-template-columns: minmax(0, 1fr) auto;

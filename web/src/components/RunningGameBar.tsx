@@ -11,7 +11,6 @@ import {
   setGamePaused,
   useRunningGame,
 } from "../state/runningGame"
-import { setStatus } from "../state/store"
 import { PlayClock } from "./PlayClock"
 
 /**
@@ -26,6 +25,10 @@ export function RunningGameBar() {
   const { receivedAt, running } = useRunningGame()
   const { isForgotten, seconds } = useRunningClock(running)
   const [isBusy, setIsBusy] = useState(false)
+  // Said in the bar, because the front page has no header to say it in.
+  const [problem, setProblem] = useState<string | null>(
+    null,
+  )
 
   if (!running) return null
 
@@ -33,10 +36,13 @@ export function RunningGameBar() {
 
   const togglePause = async () => {
     setIsBusy(true)
+    setProblem(null)
     try {
       await setGamePaused(running.playId, !isPaused)
     } catch (error) {
-      setStatus((error as Error).message, "err")
+      setProblem(
+        `Could not ${isPaused ? "resume" : "pause"}: ${(error as Error).message}`,
+      )
       void refreshRunningGame()
     } finally {
       setIsBusy(false)
@@ -105,6 +111,15 @@ export function RunningGameBar() {
           Cancel game
         </Button>
       </div>
+      {problem ? (
+        <p
+          className="rgbar-problem subhint"
+          id="running-game-problem"
+          role="alert"
+        >
+          {problem}
+        </p>
+      ) : null}
     </section>
   )
 }
