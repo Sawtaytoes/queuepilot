@@ -309,14 +309,16 @@ export const groupBoxes = (
    * A new game takes none of these ids: a box that needs a new id is in no game, so an old game's
    * plays are not its plays. The one exception is a box with the very name and id of a game that
    * is here without it, such as a base game that was sold and is bought again.
+   *
+   * The last name for an id wins: the owner's, then the one the game has, then a family rule's.
    */
   const nameById = new Map([
-    ...rules.owner.map(
-      (row) => [row.gameId, row.gameName] as const,
-    ),
-    ...(rules.gameNames ?? []),
     ...[...placed.values()].map(
       (game) => [game.id, game.name] as const,
+    ),
+    ...(rules.gameNames ?? []),
+    ...rules.owner.map(
+      (row) => [row.gameId, row.gameName] as const,
     ),
   ])
 
@@ -325,8 +327,8 @@ export const groupBoxes = (
     let id = base
     for (
       let suffix = 2;
-      usedIds.has(id) ||
-      (nameById.has(id) && nameById.get(id) !== name);
+      (usedIds.has(id) || nameById.has(id)) &&
+      nameById.get(id) !== name;
       suffix += 1
     )
       id = `${base}-${suffix}`

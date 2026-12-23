@@ -945,6 +945,54 @@ describe("a rule moves every box of a game", () => {
     },
   )
 
+  test.each([
+    ["is on the shelf", true],
+    ["is sold", false],
+  ])(
+    "a new box with the family rule's name does not join the game the owner renamed, whose box %s",
+    (_name, isHere) => {
+      const big = row("Ox: Big", 100060)
+      const db = shelf([])
+      prefixRule(db, "ox big", "ox", "Ox")
+      prefixRule(db, "lantern deluxe", "ox", "Ox")
+      applyBoardGameSync([big], db)
+      fill(db, "ox")
+      saveBoardGameMerge("ox", { name: "My Ox" }, db)
+      const rows = [
+        ...(isHere ? [big] : []),
+        DELUXE,
+        row("Ox", 100099),
+      ]
+      for (const order of [rows, [...rows].reverse()]) {
+        applyBoardGameSync(order, db)
+        expect(layout(db)).toEqual({
+          ox: [
+            "Lantern: Deluxe",
+            ...(isHere ? ["Ox: Big"] : []),
+          ],
+          "ox-2": ["Ox"],
+        })
+        expect(getBoardGame("ox", db)?.name).toBe("My Ox")
+        expect(recordOf(db, "ox")).toEqual(FULL)
+      }
+    },
+  )
+
+  test("a box with the name of its game goes back to it, also after a rule put another box there", () => {
+    const db = shelf([DELUXE, DUEL])
+    fill(db, EDITION)
+    applyBoardGameSync([DUEL], db)
+    prefixRule(db, "ox", EDITION, "Lantern: Deluxe")
+    const ox = row("Ox", 100061)
+    applyBoardGameSync([ox, DUEL], db)
+    applyBoardGameSync([ox, DELUXE, DUEL], db)
+    expect(layout(db)).toEqual({
+      [EDITION]: ["Lantern: Deluxe", "Ox"],
+      "quarry-duel": ["Quarry Duel"],
+    })
+    expect(recordOf(db, EDITION)).toEqual(FULL)
+  })
+
   test("a box that moves with its rule keeps the listing that the owner chose", () => {
     const ox = row("Ox", 100061)
     const oxDeluxe = row("Ox: Deluxe", 100062)
@@ -1652,13 +1700,15 @@ test("whatever the shelf does, no import loses a record", () => {
             after.get(name),
             `${name} in ${story.join(" | ")}`,
           ).toBe(home)
-        // A box that has a game of its own name goes to a game of that name.
+        // A box that has a game of its own name goes to a game of that name. A box whose listing
+        // got that name stays in its own game.
         const isGame = answer.some(
           (one) =>
             one.name === name && one.kind === "standalone",
         )
         if (
           home === undefined &&
+          event !== "rename" &&
           !isRuled &&
           isGame &&
           games.get(slugify(name)) === name
