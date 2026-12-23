@@ -141,12 +141,8 @@ export function CalendarRow({
           : ""
       }
       await api("PATCH", `/api/sets/${set.id}`, body)
-      // The store re-read FIRST, and the toast after it. `load()` opens with its own
-      // "Loading…" status and closes with "Ready", so a message set before it is overwritten
-      // before anybody reads it — which is why this row says "saved" only once the store
-      // agrees that it is.
-      await load()
       setStatus(`${title} — dates saved`, "ok")
+      await load()
     } catch (error) {
       setStatus(String(error), "err")
     } finally {

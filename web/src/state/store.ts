@@ -97,7 +97,11 @@ export const useStore = () =>
 // --- status toasts ----------------------------------------------------------- //
 // Toasts auto-dismiss so "Order saved" / "Filters saved" don't linger forever
 // (Bob's ask). A newer message cancels the previous timer; success/info clears in
-// ~4s, errors linger ~10s. An empty message clears immediately with no timer.
+// ~4s, errors linger ~10s. An empty message clears immediately with no timer, and "Loading…"
+// has none either: `load()` replaces it when it ends.
+const LOADING = "Loading…"
+const READY = "Ready"
+
 let statusTimer: ReturnType<typeof setTimeout> | null = null
 
 export function setStatus(
@@ -111,7 +115,7 @@ export function setStatus(
     statusTimer = null
   }
 
-  if (!msg) return
+  if (!msg || msg === LOADING) return
 
   const ms = kind === "err" ? 10000 : 4000
 
@@ -337,7 +341,12 @@ export async function revalidate(): Promise<void> {
 }
 
 export async function load() {
-  setStatus("Loading…")
+  // A result is worth more than a word about this read. "Reorder failed: …" is followed by a
+  // `load()` that puts the page right, and an error can also come while this one is out. So
+  // "Loading…" takes the line only from work in progress ("Removing…") and from an earlier "Ready",
+  // and "Ready" only from "Loading…".
+  const { kind, msg } = getState().status
+  if (!kind || msg === READY) setStatus(LOADING)
 
   /**
    * TWO phases, deliberately.
@@ -421,7 +430,8 @@ export async function load() {
       /* cosmetic — the `now` SSE event fills it in */
     }
 
-    setStatus("Ready", "ok")
+    if (getState().status.msg === LOADING)
+      setStatus(READY, "ok")
     void refreshHistoryButtons()
     void revalidate()
   } catch (error) {

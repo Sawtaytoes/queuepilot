@@ -389,13 +389,18 @@ try {
     anime.reset_watched_on === "05-01",
     String(anime.reset_watched_on),
   )
+  // The message comes first, and the row when the re-read behind it has answered.
   check(
     "and the row re-reads it from the server",
-    (
-      await page
-        .locator('[data-set="bob_anime"]')
-        .innerText()
-    ).includes("1 May"),
+    await page
+      .locator('[data-set="bob_anime"]', {
+        hasText: "1 May",
+      })
+      .waitFor({ timeout: 90000 })
+      .then(
+        () => true,
+        () => false,
+      ),
   )
   check(
     "a curated save patches only the date fields",
