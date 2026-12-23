@@ -674,12 +674,18 @@ export const absorbTitle = (
     db,
     "UPDATE board_game_plays SET game_id = :into_id WHERE game_id = :from_id",
   ).run({ from_id: fromId, into_id: intoId })
-  // A row for a box that is not on the shelf today gives the game its name on the day it is back.
+  // A row for a box that is not on the shelf today gives the game its name on the day it is back, so
+  // it says what the owner's other rows for that game say. Without one, the game's name, and no
+  // listing: the one the game has is its box's, and nobody chose it.
   // A prefix rule is the seed's. The rows for the boxes it matched are what moved.
   prepareChecked(
     db,
     `UPDATE board_game_groupings SET (game_id, game_name, listing_bgg_id) =
-       (SELECT id, name, bgg_id FROM board_games WHERE id = :into_id)
+       (SELECT game_id, game_name, listing_bgg_id FROM (
+          SELECT 0 AS rank, position, rowid AS row, game_id, game_name, listing_bgg_id
+            FROM board_game_groupings WHERE game_id = :into_id AND box_label IS NOT NULL
+          UNION ALL SELECT 1, 0, 0, id, name, NULL FROM board_games WHERE id = :into_id)
+         ORDER BY rank, position, row LIMIT 1)
       WHERE game_id = :from_id AND box_label IS NOT NULL`,
   ).run({ from_id: fromId, into_id: intoId })
 
@@ -863,6 +869,12 @@ export const renameBox = (
     `UPDATE board_game_groupings SET box_label = :to WHERE box_label = :from
         AND NOT EXISTS (SELECT 1 FROM board_game_groupings WHERE box_label = :to)`,
   ).run({ from, to })
+  // The question about the old name is not open any more. The import asks about the new one.
+  prepareChecked(
+    db,
+    `DELETE FROM board_game_grouping_reviews
+      WHERE box_label = :from AND reviewed_at IS NULL AND status <> 'confirmedSeparate'`,
+  ).run({ from })
   // This answer is kept under the comparison form of the title.
   prepareChecked(
     db,

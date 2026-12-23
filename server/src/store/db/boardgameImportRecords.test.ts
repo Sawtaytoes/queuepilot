@@ -906,34 +906,96 @@ describe("a rule moves every box of a game", () => {
     },
   )
 
-  test("a box that comes back after its game was moved does not rename the game", () => {
+  test.each([
+    ["a full answer", [DELUXE, DUEL]],
+    ["a short answer", [DELUXE]],
+  ])(
+    "a box that comes back does not rename the game that %s moved it to",
+    (_name, answer) => {
+      const ox = row("Ox", 100061)
+      const db = shelf([ox, BASE, DUEL])
+      saveBoardGameMerge(
+        "quarry-duel",
+        { name: "My Quarry" },
+        db,
+      )
+      saveBoardGameMerge("lantern", { fromIds: ["ox"] }, db)
+      applyBoardGameSync([BASE, DELUXE, DUEL], db)
+      applyBoardGameSync([DELUXE, DUEL], db)
+      prefixRule(
+        db,
+        "lantern deluxe",
+        "quarry-duel",
+        "Quarry Duel",
+      )
+      applyBoardGameSync(answer, db)
+      // The owner's name holds, also when the box that the owner named is not in the answer.
+      expect(getBoardGame("quarry-duel", db)?.name).toBe(
+        "My Quarry",
+      )
+      applyBoardGameSync([ox, DELUXE, DUEL], db)
+      expect(getBoardGame("quarry-duel", db)).toMatchObject(
+        { bggId: 100002, name: "My Quarry" },
+      )
+      expect(labels(db, "quarry-duel")).toEqual([
+        "Lantern: Deluxe",
+        "Ox",
+        "Quarry Duel",
+      ])
+    },
+  )
+
+  test("a box that moves with its rule keeps the listing that the owner chose", () => {
     const ox = row("Ox", 100061)
-    const db = shelf([ox, BASE, DUEL])
+    const oxDeluxe = row("Ox: Deluxe", 100062)
+    const db = shelf([ox, DUEL])
+    saveBoardGameMerge("ox", { name: "My Ox" }, db)
     saveBoardGameMerge(
       "quarry-duel",
-      { name: "My Quarry" },
+      { listingBggId: 100099 },
       db,
     )
-    saveBoardGameMerge("lantern", { fromIds: ["ox"] }, db)
-    applyBoardGameSync([BASE, DELUXE, DUEL], db)
-    applyBoardGameSync([DELUXE, DUEL], db)
+    applyBoardGameSync([ox, oxDeluxe, DUEL], db)
+    applyBoardGameSync([oxDeluxe, DUEL], db)
     prefixRule(
       db,
-      "lantern deluxe",
+      "ox deluxe",
       "quarry-duel",
       "Quarry Duel",
     )
-    applyBoardGameSync([DELUXE, DUEL], db)
-    applyBoardGameSync([ox, DELUXE, DUEL], db)
-    expect(getBoardGame("quarry-duel", db)).toMatchObject({
-      bggId: 100002,
-      name: "My Quarry",
-    })
-    expect(labels(db, "quarry-duel")).toEqual([
-      "Lantern: Deluxe",
-      "Ox",
-      "Quarry Duel",
+    applyBoardGameSync([oxDeluxe, DUEL], db)
+    applyBoardGameSync([ox, oxDeluxe], db)
+    expect(getBoardGame("quarry-duel", db)?.bggId).toBe(
+      100099,
+    )
+  })
+
+  test("a box that moves with its rule does not fix the listing of the other game", () => {
+    const ox = row("Ox", 100061)
+    const oxDeluxe = row("Ox: Deluxe", 100062)
+    const db = shelf([BASE, DELUXE, ox])
+    saveBoardGameMerge("ox", { name: "My Ox" }, db)
+    applyBoardGameSync([BASE, DELUXE, ox, oxDeluxe], db)
+    applyBoardGameSync([BASE, DELUXE, oxDeluxe], db)
+    prefixRule(db, "ox deluxe", "lantern", "Lantern")
+    applyBoardGameSync([BASE, DELUXE, oxDeluxe], db)
+    expect(loadGroupingRules(db).owner).toMatchObject([
+      {
+        boxLabel: "Ox",
+        gameId: "lantern",
+        gameName: "Lantern",
+        listingBggId: null,
+      },
     ])
+    db.prepare(
+      `INSERT INTO board_game_groupings
+         (prefix, except_contains, game_id, game_name, position, source, created_at)
+       VALUES ('lantern', 'deluxe', 'all-lanterns', 'All Lanterns', 1, 'migration', ?)`,
+    ).run(NOW)
+    applyBoardGameSync([BASE, DELUXE, ox, oxDeluxe], db)
+    applyBoardGameSync([BASE], db)
+    expect(isExcluded(db, "lantern")).toBe(true)
+    expect(isExcluded(db, "all-lanterns")).toBe(false)
   })
 
   test("a new game keeps the owner's answer that it stays on the shelf", () => {
@@ -1218,6 +1280,22 @@ describe("the open question whether a box is its own game", () => {
       expect(open(db)).toEqual(asked)
     },
   )
+
+  test("a new name takes the question about the old one away", () => {
+    const db = shelf([BASE, row("Lantern: Night", 100034)])
+    applyBoardGameSync(
+      [BASE, row("Lighthouse Night", 100034)],
+      db,
+    )
+    expect(open(db)).toEqual([])
+    applyBoardGameSync(
+      [BASE, row("Lantern: Dusk", 100034)],
+      db,
+    )
+    expect(open(db)).toEqual([
+      ["Lantern: Dusk", "possibleEdition"],
+    ])
+  })
 
   test("a new title that somebody confirmed before is not asked about", () => {
     const db = shelf([row("Quarry!", 100041)])

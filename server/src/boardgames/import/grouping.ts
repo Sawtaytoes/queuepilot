@@ -756,6 +756,16 @@ export const groupBoxes = (
     reviews.push(orphan(box.name))
   }
 
+  // The owner's name also holds on a day when none of the boxes that the owner's rows name is here.
+  for (const row of rules.owner) {
+    const game = games.get(row.gameId)
+    if (!game || ownerNamed.has(row.gameId)) continue
+    ownerNamed.add(row.gameId)
+    game.name = row.gameName
+    if (row.listingBggId != null)
+      game.listingBggId = row.listingBggId
+  }
+
   return {
     assignments,
     games: [...games.values()],
