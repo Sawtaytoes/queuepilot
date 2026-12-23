@@ -11,9 +11,11 @@ import {
   knownHowFor,
   knownHowLabel,
   knownHowProposal,
+  listingIdFrom,
   playCountLabel,
   playerCountLine,
   playtimeLabel,
+  splitNotes,
   tableSize,
   weightLabel,
 } from "./boardGames"
@@ -23,6 +25,7 @@ const card = (
   over: Partial<BoardGameCard> = {},
 ): BoardGameCard => ({
   bestWith: [3, 4],
+  boxLabels: ["Harbour Lantern"],
   id: "harbour-lantern",
   imagePath: null,
   interactionTypes: ["competitive"],
@@ -285,5 +288,81 @@ describe("the shelf, filtered", () => {
         (game) => game.id,
       ),
     ).toEqual(["quarry-duel"])
+  })
+
+  test("a merged game is found by the name on any of its boxes", () => {
+    const merged = card({
+      boxLabels: ["Harbour Lantern", "Amber Signal"],
+    })
+    expect(
+      filterCollection([merged], { query: "amber" }),
+    ).toEqual([merged])
+  })
+})
+
+describe("the merge editor", () => {
+  test("reads a listing number out of a link or a bare number", () => {
+    expect(
+      listingIdFrom(
+        "https://boardgamegeek.com/boardgame/100001/harbour-lantern",
+      ),
+    ).toBe(100001)
+    expect(
+      listingIdFrom(
+        "https://boardgamegeek.com/boardgameexpansion/100011",
+      ),
+    ).toBe(100011)
+    expect(listingIdFrom(" 100001 ")).toBe(100001)
+    expect(listingIdFrom("Harbour Lantern 2")).toBeNull()
+    expect(listingIdFrom("0")).toBeNull()
+  })
+
+  const DUEL = {
+    boxLabels: ["Quarry Duel", "Tidewright"],
+    id: "quarry-duel",
+    mainBoxLabel: "Quarry Duel",
+    name: "Quarry Duel",
+    playCount: 1,
+  }
+  const WRIGHT = {
+    boxLabels: ["Tidewright"],
+    id: "tidewright",
+    mainBoxLabel: "Tidewright",
+    name: "Tidewright",
+    playCount: 2,
+  }
+  const notesFor = (...splitLabels: string[]) =>
+    Object.fromEntries(
+      splitNotes({
+        gameName: "Harbour Lantern",
+        mergedTitles: [DUEL, WRIGHT],
+        splitLabels,
+      }),
+    )
+
+  test("says a merged title comes back, and with how many plays", () => {
+    expect(notesFor("Quarry Duel")).toEqual({
+      "Quarry Duel":
+        "Comes back as “Quarry Duel” with its play.",
+    })
+    expect(notesFor("Tidewright")).toEqual({
+      Tidewright:
+        "Comes back as “Tidewright” with its 2 plays.",
+    })
+  })
+
+  test("says when a box goes along with a title that comes back", () => {
+    expect(notesFor("Tidewright", "Quarry Duel")).toEqual({
+      "Quarry Duel":
+        "Comes back as “Quarry Duel” with its 3 plays.",
+      Tidewright: "Goes with “Quarry Duel”.",
+    })
+  })
+
+  test("says when a box was never a title of its own", () => {
+    expect(notesFor("Night Watch")).toEqual({
+      "Night Watch":
+        "Becomes a game of its own. Every play stays with “Harbour Lantern”.",
+    })
   })
 })

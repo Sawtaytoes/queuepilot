@@ -967,6 +967,34 @@ CREATE TABLE IF NOT EXISTS board_game_known_how (
 
 CREATE INDEX IF NOT EXISTS board_game_known_how_game ON board_game_known_how (game_id);
 
+-- ── A title that was merged into another one, and what it brought with it ─────────────────
+--
+-- decision 2026-12-22-a-merge-remembers-what-each-title-brought. A merge moves boxes, plays,
+-- claims, tags and links onto the survivor and removes the absorbed `board_games` row. This row
+-- is what is left of it, and it has two jobs:
+--
+--   1. SPLITTING THE BOX BACK OUT gives the title its own records again. Without it a merge made
+--      by mistake would leave another game's plays on the survivor for good.
+--   2. `id` STILL RESOLVES. A queue entry holds a game id, and a merge must not turn the entry
+--      into a game that does not exist. `resolveBoardGameId()` follows `into_game_id`.
+--
+-- It is NOT one of the twelve absorbed tables and is not in `BOARD_GAME_TABLES`: the source app
+-- had no such table, so there is nothing to copy or count.
+CREATE TABLE IF NOT EXISTS board_game_merged_titles (
+  -- The id the title had. The title gets it back when its box is split out.
+  id             TEXT PRIMARY KEY,
+  into_game_id   TEXT NOT NULL REFERENCES board_games (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  name           TEXT NOT NULL,
+  -- The box that IS the title. Splitting this one out brings the title back; splitting another
+  -- of its boxes makes that box its own game. NULL for a title that had no box.
+  main_box_label TEXT,
+  -- `MergedTitleRecord` in `store/db/boardgameMerge.ts`.
+  record         TEXT NOT NULL CHECK (json_valid(record)),
+  merged_at      TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS board_game_merged_titles_into ON board_game_merged_titles (into_game_id);
+
 -- Scoped, durable native TV sessions; no Plex or raw capability tokens are stored.
 CREATE TABLE IF NOT EXISTS native_tv_sessions (
   id TEXT PRIMARY KEY,

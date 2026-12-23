@@ -1156,6 +1156,11 @@ jobs:
       - name: A play records who played (browser, no Plex needed)
         run: $TSX e2e/board-game-play-test.ts
 
+      # The Merge editor. The unit tests pin what a merge does to the rows. This pins that the
+      # screen asks for what the person chose, and that Cancel and Escape write nothing.
+      - name: The Merge editor (browser, no Plex needed)
+        run: $TSX e2e/merge-editor-test.ts
+
       # The five scripts below ran only when a `PLEX_TOKEN` secret was set, and it never was, so
       # three of them broke without a red check. They now start their own server against a stub Plex
       # (`e2e/pages-harness.ts`), and nothing in this file reads a secret for Plex.

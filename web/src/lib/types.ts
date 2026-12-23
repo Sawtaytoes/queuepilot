@@ -1147,6 +1147,8 @@ export type PendingItem = {
 export type BoardGameCard = {
   id: string
   name: string
+  /** What is printed on each owned box, so a merged title is found by any of them. */
+  boxLabels: string[]
   /** The box claim. Recorded, never the thing filtered on alone. */
   minPlayers: number
   maxPlayers: number
@@ -1170,20 +1172,29 @@ export type BoardGameCard = {
   playedBy: string[]
 }
 
+/** One owned box. */
+export type BoardGameBox = {
+  id: string
+  label: string
+  kind: "expansion" | "standalone"
+  locationText: string | null
+  bggId: number | null
+  imagePath: string | null
+}
+
 /** One title, whole. What the result card and the queue-arrival card read. */
-export type BoardGame = BoardGameCard & {
+export type BoardGame = Omit<BoardGameCard, "boxLabels"> & {
   recommendedWith: number[]
   minAge: number | null
   publishers: string[]
   yearPublished: number | null
   rating: number | null
   notes: string | null
-  boxes: {
-    id: string
-    label: string
-    kind: "expansion" | "standalone"
-    locationText: string | null
-  }[]
+  /** The BoardGameGeek listing the title uses. */
+  bggId: number | null
+  /** Whose cover it is. `owner` is one somebody chose, and it wins over the listing's. */
+  imageSource: "import" | "owner" | null
+  boxes: BoardGameBox[]
   /** Rulebook first, then how-to-play, then the rest. The server's ordering, kept. */
   links: {
     id: string
@@ -1227,6 +1238,37 @@ export type BoardGameCategoriesResponse = {
 export type BoardGameResponse = {
   game: BoardGame
   knownHow: KnownHowClaim[]
+  /** False when the server has no BoardGameGeek account to search with. */
+  isListingSearchAvailable: boolean
+  /** The titles this one was merged from, the latest first. */
+  mergedTitles: MergedTitle[]
+}
+
+/** A title that was merged into another one, and that splitting `mainBoxLabel` brings back. */
+export type MergedTitle = {
+  id: string
+  name: string
+  boxLabels: string[]
+  mainBoxLabel: string | null
+  /** How many of the combined game's plays are its own. */
+  playCount: number
+}
+
+/** `POST /api/board-games/:id/merge`. A field that is left out is left alone. */
+export type BoardGameMergeChange = {
+  name?: string
+  fromIds?: string[]
+  splitBoxIds?: string[]
+  listingBoxId?: string
+  listingBggId?: number
+  /** `null` shows the listing's picture again. */
+  coverBoxId?: string | null
+}
+
+export type BoardGameListing = {
+  bggId: number
+  name: string
+  yearPublished: number | null
 }
 
 /** What `POST /api/board-games/pick` is asked. The engine's own criteria, in this app's

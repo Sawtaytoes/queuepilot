@@ -272,6 +272,9 @@ export const groupBoxes = (
   /** Original standalone title → game id, for the franchise lookup. */
   const standaloneOriginals = new Map<string, string>()
 
+  /** Games whose name an owner row has already set. */
+  const ownerNamed = new Set<string>()
+
   const applyOwner = (boxName: string): boolean => {
     const owner = ownerByLabel.get(boxName)
     if (!owner) return false
@@ -284,6 +287,16 @@ export const groupBoxes = (
       },
       boxName,
     )
+    // The owner's name and listing win over whatever a rule or a box title set first. Boxes are
+    // read shortest title first, so a box bought after a rename can reach the game before any
+    // box the owner's row names, and the rename would be lost on that sync.
+    const game = games.get(owner.gameId)
+    if (game && !ownerNamed.has(owner.gameId)) {
+      ownerNamed.add(owner.gameId)
+      game.name = owner.gameName
+      if (owner.listingBggId != null)
+        game.listingBggId = owner.listingBggId
+    }
     // Index the physical box AND the name the owner gave the combined game, so an expansion of
     // the merged title can find the merge even when no box is titled that.
     standaloneNames.set(normalize(boxName), owner.gameId)

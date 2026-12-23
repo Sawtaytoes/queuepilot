@@ -11,6 +11,7 @@ import type {
   BoardGameCard,
   BoardGameInteractionType,
   KnownHowClaim,
+  MergedTitle,
   PickCriteriaWire,
 } from "./types"
 
@@ -245,8 +246,8 @@ export function playCountLabel(count: number): string {
 }
 
 /**
- * Search the shelf the way somebody standing in front of it would: by name, by publisher, by
- * year.
+ * Search the shelf the way somebody standing in front of it would: by the title, or by the name
+ * on any box in it. A merged game has one title and several boxes, and the box is what is in hand.
  *
  * An EMPTY term answers with the whole collection here, which is the opposite of the queue
  * editor's search box and is right for both. That box is a lookup and the whole shelf
@@ -264,6 +265,75 @@ export function filterCollection(
   return games.filter((game) => {
     if (game.isExcluded && !isExcludedShown) return false
     if (term === "") return true
-    return game.name.toLowerCase().includes(term)
+    return [game.name, ...game.boxLabels].some((name) =>
+      name.toLowerCase().includes(term),
+    )
   })
+}
+
+/**
+ * The listing number in what somebody typed: a BoardGameGeek link, or the bare number. `null`
+ * for anything else, which is then a title to search for.
+ */
+export function listingIdFrom(text: string): number | null {
+  const match =
+    /boardgame(?:expansion)?\/(\d+)/.exec(text) ??
+    /^\s*(\d+)\s*$/.exec(text)
+  const id = Number(match?.[1])
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+/**
+ * What will happen to each box that is about to leave a game, as a sentence under its name.
+ *
+ * The same order the server works in (`store/db/boardgameMerge.ts`): the latest merge first, and
+ * a title that comes back takes its other chosen boxes with it. A box that was never a title of
+ * its own starts new, and the plays stay where they were logged.
+ */
+export function splitNotes({
+  gameName,
+  mergedTitles,
+  splitLabels,
+}: {
+  gameName: string
+  mergedTitles: readonly MergedTitle[]
+  splitLabels: readonly string[]
+}): Map<string, string> {
+  const notes = new Map<string, string>()
+  const waiting = new Set(splitLabels)
+
+  for (const title of mergedTitles) {
+    const { mainBoxLabel } = title
+    if (mainBoxLabel === null || !waiting.has(mainBoxLabel))
+      continue
+
+    const labels = title.boxLabels.filter((label) =>
+      waiting.has(label),
+    )
+    const plays = mergedTitles
+      .filter(
+        (other) =>
+          other.mainBoxLabel !== null &&
+          labels.includes(other.mainBoxLabel),
+      )
+      .reduce((sum, other) => sum + other.playCount, 0)
+
+    for (const label of labels) {
+      waiting.delete(label)
+      notes.set(label, `Goes with “${title.name}”.`)
+    }
+    notes.set(
+      mainBoxLabel,
+      plays === 0
+        ? `Comes back as “${title.name}”.`
+        : `Comes back as “${title.name}” with its ${plays === 1 ? "play" : `${plays} plays`}.`,
+    )
+  }
+
+  for (const label of waiting)
+    notes.set(
+      label,
+      `Becomes a game of its own. Every play stays with “${gameName}”.`,
+    )
+  return notes
 }

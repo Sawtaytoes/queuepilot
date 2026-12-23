@@ -184,6 +184,15 @@ export function replaceDerivedLinks(
   links: readonly { label: string; url: string }[],
   db: SqliteDatabase = bookOfRecord(),
 ): void {
+  // A linker reads its list of titles first and then waits on the network, so a merge can remove
+  // a title in between. Its link then has no game to hang on, and the foreign key would fail the
+  // whole step. The next run links the survivor.
+  const isOnShelf = prepareChecked(
+    db,
+    "SELECT 1 FROM board_games WHERE id = :game_id",
+  ).get({ game_id: gameId })
+  if (!isOnShelf) return
+
   db.withTransaction(() => {
     prepareChecked(
       db,

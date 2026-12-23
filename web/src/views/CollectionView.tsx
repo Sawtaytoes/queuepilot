@@ -12,12 +12,15 @@ import { filterCollection } from "../lib/boardGames"
 import { rosterOrder } from "../lib/tonight"
 import type {
   BoardGameCard,
+  BoardGameResponse,
   BoardGamesResponse,
   KnownHowClaim,
   PeopleResponse,
   Person,
 } from "../lib/types"
+import { setStatus } from "../state/store"
 import { GameCard } from "./GameCard"
+import { MergeModal } from "./MergeModal"
 
 /**
  * THE COLLECTION — the shelf, and the place to say a game was played when nobody asked the
@@ -62,10 +65,37 @@ export function CollectionView() {
   const [isExcludedShown, setIsExcludedShown] =
     useState(false)
   const [reloadCount, setReloadCount] = useState(0)
+  const [openingId, setOpeningId] = useState<string | null>(
+    null,
+  )
+  const [merging, setMerging] =
+    useState<BoardGameResponse | null>(null)
+  const reload = () =>
+    setReloadCount((previousCount) => previousCount + 1)
+
+  // Read first and open after, so the editor never shows a half-filled form.
+  const openMerge = async (gameId: string) => {
+    setOpeningId(gameId)
+    try {
+      setMerging(
+        await api<BoardGameResponse>(
+          "GET",
+          `/api/board-games/${encodeURIComponent(gameId)}`,
+        ),
+      )
+    } catch (error) {
+      setStatus(
+        `Could not read that game: ${(error as Error).message}`,
+        "err",
+      )
+    } finally {
+      setOpeningId(null)
+    }
+  }
 
   // Loaded on mount, which is when this page is opened: the route table mounts a view only
   // on its own route, so no other page pays for the whole shelf. A bump of `reloadCount`
-  // (a game card logged a play) loads it again.
+  // (a game card logged a play, or a merge was saved) loads it again.
   useEffectOnChange(reloadCount, () => {
     let isCancelled = false
 
@@ -170,12 +200,10 @@ export function CollectionView() {
               <li key={game.id}>
                 <GameCard
                   game={game}
+                  isMergeOpening={openingId === game.id}
                   knownHow={knownHow}
-                  onLogged={() =>
-                    setReloadCount(
-                      (previousCount) => previousCount + 1,
-                    )
-                  }
+                  onLogged={reload}
+                  onMerge={() => void openMerge(game.id)}
                   people={people}
                 />
               </li>
@@ -183,6 +211,18 @@ export function CollectionView() {
           </ul>
         )}
       </section>
+
+      {merging ? (
+        <MergeModal
+          games={games ?? []}
+          loaded={merging}
+          onClose={() => setMerging(null)}
+          onSaved={() => {
+            setMerging(null)
+            reload()
+          }}
+        />
+      ) : null}
     </div>
   )
 }

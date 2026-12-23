@@ -40,9 +40,11 @@ const session = (
     {
       game: {
         bestWith: [3],
+        bggId: null,
         boxes: [],
         id: "harbour-lantern",
         imagePath: null,
+        imageSource: null,
         interactionTypes: ["competitive"],
         isExcluded: false,
         lastPlayedAt: null,

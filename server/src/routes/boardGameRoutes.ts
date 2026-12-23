@@ -8,6 +8,12 @@ import {
   SHORTLIST_SIZE,
 } from "../boardgames/criteria.js"
 import { imagesDirectory } from "../boardgames/enrich/images.js"
+import { fetchListingArt } from "../boardgames/enrich/listingArt.js"
+import {
+  bggConfigFromEnv,
+  fetchSearchXml,
+  parseSearch,
+} from "../boardgames/import/bgg.js"
 import { pick } from "../boardgames/pick.js"
 import type {
   PickCandidate,
@@ -15,6 +21,14 @@ import type {
   Player,
 } from "../boardgames/types.js"
 import { errMessage } from "../errors.js"
+import {
+  type BoardGameMergeChange,
+  listMergedTitles,
+  MergeRefusal,
+  saveBoardGameMerge,
+  setBoxPicture,
+  setListingPicture,
+} from "../store/db/boardgameMerge.js"
 import {
   knownHowForGame,
   logBoardGamePlay,
@@ -57,10 +71,16 @@ import { readBody } from "./readBody.js"
  * which is the household's people; the integration surface another app reads is games-only and
  * stays that way.
  *
- * ## Nothing here writes a COLLECTION row
+ * ## The one collection edit is the merge
  *
- * No title, box, link, override or category is editable through this file. Those writers are
- * the sync and the enrichment (WP-4d), and until they land the source app still owns them.
+ * `POST /board-games/:id/merge` changes which boxes a title holds, its name, its listing and its
+ * cover, all in one call that applies whole or not at all. `store/db/boardgameMerge.ts` holds the
+ * rules. Everything else about a title is still the sync's and the enrichment's to write.
+ *
+ * ## A merged title's id still answers
+ *
+ * A queue can hold the id of a title that has since been merged. `getBoardGame` answers with the
+ * game that title is in now, so every write below uses `game.id` and never the id it was sent.
  */
 export function boardGameRoutes(): Hono {
   const app = new Hono()
@@ -93,6 +113,8 @@ export function boardGameRoutes(): Hono {
       return context.json({
         games: listBoardGames().map((game) => ({
           bestWith: game.bestWith,
+          // A merged title is still found by the name on any of its boxes.
+          boxLabels: game.boxes.map((box) => box.label),
           id: game.id,
           imagePath: game.imagePath,
           interactionTypes: game.interactionTypes,
@@ -175,6 +197,35 @@ export function boardGameRoutes(): Hono {
     }
   })
 
+  /**
+   * Listings that match a title, for a merged game whose own listing is on none of its boxes.
+   *
+   * Before `/:id`, or that route would answer for a game called "listings".
+   */
+  app.get("/board-games/listings", async (context) => {
+    const query = (context.req.query("q") ?? "").trim()
+    if (query === "")
+      return context.json({ error: "q required" }, 400)
+    const config = bggConfigFromEnv()
+    if (!config)
+      return context.json(
+        {
+          error:
+            "BoardGameGeek search is not set up on this server.",
+        },
+        503,
+      )
+    try {
+      return context.json({
+        listings: parseSearch(
+          await fetchSearchXml(query, config),
+        ).slice(0, LISTING_RESULTS),
+      })
+    } catch (error) {
+      return context.json({ error: errMessage(error) }, 502)
+    }
+  })
+
   /** One title, whole — the card a queue hands you when the queue already chose. */
   app.get("/board-games/:id", (context) => {
     try {
@@ -183,12 +234,99 @@ export function boardGameRoutes(): Hono {
         return context.json({ error: "no such game" }, 404)
       return context.json({
         game,
+        isListingSearchAvailable:
+          bggConfigFromEnv() !== null,
         knownHow: knownHowClaims(game.id),
+        mergedTitles: listMergedTitles(game.id),
       })
     } catch (error) {
       return context.json({ error: errMessage(error) }, 500)
     }
   })
+
+  /**
+   * Save the merge editor. Body: any of `{name, fromIds, splitBoxIds, listingBoxId,
+   * listingBggId, coverBoxId}`.
+   *
+   * The new listing's picture is fetched AFTER the save. A slow or absent upstream must not
+   * decide whether a merge is kept, and the nightly enrichment tries for the same picture again.
+   */
+  app.post("/board-games/:id/merge", async (context) => {
+    try {
+      const change = parseMergeChange(
+        await readBody(context),
+      )
+      if ("error" in change)
+        return context.json({ error: change.error }, 400)
+
+      const { game, isListingChanged } = saveBoardGameMerge(
+        context.req.param("id"),
+        change,
+      )
+      const listingBox = game.boxes.find(
+        (box) => box.bggId === game.bggId,
+      )
+      if (
+        isListingChanged &&
+        game.bggId !== null &&
+        !listingBox?.imagePath
+      ) {
+        try {
+          const imagePath = await fetchListingArt(
+            game.bggId,
+          )
+          if (imagePath)
+            setListingPicture(
+              game.id,
+              game.bggId,
+              imagePath,
+            )
+        } catch (error) {
+          console.warn(
+            `[board-games] no picture for listing ${game.bggId}: ${errMessage(error)}`,
+          )
+        }
+      }
+      return context.json({ game: getBoardGame(game.id) })
+    } catch (error) {
+      if (error instanceof MergeRefusal)
+        return context.json(
+          { error: error.message },
+          error.status,
+        )
+      return context.json({ error: errMessage(error) }, 500)
+    }
+  })
+
+  /**
+   * One owned box's picture, fetched the first time somebody asks for it.
+   *
+   * The import never carries box art, so most boxes have none until the cover picker is open.
+   */
+  app.post(
+    "/board-games/:id/boxes/:boxId/art",
+    async (context) => {
+      const box = getBoardGame(
+        context.req.param("id"),
+      )?.boxes.find(
+        (one) => one.id === context.req.param("boxId"),
+      )
+      if (!box)
+        return context.json({ error: "no such box" }, 404)
+      if (box.imagePath || box.bggId === null)
+        return context.json({ imagePath: box.imagePath })
+      try {
+        const imagePath = await fetchListingArt(box.bggId)
+        if (imagePath) setBoxPicture(box.id, imagePath)
+        return context.json({ imagePath })
+      } catch (error) {
+        return context.json(
+          { error: errMessage(error) },
+          502,
+        )
+      }
+    },
+  )
 
   /**
    * Draw one game, plus the two the shortlist control can reveal.
@@ -273,7 +411,8 @@ export function boardGameRoutes(): Hono {
           { error: "gameId required" },
           400,
         )
-      if (!getBoardGame(gameId))
+      const game = getBoardGame(gameId)
+      if (!game)
         return context.json({ error: "no such game" }, 404)
 
       if (!Array.isArray(body.personIds)) {
@@ -305,7 +444,7 @@ export function boardGameRoutes(): Hono {
       }
 
       const play = logBoardGamePlay({
-        gameId,
+        gameId: game.id,
         notes:
           typeof body.notes === "string"
             ? body.notes
@@ -317,7 +456,7 @@ export function boardGameRoutes(): Hono {
       })
 
       return context.json({
-        knownHow: knownHowClaims(gameId),
+        knownHow: knownHowClaims(game.id),
         play: { ...play, personIds: play.playerIds },
       })
     } catch (error) {
@@ -333,8 +472,8 @@ export function boardGameRoutes(): Hono {
    */
   app.post("/board-games/:id/known", async (context) => {
     try {
-      const gameId = context.req.param("id")
-      if (!getBoardGame(gameId))
+      const game = getBoardGame(context.req.param("id"))
+      if (!game)
         return context.json({ error: "no such game" }, 404)
 
       const body = await readBody(context)
@@ -359,12 +498,12 @@ export function boardGameRoutes(): Hono {
       }
 
       setBoardGameKnownHow({
-        gameId,
+        gameId: game.id,
         isKnown: body.isKnown === true,
         personId,
       })
       return context.json({
-        knownHow: knownHowClaims(gameId),
+        knownHow: knownHowClaims(game.id),
       })
     } catch (error) {
       return context.json({ error: errMessage(error) }, 500)
@@ -381,6 +520,75 @@ const IMAGE_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".png": "image/png",
   ".webp": "image/webp",
+}
+
+/** Enough to find a title and its year without a scroll of every reprint. */
+const LISTING_RESULTS = 20
+
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.every((one) => typeof one === "string")
+
+/** The merge body, checked. A field of the wrong type is refused rather than ignored, because an
+ * ignored part of a merge looks saved. */
+const parseMergeChange = (
+  body: Record<string, unknown>,
+): BoardGameMergeChange | { error: string } => {
+  const {
+    coverBoxId,
+    fromIds,
+    listingBggId,
+    listingBoxId,
+    name,
+    splitBoxIds,
+  } = body
+  const change: BoardGameMergeChange = {}
+  if (name !== undefined) {
+    if (typeof name !== "string")
+      return { error: "name must be text" }
+    change.name = name
+  }
+  if (fromIds !== undefined) {
+    if (!isStringList(fromIds))
+      return { error: "fromIds must be a list of game ids" }
+    change.fromIds = fromIds
+  }
+  if (splitBoxIds !== undefined) {
+    if (!isStringList(splitBoxIds))
+      return {
+        error: "splitBoxIds must be a list of box ids",
+      }
+    change.splitBoxIds = splitBoxIds
+  }
+  if (listingBoxId !== undefined) {
+    if (typeof listingBoxId !== "string")
+      return { error: "listingBoxId must be a box id" }
+    change.listingBoxId = listingBoxId
+  }
+  if (listingBggId !== undefined) {
+    if (
+      typeof listingBggId !== "number" ||
+      !Number.isSafeInteger(listingBggId) ||
+      listingBggId <= 0
+    )
+      return {
+        error: "listingBggId must be a listing number",
+      }
+    change.listingBggId = listingBggId
+  }
+  if (coverBoxId !== undefined) {
+    if (
+      coverBoxId !== null &&
+      typeof coverBoxId !== "string"
+    )
+      return {
+        error: "coverBoxId must be a box id or null",
+      }
+    change.coverBoxId = coverBoxId
+  }
+  if (Object.keys(change).length === 0)
+    return { error: "There is nothing to save." }
+  return change
 }
 
 /** The claims about one game, in the wire's own vocabulary. */

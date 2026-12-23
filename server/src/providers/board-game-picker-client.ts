@@ -63,6 +63,7 @@ import {
   listBoardGameCategories,
   listBoardGamePlays,
   listBoardGames,
+  resolveBoardGameId,
   searchBoardGames,
 } from "../store/db/boardgames.js"
 import { bookOfRecord } from "../store/db/open.js"
@@ -429,12 +430,18 @@ export function boardGamesRepositoryClient({
       )
     },
 
-    /** One title, or null — which is what the endpoint's 404 already meant. */
+    /**
+     * One title, or null — which is what the endpoint's 404 already meant.
+     *
+     * ⚠️ IT KEEPS THE ID IT WAS ASKED FOR. A title merged into another one answers with the
+     * survivor, and the provider matches tiles, done entries and progress back to a queue entry
+     * by this id. Answering with the survivor's id would orphan the entry the lookup was for.
+     */
     game(id: string): Promise<BoardGamesGameDto | null> {
-      const found = listBoardGames(handle()).find(
-        (game) => game.id === id,
+      const found = getBoardGame(id, handle())
+      return Promise.resolve(
+        found ? { ...toDto(found), id } : null,
       )
-      return Promise.resolve(found ? toDto(found) : null)
     },
 
     /**
@@ -449,9 +456,10 @@ export function boardGamesRepositoryClient({
       since: number | null = null,
     ): Promise<BoardGamesPlayDto[]> {
       const after = playBound(since)
+      const liveId = resolveBoardGameId(gameId, handle())
       return Promise.resolve(
         listBoardGamePlays(handle())
-          .filter((play) => play.gameId === gameId)
+          .filter((play) => play.gameId === liveId)
           .filter((play) => {
             if (after === null) return true
             const playedAt = Date.parse(play.playedAt)
@@ -490,12 +498,12 @@ export function boardGamesRepositoryClient({
       // A play against a title this store has never heard of is a caller error, not a row.
       // `board_game_plays.game_id` has a foreign key, so the insert would throw; answering
       // `null` is what the HTTP client did with the 404 the sibling app returned.
-      if (getBoardGame(gameId, handle()) === null)
-        return Promise.resolve(null)
+      const game = getBoardGame(gameId, handle())
+      if (game === null) return Promise.resolve(null)
       return Promise.resolve(
         toPlayDto(
           logBoardGamePlay(
-            { gameId, personIds: [] },
+            { gameId: game.id, personIds: [] },
             handle(),
           ),
         ),

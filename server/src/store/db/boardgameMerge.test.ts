@@ -1,0 +1,924 @@
+// THE MERGE EDITOR'S RULES. Three promises, and each block below holds one of them:
+//
+//   1. Nothing that belongs to a game is lost by a merge, a split, or a rename: plays and who was
+//      at them, "knows the rules" claims, tags, links, ways to play, and the owner's settings.
+//   2. The next sync or CSV import keeps the edit. These run the REAL import, not a stand-in.
+//   3. Starting the server again, with a seed file that says otherwise, neither reverses nor
+//      doubles a rule the owner made.
+//
+// EVERY TITLE HERE IS INVENTED. This repo is public. The cast is Ada, Grace and Linus.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  afterAll,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest"
+import {
+  parseCsvRecords,
+  readCsvRow,
+} from "../../boardgames/import/csv.js"
+import { defined } from "../../defined.js"
+import {
+  openSqlite,
+  type SqliteDatabase,
+} from "../sqlite.js"
+import {
+  importBoardGameRows,
+  type SourceRow,
+} from "./boardgameImport.js"
+import {
+  type BoardGameMergeChange,
+  listMergedTitles,
+  MergeRefusal,
+  saveBoardGameMerge,
+} from "./boardgameMerge.js"
+import {
+  knownHowForGame,
+  logBoardGamePlay,
+  setBoardGameKnownHow,
+} from "./boardgamePlays.js"
+import { loadGroupingRules } from "./boardgameRules.js"
+import { applyBoardGameSync } from "./boardgameSync.js"
+import {
+  getBoardGame,
+  listBoardGamePlays,
+  listBoardGames,
+} from "./boardgames.js"
+import { migrate } from "./open.js"
+
+const directory = mkdtempSync(join(tmpdir(), "qp-merge-"))
+afterAll(() => rmSync(directory, { recursive: true }))
+
+const LANTERN = "harbour-lantern"
+const DUEL = "quarry-duel"
+const WRIGHT = "tidewright"
+const NOW = "2026-08-25T20:00:00.000Z"
+
+const row = (
+  name: string,
+  bggId: number | null,
+  over: Partial<SourceRow> = {},
+): SourceRow => ({
+  bestWith: [],
+  bggId,
+  kind: "standalone",
+  maxPlayers: 4,
+  maxPlaytime: null,
+  minAge: null,
+  minPlayers: 2,
+  minPlaytime: null,
+  name,
+  publishers: [],
+  rating: null,
+  recommendedWith: [],
+  versionLanguages: [],
+  versionNickname: null,
+  versionYear: null,
+  weight: null,
+  yearPublished: null,
+  ...over,
+})
+
+const SHELF = [
+  row("Harbour Lantern", 100001, { maxPlayers: 5 }),
+  row("Harbour Lantern: Night Watch", 100011, {
+    kind: "expansion",
+  }),
+  row("Quarry Duel", 100002, { maxPlayers: 2 }),
+  row("Tidewright", 100003),
+  row("Amber Signal", 100004),
+]
+
+/** The shelf as the real sync writes it, with the same three people on the roster. */
+const shelf = (rows = SHELF): SqliteDatabase => {
+  const db = openSqlite(":memory:")
+  migrate(db)
+  for (const [position, name] of [
+    "Ada",
+    "Grace",
+    "Linus",
+  ].entries())
+    db.prepare(
+      "INSERT INTO people (id, position, display_name, created_at) VALUES (?, ?, ?, ?)",
+    ).run(name.toLowerCase(), position, name, NOW)
+  applyBoardGameSync(rows, db)
+  for (const { boxes } of listBoardGames(db))
+    for (const box of boxes)
+      db.prepare(
+        "UPDATE board_game_boxes SET image_path = ? WHERE id = ?",
+      ).run(`/images/${box.bggId}-600.webp`, box.id)
+  db.exec(
+    "UPDATE board_games SET image_path = '/images/' || bgg_id || '-600.webp'",
+  )
+  return db
+}
+
+const merge = (
+  db: SqliteDatabase,
+  gameId: string,
+  change: BoardGameMergeChange,
+) => saveBoardGameMerge(gameId, change, db).game
+
+const game = (db: SqliteDatabase, id: string) =>
+  defined(getBoardGame(id, db))
+
+const boxId = (
+  db: SqliteDatabase,
+  gameId: string,
+  label: string,
+) =>
+  defined(
+    game(db, gameId).boxes.find(
+      (box) => box.label === label,
+    ),
+  ).id
+
+const labels = (db: SqliteDatabase, id: string) =>
+  game(db, id).boxes.map((box) => box.label)
+
+/** Title -> its boxes, which is the whole of what a sync could get wrong. */
+const layout = (db: SqliteDatabase) =>
+  Object.fromEntries(
+    listBoardGames(db).map((one) => [
+      `${one.id} | ${one.name} | ${one.bggId}`,
+      one.boxes.map((box) => box.label),
+    ]),
+  )
+
+const play = (
+  db: SqliteDatabase,
+  gameId: string,
+  personIds: string[],
+) =>
+  logBoardGamePlay({ gameId, personIds, playedAt: NOW }, db)
+    .id
+
+const playsOf = (db: SqliteDatabase, gameId: string) =>
+  listBoardGamePlays(db)
+    .filter((one) => one.gameId === gameId)
+    .map((one) => [one.id, [...one.playerIds].sort()])
+    .sort()
+
+const knows = (
+  db: SqliteDatabase,
+  gameId: string,
+  personId: string,
+  confirmedAt = NOW,
+) =>
+  db
+    .prepare(
+      `INSERT INTO board_game_known_how (person_id, game_id, confirmed_at) VALUES (?, ?, ?)
+       ON CONFLICT DO UPDATE SET confirmed_at = excluded.confirmed_at`,
+    )
+    .run(personId, gameId, confirmedAt)
+
+const knownBy = (db: SqliteDatabase, gameId: string) =>
+  knownHowForGame(gameId, db)
+    .map((claim) => claim.playerId)
+    .sort()
+
+const tag = (
+  db: SqliteDatabase,
+  gameId: string,
+  name: string,
+) => {
+  db.prepare(
+    "INSERT OR IGNORE INTO board_game_categories (name, created_at) VALUES (?, ?)",
+  ).run(name, NOW)
+  db.prepare(
+    "INSERT INTO board_game_category_members (game_id, name) VALUES (?, ?)",
+  ).run(gameId, name)
+}
+
+const count = (db: SqliteDatabase, table: string) =>
+  db
+    .prepare<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM ${table}`,
+    )
+    .get()?.c
+
+const refusal = (work: () => unknown): number => {
+  try {
+    work()
+  } catch (error) {
+    if (error instanceof MergeRefusal) return error.status
+    throw error
+  }
+  throw new Error("nothing was refused")
+}
+
+describe("adding a game", () => {
+  test("moves its boxes, plays, players, and claims", () => {
+    const db = shelf()
+    const own = play(db, LANTERN, ["ada"])
+    const brought = play(db, DUEL, ["ada", "grace"])
+    knows(db, LANTERN, "ada", "2026-01-01T00:00:00.000Z")
+    knows(db, DUEL, "ada", "2026-03-01T00:00:00.000Z")
+    knows(db, DUEL, "linus")
+
+    const saved = merge(db, LANTERN, { fromIds: [DUEL] })
+
+    expect(saved.boxes.map((box) => box.label)).toEqual([
+      "Harbour Lantern",
+      "Harbour Lantern: Night Watch",
+      "Quarry Duel",
+    ])
+    expect(playsOf(db, LANTERN)).toEqual(
+      [
+        [own, ["ada"]],
+        [brought, ["ada", "grace"]],
+      ].sort(),
+    )
+    expect(knownBy(db, LANTERN)).toEqual(["ada", "linus"])
+    // The newer date, because it is the later time somebody said so.
+    expect(
+      knownHowForGame(LANTERN, db).find(
+        (claim) => claim.playerId === "ada",
+      )?.confirmedAt,
+    ).toBe("2026-03-01T00:00:00.000Z")
+    expect(
+      listBoardGames(db).some((one) => one.id === DUEL),
+    ).toBe(false)
+  })
+
+  test("adds its tags, links, and ways to play to the survivor's", () => {
+    const db = shelf()
+    tag(db, LANTERN, "Cozy")
+    tag(db, DUEL, "Cozy")
+    tag(db, DUEL, "Short")
+    db.exec(
+      `INSERT INTO board_game_links (id, game_id, kind, label, url, source, created_at) VALUES
+         ('l1', '${DUEL}', 'rulebook', 'Rules', 'https://example.invalid/duel.pdf', 'owner', '${NOW}');
+       INSERT INTO board_game_modules (id, game_id, name, source, box_id, created_at) VALUES
+         ('m1', '${DUEL}', 'Deep pit', 'owner', '${DUEL}--quarry-duel', '${NOW}')`,
+    )
+    const saved = merge(db, LANTERN, { fromIds: [DUEL] })
+    expect(saved.ownerCategories).toEqual(["Cozy", "Short"])
+    expect(saved.links.map((link) => link.url)).toEqual([
+      "https://example.invalid/duel.pdf",
+    ])
+    expect(saved.modules).toMatchObject([
+      {
+        boxId: boxId(db, LANTERN, "Quarry Duel"),
+        name: "Deep pit",
+      },
+    ])
+  })
+
+  test("a queue that still holds the old id gets the combined game", () => {
+    const db = shelf()
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    merge(db, WRIGHT, { fromIds: [LANTERN] })
+    expect(getBoardGame(DUEL, db)?.id).toBe(WRIGHT)
+    expect(getBoardGame(LANTERN, db)?.id).toBe(WRIGHT)
+    expect(getBoardGame("no-such-game", db)).toBeNull()
+  })
+
+  test("refuses a game that is gone, and itself, and writes nothing", () => {
+    const db = shelf()
+    const before = layout(db)
+    expect(
+      refusal(() =>
+        merge(db, LANTERN, {
+          fromIds: [DUEL, "no-such-game"],
+          name: "Both",
+        }),
+      ),
+    ).toBe(409)
+    expect(
+      refusal(() =>
+        merge(db, LANTERN, { fromIds: [LANTERN] }),
+      ),
+    ).toBe(400)
+    expect(
+      refusal(() =>
+        merge(db, "no-such-game", { name: "x" }),
+      ),
+    ).toBe(404)
+    expect(layout(db)).toEqual(before)
+    expect(count(db, "board_game_groupings")).toBe(0)
+  })
+})
+
+describe("splitting a box back out", () => {
+  test("brings a merged title back exactly as it was", () => {
+    const db = shelf()
+    play(db, LANTERN, ["ada"])
+    play(db, DUEL, ["ada", "grace"])
+    knows(db, LANTERN, "ada")
+    knows(db, DUEL, "ada", "2026-03-01T00:00:00.000Z")
+    knows(db, DUEL, "linus")
+    tag(db, LANTERN, "Cozy")
+    tag(db, DUEL, "Cozy")
+    tag(db, DUEL, "Short")
+    db.exec(
+      `INSERT INTO board_game_overrides (game_id, max_players, notes, image_path, is_excluded, is_excluded_source, updated_at)
+       VALUES ('${DUEL}', 3, 'Missing one stone', '/images/mine-600.webp', 1, 'owner', '${NOW}')`,
+    )
+    const before = [LANTERN, DUEL].map((id) => ({
+      game: game(db, id),
+      known: knownBy(db, id),
+      plays: playsOf(db, id),
+    }))
+
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    expect(game(db, LANTERN).notes).toBeNull()
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+
+    expect(
+      [LANTERN, DUEL].map((id) => ({
+        game: game(db, id),
+        known: knownBy(db, id),
+        plays: playsOf(db, id),
+      })),
+    ).toEqual(before)
+    expect(count(db, "board_game_merged_titles")).toBe(0)
+  })
+
+  test("a play and a claim made on the combined game stay on it", () => {
+    const db = shelf()
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    const after = play(db, LANTERN, ["grace"])
+    setBoardGameKnownHow(
+      { gameId: LANTERN, isKnown: true, personId: "grace" },
+      db,
+    )
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(playsOf(db, LANTERN)).toEqual([
+      [after, ["grace"]],
+    ])
+    expect(knownBy(db, LANTERN)).toEqual(["grace"])
+    expect(playsOf(db, DUEL)).toEqual([])
+    expect(knownBy(db, DUEL)).toEqual([])
+  })
+
+  test("a claim taken back while merged does not come back", () => {
+    const db = shelf()
+    knows(db, DUEL, "ada")
+    knows(db, DUEL, "linus")
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    setBoardGameKnownHow(
+      { gameId: LANTERN, isKnown: false, personId: "ada" },
+      db,
+    )
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(knownBy(db, DUEL)).toEqual(["linus"])
+    expect(knownBy(db, LANTERN)).toEqual([])
+  })
+
+  test("a claim renewed while merged stays on both", () => {
+    const db = shelf()
+    knows(db, DUEL, "ada", "2026-01-01T00:00:00.000Z")
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    play(db, LANTERN, ["ada"])
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(knownBy(db, DUEL)).toEqual(["ada"])
+    expect(knownBy(db, LANTERN)).toEqual(["ada"])
+  })
+
+  test("two merged titles that brought the same claim each keep it", () => {
+    const db = shelf()
+    knows(db, DUEL, "ada")
+    knows(db, WRIGHT, "ada", "2026-02-02T00:00:00.000Z")
+    tag(db, DUEL, "Short")
+    tag(db, WRIGHT, "Short")
+    merge(db, LANTERN, { fromIds: [DUEL, WRIGHT] })
+
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(knownBy(db, DUEL)).toEqual(["ada"])
+    // Still the combined game's, because Tidewright is still in it.
+    expect(knownBy(db, LANTERN)).toEqual(["ada"])
+    expect(game(db, LANTERN).ownerCategories).toEqual([
+      "Short",
+    ])
+
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Tidewright")],
+    })
+    expect(knownBy(db, WRIGHT)).toEqual(["ada"])
+    expect(knownBy(db, LANTERN)).toEqual([])
+    expect(game(db, LANTERN).ownerCategories).toEqual([])
+  })
+
+  test("both of them in one save, too", () => {
+    const db = shelf()
+    knows(db, DUEL, "ada")
+    knows(db, WRIGHT, "ada")
+    merge(db, LANTERN, { fromIds: [DUEL, WRIGHT] })
+    merge(db, LANTERN, {
+      splitBoxIds: [
+        boxId(db, LANTERN, "Quarry Duel"),
+        boxId(db, LANTERN, "Tidewright"),
+      ],
+    })
+    expect(knownBy(db, DUEL)).toEqual(["ada"])
+    expect(knownBy(db, WRIGHT)).toEqual(["ada"])
+    expect(knownBy(db, LANTERN)).toEqual([])
+  })
+
+  test("a title merged into a merged title comes back with its own plays", () => {
+    const db = shelf()
+    const duelPlay = play(db, DUEL, ["ada"])
+    const wrightPlay = play(db, WRIGHT, ["grace"])
+    knows(db, WRIGHT, "grace")
+    merge(db, DUEL, { fromIds: [WRIGHT] })
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    expect(playsOf(db, LANTERN)).toHaveLength(2)
+
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Tidewright")],
+    })
+    expect(playsOf(db, WRIGHT)).toEqual([
+      [wrightPlay, ["grace"]],
+    ])
+    expect(knownBy(db, WRIGHT)).toEqual(["grace"])
+    expect(playsOf(db, LANTERN)).toEqual([
+      [duelPlay, ["ada"]],
+    ])
+    expect(knownBy(db, LANTERN)).toEqual([])
+  })
+
+  test("a merged title takes along what had been merged into it", () => {
+    const db = shelf()
+    play(db, DUEL, ["ada"])
+    play(db, WRIGHT, ["grace"])
+    knows(db, WRIGHT, "grace")
+    merge(db, DUEL, { fromIds: [WRIGHT] })
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    merge(db, LANTERN, {
+      splitBoxIds: [
+        boxId(db, LANTERN, "Quarry Duel"),
+        boxId(db, LANTERN, "Tidewright"),
+      ],
+    })
+    expect(labels(db, DUEL)).toEqual([
+      "Quarry Duel",
+      "Tidewright",
+    ])
+    expect(playsOf(db, DUEL)).toHaveLength(2)
+    expect(knownBy(db, DUEL)).toEqual(["grace"])
+    expect(playsOf(db, LANTERN)).toEqual([])
+    expect(knownBy(db, LANTERN)).toEqual([])
+
+    // And it can still be split out of there.
+    merge(db, DUEL, {
+      splitBoxIds: [boxId(db, DUEL, "Tidewright")],
+    })
+    expect(playsOf(db, WRIGHT)).toHaveLength(1)
+    expect(knownBy(db, WRIGHT)).toEqual(["grace"])
+    expect(knownBy(db, DUEL)).toEqual([])
+  })
+
+  test("a box that was never its own title starts with the tags and no history", () => {
+    const db = shelf()
+    play(db, LANTERN, ["ada"])
+    knows(db, LANTERN, "ada")
+    tag(db, LANTERN, "Cozy")
+    merge(db, LANTERN, {
+      splitBoxIds: [
+        boxId(db, LANTERN, "Harbour Lantern: Night Watch"),
+      ],
+    })
+    const made = game(db, "harbour-lantern-night-watch")
+    expect(made).toMatchObject({
+      bggId: 100011,
+      imagePath: "/images/100011-600.webp",
+      name: "Harbour Lantern: Night Watch",
+      ownerCategories: ["Cozy"],
+      playCount: 0,
+    })
+    expect(knownBy(db, made.id)).toEqual([])
+    expect(playsOf(db, LANTERN)).toHaveLength(1)
+    expect(knownBy(db, LANTERN)).toEqual(["ada"])
+  })
+
+  test("two copies of one box leave together", () => {
+    const db = shelf([...SHELF, row("Quarry Duel", 100002)])
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(labels(db, DUEL)).toEqual([
+      "Quarry Duel",
+      "Quarry Duel",
+    ])
+    expect(labels(db, LANTERN)).not.toContain("Quarry Duel")
+  })
+
+  test("the listing and a chosen cover leave with their box", () => {
+    const db = shelf()
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    const duelBox = boxId(db, LANTERN, "Quarry Duel")
+    merge(db, LANTERN, {
+      coverBoxId: duelBox,
+      listingBoxId: duelBox,
+    })
+    expect(game(db, LANTERN)).toMatchObject({
+      bggId: 100002,
+      imagePath: "/images/100002-600.webp",
+    })
+    merge(db, LANTERN, { splitBoxIds: [duelBox] })
+    expect(game(db, LANTERN)).toMatchObject({
+      bggId: 100001,
+      imagePath: "/images/100001-600.webp",
+      imageSource: "import",
+    })
+  })
+
+  test("refuses to empty a game, and a box that is not in it", () => {
+    const db = shelf()
+    expect(
+      refusal(() =>
+        merge(db, DUEL, {
+          splitBoxIds: [boxId(db, DUEL, "Quarry Duel")],
+        }),
+      ),
+    ).toBe(400)
+    expect(
+      refusal(() =>
+        merge(db, LANTERN, {
+          splitBoxIds: [boxId(db, DUEL, "Quarry Duel")],
+        }),
+      ),
+    ).toBe(409)
+  })
+
+  test("a merged title whose id was taken again comes back beside it", () => {
+    const db = shelf()
+    const old = play(db, DUEL, ["ada"])
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    db.exec(
+      `INSERT INTO board_games (id, name, min_players, max_players, created_at, updated_at)
+       VALUES ('${DUEL}', 'Quarry Duel', 2, 2, '${NOW}', '${NOW}')`,
+    )
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(playsOf(db, `${DUEL}-2`)).toEqual([
+      [old, ["ada"]],
+    ])
+    expect(playsOf(db, DUEL)).toEqual([])
+  })
+
+  test("a title merged a second time keeps the plays of both", () => {
+    const db = shelf()
+    const first = play(db, DUEL, ["ada"])
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    db.exec(
+      `INSERT INTO board_games (id, name, min_players, max_players, created_at, updated_at)
+       VALUES ('${DUEL}', 'Quarry Duel', 2, 2, '${NOW}', '${NOW}')`,
+    )
+    const second = play(db, DUEL, ["grace"])
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    merge(db, LANTERN, {
+      splitBoxIds: [boxId(db, LANTERN, "Quarry Duel")],
+    })
+    expect(playsOf(db, DUEL)).toEqual(
+      [
+        [first, ["ada"]],
+        [second, ["grace"]],
+      ].sort(),
+    )
+  })
+})
+
+describe("name, listing, and cover", () => {
+  test("a rename keeps the id and everything on it", () => {
+    const db = shelf()
+    play(db, DUEL, ["ada"])
+    knows(db, DUEL, "ada")
+    tag(db, DUEL, "Short")
+    merge(db, DUEL, { name: "  The Quarry  " })
+    expect(game(db, DUEL)).toMatchObject({
+      name: "The Quarry",
+      ownerCategories: ["Short"],
+      playCount: 1,
+    })
+    expect(knownBy(db, DUEL)).toEqual(["ada"])
+    expect(
+      refusal(() => merge(db, DUEL, { name: " " })),
+    ).toBe(400)
+  })
+
+  test("the listing can be any owned box, or one no box carries", () => {
+    const db = shelf()
+    const nightWatch = boxId(
+      db,
+      LANTERN,
+      "Harbour Lantern: Night Watch",
+    )
+    const first = saveBoardGameMerge(
+      LANTERN,
+      { listingBoxId: nightWatch },
+      db,
+    )
+    expect(first.isListingChanged).toBe(true)
+    expect(first.game).toMatchObject({
+      bggId: 100011,
+      imagePath: "/images/100011-600.webp",
+    })
+    expect(
+      merge(db, LANTERN, { listingBggId: 900001 }).bggId,
+    ).toBe(900001)
+  })
+
+  test("a cover is a box's art, and null follows the listing again", () => {
+    const db = shelf()
+    const nightWatch = boxId(
+      db,
+      LANTERN,
+      "Harbour Lantern: Night Watch",
+    )
+    expect(
+      merge(db, LANTERN, { coverBoxId: nightWatch }),
+    ).toMatchObject({
+      imagePath: "/images/100011-600.webp",
+      imageSource: "owner",
+    })
+    // A cover is not a grouping rule.
+    expect(count(db, "board_game_groupings")).toBe(0)
+    expect(
+      merge(db, LANTERN, { coverBoxId: null }).imagePath,
+    ).toBe("/images/100001-600.webp")
+    db.exec("UPDATE board_game_boxes SET image_path = NULL")
+    expect(
+      refusal(() =>
+        merge(db, LANTERN, { coverBoxId: nightWatch }),
+      ),
+    ).toBe(400)
+  })
+
+  test("says what each merged title would bring back", () => {
+    const db = shelf()
+    play(db, DUEL, ["ada"])
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    play(db, LANTERN, ["ada"])
+    expect(listMergedTitles(LANTERN, db)).toEqual([
+      {
+        boxLabels: ["Quarry Duel"],
+        id: DUEL,
+        mainBoxLabel: "Quarry Duel",
+        name: "Quarry Duel",
+        playCount: 1,
+      },
+    ])
+  })
+})
+
+// The same rows as a collection export, because the CSV reader is the other real way in.
+const CSV_COLUMNS =
+  "objectname,objectid,itemtype,own,minplayers,maxplayers"
+const csvOf = (rows: readonly SourceRow[]): string =>
+  [
+    CSV_COLUMNS,
+    ...rows.map(
+      (one) =>
+        `"${one.name}",${one.bggId ?? ""},${one.kind},1,${one.minPlayers},${one.maxPlayers}`,
+    ),
+  ].join("\n")
+
+describe.each([
+  [
+    "a sync",
+    (db: SqliteDatabase, rows: SourceRow[]) => {
+      applyBoardGameSync(rows, db)
+    },
+  ],
+  [
+    "a CSV import",
+    (db: SqliteDatabase, rows: SourceRow[]) => {
+      importBoardGameRows(
+        parseCsvRecords(csvOf(rows))
+          .filter((record) => record.own === "1")
+          .map(readCsvRow),
+        db,
+      )
+    },
+  ],
+])(
+  "%s after an edit keeps the edit",
+  (_name, runImport) => {
+    test("merge, rename, listing, and cover", () => {
+      const db = shelf()
+      play(db, DUEL, ["ada"])
+      merge(db, LANTERN, {
+        fromIds: [DUEL],
+        name: "Night Harbour",
+      })
+      merge(db, LANTERN, {
+        coverBoxId: boxId(db, LANTERN, "Quarry Duel"),
+        listingBoxId: boxId(
+          db,
+          LANTERN,
+          "Harbour Lantern: Night Watch",
+        ),
+      })
+      const edited = layout(db)
+      expect(edited).toHaveProperty(
+        `${LANTERN} | Night Harbour | 100011`,
+      )
+
+      runImport(db, SHELF)
+      runImport(db, SHELF)
+
+      expect(layout(db)).toEqual(edited)
+      expect(game(db, LANTERN)).toMatchObject({
+        imagePath: "/images/100002-600.webp",
+        playCount: 1,
+      })
+      expect(count(db, "board_game_boxes")).toBe(5)
+    })
+
+    test("a listing that no box carries", () => {
+      const db = shelf()
+      merge(db, LANTERN, { listingBggId: 900001 })
+      runImport(db, SHELF)
+      expect(game(db, LANTERN).bggId).toBe(900001)
+    })
+
+    test("a split of a merged title, and of a box that matched by its name", () => {
+      const db = shelf()
+      play(db, DUEL, ["ada"])
+      merge(db, LANTERN, { fromIds: [DUEL] })
+      runImport(db, SHELF)
+      merge(db, LANTERN, {
+        splitBoxIds: [
+          boxId(db, LANTERN, "Quarry Duel"),
+          boxId(
+            db,
+            LANTERN,
+            "Harbour Lantern: Night Watch",
+          ),
+        ],
+      })
+      const edited = layout(db)
+      expect(Object.values(edited)).toContainEqual([
+        "Harbour Lantern: Night Watch",
+      ])
+      runImport(db, SHELF)
+      runImport(db, SHELF)
+      expect(layout(db)).toEqual(edited)
+      expect(game(db, DUEL).playCount).toBe(1)
+    })
+
+    test("a rename, when a new box has the shorter name", () => {
+      const rows = [
+        row("Harbour Lantern: Night Watch", 100011),
+      ]
+      const db = shelf(rows)
+      const [only] = listBoardGames(db)
+      merge(db, defined(only).id, { name: "Night Watch" })
+      runImport(db, [
+        row("Harbour Lantern", 100001),
+        ...rows,
+      ])
+      expect(game(db, defined(only).id).name).toBe(
+        "Night Watch",
+      )
+    })
+
+    test("a box that was sold and bought again goes back where it was put", () => {
+      const db = shelf()
+      merge(db, LANTERN, {
+        fromIds: [DUEL],
+        name: "Night Harbour",
+      })
+      const without = SHELF.filter(
+        (one) => one.name !== "Quarry Duel",
+      )
+      runImport(db, without)
+      expect(labels(db, LANTERN)).not.toContain(
+        "Quarry Duel",
+      )
+      merge(db, LANTERN, { name: "Harbour Nights" })
+      runImport(db, SHELF)
+      expect(labels(db, LANTERN)).toContain("Quarry Duel")
+      expect(game(db, LANTERN).name).toBe("Harbour Nights")
+      expect(
+        listBoardGames(db).some((one) => one.id === DUEL),
+      ).toBe(false)
+    })
+  },
+)
+
+describe("starting the server again", () => {
+  test("a changed seed neither reverses nor doubles an owner's rule", async () => {
+    process.env.STORE_PATH = join(
+      directory,
+      "queuepilot.sqlite",
+    )
+    process.env.QUEUES_PATH = join(directory, "queues.yaml")
+    const seedFile = join(directory, "seed.yaml")
+    process.env.BOARD_GAME_GROUPING_SEED_PATH = seedFile
+    vi.resetModules()
+    const { bookOfRecord, closeBookOfRecord } =
+      await import("./open.js")
+    const { seedGroupingRules } = await import(
+      "../migrate/boardgames.js"
+    )
+
+    const seed = (gameId: string, name: string) =>
+      writeFileSync(
+        seedFile,
+        [
+          "version: 1",
+          "groupings:",
+          ...["quarry duel", "harbour lantern night"]
+            .filter(
+              (prefix) =>
+                gameId !== DUEL || prefix === "quarry duel",
+            )
+            .flatMap((prefix) => [
+              `  - prefix: ${prefix}`,
+              `    game_id: ${gameId}`,
+              `    game_name: "${name}"`,
+            ]),
+          "",
+        ].join("\n"),
+      )
+    seed(DUEL, "Quarry Duel")
+    let db = bookOfRecord()
+    expect(seedGroupingRules().seededGroupings).toBe(1)
+    applyBoardGameSync(SHELF, db)
+    merge(db, LANTERN, {
+      fromIds: [DUEL],
+      name: "Night Harbour",
+    })
+    const edited = layout(db)
+    const owned = loadGroupingRules(db).owner
+
+    // The same file again, and then one with a new rule for a box the owner has ruled on.
+    for (const [gameId, name, added] of [
+      [DUEL, "Quarry Duel", 0],
+      ["seeded", "Seeded", 1],
+    ] as const) {
+      seed(gameId, name)
+      closeBookOfRecord()
+      db = bookOfRecord()
+      expect(seedGroupingRules().seededGroupings).toBe(
+        added,
+      )
+      seedGroupingRules()
+      applyBoardGameSync(SHELF, db)
+      expect(layout(db)).toEqual(edited)
+      expect(loadGroupingRules(db).owner).toEqual(owned)
+    }
+    closeBookOfRecord()
+  })
+
+  test("a file from before this table gains it and keeps its rows", () => {
+    const file = join(directory, "older.sqlite")
+    const older = openSqlite(file)
+    migrate(older)
+    applyBoardGameSync(SHELF, older)
+    older.exec("DROP TABLE board_game_merged_titles")
+    const before = layout(older)
+    older.close()
+
+    const db = openSqlite(file)
+    migrate(db)
+    migrate(db)
+    expect(layout(db)).toEqual(before)
+    merge(db, LANTERN, { fromIds: [DUEL] })
+    migrate(db)
+    expect(listMergedTitles(LANTERN, db)).toHaveLength(1)
+    db.close()
+  })
+})
+
+test("every table that hangs off a game is one the merge moves", () => {
+  // A merge deletes the title it adds, so a child table nobody moved loses its rows to
+  // `ON DELETE CASCADE` with no error. A new one here means a decision in `boardgameMerge.ts`.
+  const db = shelf()
+  const children = db
+    .prepare<{ name: string }>(
+      `SELECT DISTINCT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+        WHERE m.type = 'table' AND f."table" = 'board_games' ORDER BY m.name`,
+    )
+    .all()
+    .map((one) => one.name)
+  expect(children).toEqual([
+    "board_game_boxes",
+    "board_game_category_members",
+    "board_game_known_how",
+    "board_game_links",
+    "board_game_merged_titles",
+    "board_game_modules",
+    "board_game_overrides",
+    "board_game_plays",
+  ])
+})

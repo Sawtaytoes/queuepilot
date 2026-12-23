@@ -1054,8 +1054,7 @@ describe("the retirement of the source file", () => {
     const before = boardGameCounts().board_game_groupings
 
     // The source file is a second BOOK OF RECORD and is retired. The seed is not: every insert
-    // is `ON CONFLICT DO NOTHING`, so it can never take a rule back — and it is the only way to
-    // add one until the editing screen exists.
+    // is `ON CONFLICT DO NOTHING`, so it can never take a rule back.
     writeFileSync(
       SEED,
       [

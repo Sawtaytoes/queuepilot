@@ -6,9 +6,8 @@
 // answer the question the app actually asks: the three reads the board-game provider makes
 // today over HTTP, answered from the book of record instead. WP-4e is what swaps the
 // transport — `providers/board-game-picker.ts` does not change, and that is the proof the
-// seam was right. Nothing here writes a collection row; the writers (the sync, the enrichment,
-// the Collection screen) are WP-4d's, and until they land the source app is still the one
-// editing this data.
+// seam was right. Nothing here writes a collection row. The writers are `boardgameSync.ts` and
+// `boardgameImport.ts`, `boardgameEnrich.ts`, and `boardgameMerge.ts` for the Collection screen.
 //
 // ── The three layers become one object here, and nowhere else ────────────────────────────
 //
@@ -379,12 +378,37 @@ export function listBoardGames(
   )
 }
 
-/** One title, or null. */
+/**
+ * The id a game answers to now. A title that was merged into another one resolves to the
+ * survivor, so a queue entry made before the merge still opens a game and still counts plays.
+ *
+ * A LIVE game always wins over a merged title with the same id. One hop is enough: a merge
+ * points every title already under the absorbed game at the new survivor.
+ */
+export const resolveBoardGameId = (
+  id: string,
+  db: SqliteDatabase = bookOfRecord(),
+): string =>
+  prepareChecked<{ id: string }>(
+    db,
+    `SELECT COALESCE(
+       (SELECT id FROM board_games WHERE id = :id),
+       (SELECT into_game_id FROM board_game_merged_titles WHERE id = :id),
+       :id
+     ) AS id`,
+  ).get({ id })?.id ?? id
+
+/** One title, or null. The id may be one a merge retired — the answer is then the survivor. */
 export const getBoardGame = (
   id: string,
   db: SqliteDatabase = bookOfRecord(),
-): Game | null =>
-  listBoardGames(db).find((game) => game.id === id) ?? null
+): Game | null => {
+  const liveId = resolveBoardGameId(id, db)
+  return (
+    listBoardGames(db).find((game) => game.id === liveId) ??
+    null
+  )
+}
 
 /**
  * The search behind the queue's "add a game" box, and it answers an EMPTY term with nothing.
