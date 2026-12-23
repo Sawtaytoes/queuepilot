@@ -4,7 +4,7 @@
 - **Date:** 2026-12-22
 - **Type:** Data model / correctness / web UI
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** items 10 and 12, by [An import never deletes a game that has records](2026-12-23-an-import-never-deletes-a-game-that-has-records.md)
 
 ## Decision
 

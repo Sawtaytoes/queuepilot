@@ -38,14 +38,19 @@
 import type { SourceRow } from "../../boardgames/import/bgg.js"
 import {
   type GroupingReview,
-  type GroupingRules,
   groupBoxes,
   normalize,
   slugify,
 } from "../../boardgames/import/grouping.js"
 import type { InteractionType } from "../../boardgames/types.js"
 import type { SqliteDatabase } from "../sqlite.js"
+import {
+  absorbTitle,
+  mainBoxLabel,
+  renameBox,
+} from "./boardgameMerge.js"
 import { loadGroupingRules } from "./boardgameRules.js"
+import { asBggText } from "./boardgames.js"
 import { bookOfRecord, prepareChecked } from "./open.js"
 
 export interface ImportStats {
@@ -67,14 +72,6 @@ export interface ImportStats {
 // would drift a field at a time, and a field that drifts is a column that silently stops being
 // written.
 export type { SourceRow }
-
-/** A listing id as the TEXT column holds it. Non-finite becomes NULL, never the string `NaN`. */
-export const asBggText = (
-  value: number | null | undefined,
-): string | null =>
-  value == null || !Number.isFinite(value)
-    ? null
-    : String(Math.trunc(value))
 
 const parseStringList = (json: string | null): string[] => {
   if (!json) return []
@@ -159,24 +156,142 @@ const merge = (rows: SourceRow[]) => {
 }
 
 /**
+ * Boxes whose listing has a new name upstream: the one label of a listing that left the
+ * collection, and the one that is new to it. When more than one could be meant, none is.
+ */
+const renamedBoxes = (
+  rows: readonly SourceRow[],
+  db: SqliteDatabase,
+): { from: string; to: string }[] => {
+  const boxes = prepareChecked<{
+    bgg_id: string
+    label: string
+  }>(
+    db,
+    "SELECT DISTINCT bgg_id, label FROM board_game_boxes WHERE bgg_id IS NOT NULL",
+  ).all({})
+  const known = new Set(boxes.map((box) => box.label))
+  const present = new Set(rows.map((row) => row.name))
+  return [
+    ...new Set(rows.map((row) => asBggText(row.bggId))),
+  ].flatMap((bggId) => {
+    const gone = boxes.filter(
+      (box) =>
+        box.bgg_id === bggId && !present.has(box.label),
+    )
+    const added = new Set(
+      rows
+        .filter(
+          (row) =>
+            asBggText(row.bggId) === bggId &&
+            !known.has(row.name),
+        )
+        .map((row) => row.name),
+    )
+    const [from] = gone
+    const [to] = added
+    return from &&
+      to &&
+      gone.length === 1 &&
+      added.size === 1
+      ? [{ from: from.label, to }]
+      : []
+  })
+}
+
+/**
+ * Merge a title into the one that a rule gives its boxes to.
+ *
+ * Only a rule can do this: a box that no rule names stays in its title. It is the merge that the
+ * Merge editor writes, so the records move, and a split brings the title back with them.
+ */
+const absorbEmptiedTitles = (
+  db: SqliteDatabase,
+  assignments: ReadonlyMap<string, string>,
+  now: string,
+): void => {
+  const titles = Map.groupBy(
+    prepareChecked<{ game_id: string; label: string }>(
+      db,
+      `SELECT b.game_id, b.label FROM board_game_boxes b
+         JOIN board_games g ON g.id = b.game_id WHERE g.source = 'import' ORDER BY b.id`,
+    ).all({}),
+    (box) => box.game_id,
+  )
+  const filled = new Set(assignments.values())
+  for (const [gameId, boxes] of titles) {
+    if (filled.has(gameId)) continue
+    const isEmptied = boxes.every(
+      ({ label }) =>
+        (assignments.get(label) ?? gameId) !== gameId,
+    )
+    const intoId = assignments.get(
+      mainBoxLabel(db, gameId) ?? "",
+    )
+    if (isEmptied && intoId !== undefined)
+      absorbTitle(db, intoId, gameId, now)
+  }
+}
+
+/**
+ * Remove the titles that no box is left of, but never one with something a person gave it.
+ *
+ * ⚠️ `ON DELETE CASCADE` takes everything with a title, and no error says so. A new table that
+ * hangs off `board_games` needs its line here: `boardgameImportRecords.test.ts` reads the schema
+ * and fails when one is missing. What a sync or a linker wrote is not a reason to keep a title.
+ */
+const deleteEmptyTitles = (db: SqliteDatabase): void => {
+  prepareChecked(
+    db,
+    `DELETE FROM board_games
+      WHERE source = 'import'
+        AND interaction_types_source <> 'owner'
+        AND id NOT IN (SELECT game_id FROM board_game_boxes)
+        AND id NOT IN (SELECT game_id FROM board_game_plays)
+        AND id NOT IN (SELECT game_id FROM board_game_known_how)
+        AND id NOT IN (SELECT game_id FROM board_game_category_members)
+        AND id NOT IN (SELECT into_game_id FROM board_game_merged_titles)
+        AND id NOT IN (SELECT game_id FROM board_game_links WHERE source = 'owner')
+        AND id NOT IN (SELECT game_id FROM board_game_modules WHERE source = 'owner')
+        AND id NOT IN (
+          SELECT game_id FROM board_game_overrides
+           WHERE is_excluded_source = 'owner'
+              OR COALESCE(min_players, max_players, best_with, recommended_with, weight,
+                          min_age, interaction_types, notes, image_path) IS NOT NULL)`,
+  ).run({})
+}
+
+/**
  * Write already-parsed rows into the book of record.
  *
  * Split out so the BGG sync and a CSV import reach the SAME grouping and the SAME write path.
  * Where a row came from must not change how boxes collapse into titles or what an import is
  * allowed to overwrite, and the only way to guarantee that is for there to be one of these.
+ *
+ * It never costs a title its records
+ * (decision `2026-12-23-an-import-never-deletes-a-game-that-has-records`).
  */
 export function importBoardGameRows(
   rows: SourceRow[],
   db: SqliteDatabase = bookOfRecord(),
-  rules: GroupingRules = loadGroupingRules(db),
 ): ImportStats {
+  return db.withTransaction(() => writeRows(rows, db))
+}
+
+const writeRows = (
+  rows: SourceRow[],
+  db: SqliteDatabase,
+): ImportStats => {
+  for (const { from, to } of renamedBoxes(rows, db))
+    renameBox(db, from, to)
+
   const grouping = groupBoxes(
     rows.map((row) => ({
       bggId: row.bggId,
       kind: row.kind,
       name: row.name,
     })),
-    rules,
+    loadGroupingRules(db),
   )
 
   /** Box name → every source row with that name. A duplicate is a second physical copy. */
@@ -246,6 +361,7 @@ export function importBoardGameRows(
    * LABEL, which is what identifies a box.
    */
   const boxKeepsakes = prepareChecked<{
+    game_id: string
     label: string
     location_text: string | null
     image_path: string | null
@@ -254,10 +370,20 @@ export function importBoardGameRows(
     version_languages: string | null
   }>(
     db,
-    `SELECT label, location_text, image_path, version_nickname,
+    `SELECT game_id, label, location_text, image_path, version_nickname,
             version_year, version_languages
-       FROM board_game_boxes WHERE game_id = :game_id`,
+       FROM board_game_boxes ORDER BY id`,
   )
+
+  /** Ways to play name a box by its id, and a rebuild gives a box another one. */
+  const moduleBoxes = prepareChecked<{
+    id: string
+    label: string
+  }>(
+    db,
+    `SELECT m.id, b.label FROM board_game_modules m
+       JOIN board_game_boxes b ON b.id = m.box_id`,
+  ).all({})
 
   /**
    * Drop only the UNANSWERED prompts, and only for box labels THIS import actually saw.
@@ -298,160 +424,173 @@ export function importBoardGameRows(
     ),
   ]
 
-  db.withTransaction(() => {
-    clearReviews.run(JSON.stringify(importedBoxLabels))
+  clearReviews.run(JSON.stringify(importedBoxLabels))
 
-    for (const game of grouping.games) {
-      const gameRows = game.boxNames.flatMap(
-        (name) => rowsByName.get(name) ?? [],
-      )
-      const standaloneRows = gameRows.filter(
-        (row) => row.kind === "standalone",
-      )
-      // A title built purely out of "expansion" rows still needs numbers, so fall back to all
-      // of them rather than merging an empty list into 1–1 players.
-      const statRows =
-        standaloneRows.length > 0
-          ? standaloneRows
-          : gameRows
-      const merged = merge(statRows)
-      const interactionTypes = guessInteractionTypes(
-        statRows[0] ?? gameRows[0],
-      )
-
-      upsertGame.run({
-        best_with: JSON.stringify(merged.bestWith),
-        bgg_id: asBggText(
-          game.listingBggId ??
-            statRows.find(
-              (row) =>
-                normalize(row.name) ===
-                normalize(game.name),
-            )?.bggId ??
-            statRows[0]?.bggId ??
-            null,
-        ),
-        id: game.id,
-        interaction_types: JSON.stringify(interactionTypes),
-        max_players: merged.maxPlayers,
-        max_playtime: merged.maxPlaytime,
-        min_age: merged.minAge,
-        min_players: merged.minPlayers,
-        min_playtime: merged.minPlaytime,
-        name: game.name,
-        now,
-        // A row names the publisher per BOX; a title takes the UNION, which is right for a
-        // franchise that changed hands mid-run.
-        publishers: JSON.stringify([
-          ...new Set(
-            gameRows.flatMap((row) => row.publishers),
-          ),
-        ]),
-        rating: merged.rating,
-        recommended_with: JSON.stringify(
-          merged.recommendedWith,
-        ),
-        weight: merged.weight,
-        year_published: merged.yearPublished,
-      })
-
-      const keepsakes = new Map(
-        boxKeepsakes
-          .all({ game_id: game.id })
-          .map((box) => [box.label, box]),
-      )
-
-      deleteImportedBoxes.run({ game_id: game.id })
-
-      // `boxNames` lists a title once per physical copy and `rowsByName` already returns every
-      // copy — so iterate the DISTINCT titles, or each copy is inserted copies-many times and
-      // collides on its own id.
-      const usedBoxIds = new Set<string>()
-
-      for (const boxName of new Set(game.boxNames)) {
-        const boxRows = rowsByName.get(boxName) ?? []
-        boxRows.forEach((row, copyIndex) => {
-          // Two titles inside one game can still slugify identically — a symbol was all that
-          // separated them — so the id is de-duplicated here rather than trusting the slug.
-          let id = `${game.id}--${slugify(boxName)}${copyIndex > 0 ? `--${copyIndex + 1}` : ""}`
-          let suffix = 2
-          while (usedBoxIds.has(id)) {
-            id = `${game.id}--${slugify(boxName)}--dup${suffix}`
-            suffix += 1
-          }
-          usedBoxIds.add(id)
-
-          const kept = keepsakes.get(boxName)
-
-          insertBox.run({
-            bgg_id: asBggText(row.bggId),
-            game_id: game.id,
-            id,
-            image_path: kept?.image_path ?? null,
-            kind: row.kind,
-            label: boxName,
-            location_text: kept?.location_text ?? null,
-            now,
-            version_languages: JSON.stringify(
-              row.versionLanguages.length > 0
-                ? row.versionLanguages
-                : parseStringList(
-                    kept?.version_languages ?? null,
-                  ),
-            ),
-            version_nickname:
-              row.versionNickname ??
-              kept?.version_nickname ??
-              null,
-            version_year:
-              row.versionYear ?? kept?.version_year ?? null,
-          })
-          stats.boxes += 1
-        })
-      }
-
-      if (merged.weight === null)
-        stats.gamesWithoutWeight += 1
-      if (
-        merged.bestWith.length === 0 &&
-        merged.recommendedWith.length === 0
-      ) {
-        stats.gamesWithoutPlayerCountVotes += 1
-      }
-      if (interactionTypes.includes("competitive"))
-        stats.gamesWithUntaggedInteraction += 1
-    }
-
-    for (const review of grouping.reviews) {
-      insertReview.run({
-        box_label: review.boxName,
-        game_id: review.gameId,
-        parent_game_id: review.parentGameId,
-        reason: review.reason,
-        status: review.status,
-      })
-    }
-
-    // A merge moves boxes onto the surviving title. The next import recreates them there but
-    // would leave the old title's copy behind unless every box whose label this run assigned
-    // somewhere else is dropped.
-    const assignedElsewhere = prepareChecked(
-      db,
-      "DELETE FROM board_game_boxes WHERE label = :label AND game_id != :game_id",
+  for (const game of grouping.games) {
+    const gameRows = game.boxNames.flatMap(
+      (name) => rowsByName.get(name) ?? [],
     )
-    for (const label of importedBoxLabels) {
-      const gameId = grouping.assignments.get(label)
-      if (gameId)
-        assignedElsewhere.run({ game_id: gameId, label })
-    }
+    const standaloneRows = gameRows.filter(
+      (row) => row.kind === "standalone",
+    )
+    // A title built purely out of "expansion" rows still needs numbers, so fall back to all
+    // of them rather than merging an empty list into 1–1 players.
+    const statRows =
+      standaloneRows.length > 0 ? standaloneRows : gameRows
+    const merged = merge(statRows)
+    const interactionTypes = guessInteractionTypes(
+      statRows[0] ?? gameRows[0],
+    )
 
-    // Only `source = 'import'`. A title somebody created by hand survives having no boxes.
-    db.prepare(
-      `DELETE FROM board_games
-        WHERE source = 'import'
-          AND id NOT IN (SELECT DISTINCT game_id FROM board_game_boxes)`,
-    ).run()
-  })
+    upsertGame.run({
+      best_with: JSON.stringify(merged.bestWith),
+      bgg_id: asBggText(
+        game.listingBggId ??
+          statRows.find(
+            (row) =>
+              normalize(row.name) === normalize(game.name),
+          )?.bggId ??
+          statRows[0]?.bggId ??
+          null,
+      ),
+      id: game.id,
+      interaction_types: JSON.stringify(interactionTypes),
+      max_players: merged.maxPlayers,
+      max_playtime: merged.maxPlaytime,
+      min_age: merged.minAge,
+      min_players: merged.minPlayers,
+      min_playtime: merged.minPlaytime,
+      name: game.name,
+      now,
+      // A row names the publisher per BOX; a title takes the UNION, which is right for a
+      // franchise that changed hands mid-run.
+      publishers: JSON.stringify([
+        ...new Set(
+          gameRows.flatMap((row) => row.publishers),
+        ),
+      ]),
+      rating: merged.rating,
+      recommended_with: JSON.stringify(
+        merged.recommendedWith,
+      ),
+      weight: merged.weight,
+      year_published: merged.yearPublished,
+    })
+
+    if (merged.weight === null)
+      stats.gamesWithoutWeight += 1
+    if (
+      merged.bestWith.length === 0 &&
+      merged.recommendedWith.length === 0
+    ) {
+      stats.gamesWithoutPlayerCountVotes += 1
+    }
+    if (interactionTypes.includes("competitive"))
+      stats.gamesWithUntaggedInteraction += 1
+  }
+
+  // Every title exists now, so one that a rule has just emptied can be merged into the title
+  // that got its boxes.
+  absorbEmptiedTitles(db, grouping.assignments, now)
+
+  const boxesBefore = boxKeepsakes.all({})
+  for (const game of grouping.games) {
+    // From this title first, and else from the title that a rule took the box out of.
+    const keepsakes = new Map(
+      [
+        ...boxesBefore.filter(
+          (box) => box.game_id !== game.id,
+        ),
+        ...boxesBefore.filter(
+          (box) => box.game_id === game.id,
+        ),
+      ].map((box) => [box.label, box]),
+    )
+
+    deleteImportedBoxes.run({ game_id: game.id })
+
+    // `boxNames` lists a title once per physical copy and `rowsByName` already returns every
+    // copy — so iterate the DISTINCT titles, or each copy is inserted copies-many times and
+    // collides on its own id.
+    const usedBoxIds = new Set<string>()
+
+    for (const boxName of new Set(game.boxNames)) {
+      const boxRows = rowsByName.get(boxName) ?? []
+      boxRows.forEach((row, copyIndex) => {
+        // Two titles inside one game can still slugify identically — a symbol was all that
+        // separated them — so the id is de-duplicated here rather than trusting the slug.
+        let id = `${game.id}--${slugify(boxName)}${copyIndex > 0 ? `--${copyIndex + 1}` : ""}`
+        let suffix = 2
+        while (usedBoxIds.has(id)) {
+          id = `${game.id}--${slugify(boxName)}--dup${suffix}`
+          suffix += 1
+        }
+        usedBoxIds.add(id)
+
+        const kept = keepsakes.get(boxName)
+
+        insertBox.run({
+          bgg_id: asBggText(row.bggId),
+          game_id: game.id,
+          id,
+          image_path: kept?.image_path ?? null,
+          kind: row.kind,
+          label: boxName,
+          location_text: kept?.location_text ?? null,
+          now,
+          version_languages: JSON.stringify(
+            row.versionLanguages.length > 0
+              ? row.versionLanguages
+              : parseStringList(
+                  kept?.version_languages ?? null,
+                ),
+          ),
+          version_nickname:
+            row.versionNickname ??
+            kept?.version_nickname ??
+            null,
+          version_year:
+            row.versionYear ?? kept?.version_year ?? null,
+        })
+        stats.boxes += 1
+      })
+    }
+  }
+
+  for (const review of grouping.reviews) {
+    insertReview.run({
+      box_label: review.boxName,
+      game_id: review.gameId,
+      parent_game_id: review.parentGameId,
+      reason: review.reason,
+      status: review.status,
+    })
+  }
+
+  // A merge moves boxes onto the surviving title. The next import recreates them there but
+  // would leave the old title's copy behind unless every box whose label this run assigned
+  // somewhere else is dropped.
+  const assignedElsewhere = prepareChecked(
+    db,
+    "DELETE FROM board_game_boxes WHERE label = :label AND game_id != :game_id",
+  )
+  for (const label of importedBoxLabels) {
+    const gameId = grouping.assignments.get(label)
+    if (gameId)
+      assignedElsewhere.run({ game_id: gameId, label })
+  }
+
+  const pointModule = prepareChecked(
+    db,
+    `UPDATE board_game_modules SET box_id = COALESCE(
+         (SELECT b.id FROM board_game_boxes b
+           WHERE b.game_id = board_game_modules.game_id AND b.label = :label ORDER BY b.id),
+         box_id) WHERE id = :id`,
+  )
+  for (const { id, label } of moduleBoxes)
+    pointModule.run({ id, label })
+
+  deleteEmptyTitles(db)
 
   // NOTE: an import deliberately does NOT seed ways to play out of the expansion boxes. It used
   // to, and the answer was that most expansions are not a choice anybody makes at the table —

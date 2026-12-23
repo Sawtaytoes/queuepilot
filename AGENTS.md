@@ -540,6 +540,11 @@ bite, and four of them bite silently.
   `board_games` must be added to `FACT_TABLES` or moved by hand there**, or `ON DELETE CASCADE`
   deletes its rows at the next merge with no error. A game id from outside (a queue entry, a URL)
   can be a merged title's: read it through `getBoardGame()` and write with `game.id`.
+- **An import never deletes a game that has records**
+  ([decision](docs/decisions/2026-12-23-an-import-never-deletes-a-game-that-has-records.md)).
+  A box on the shelf keeps its game (`GroupingRules.currentGames`); only a new box is matched by its
+  name. **A new table that hangs off `board_games` also needs a line in `deleteEmptyTitles()`** in
+  `store/db/boardgameImport.ts`, the one place that deletes a game after an import.
 - **A `prefix` is a LITERAL and the store never compiles a pattern out of a text column.** The
   seed reader REFUSES a prefix carrying regular-expression punctuation, because a rule that
   looks like a pattern is a rule somebody expected to be executed. The match is a word boundary

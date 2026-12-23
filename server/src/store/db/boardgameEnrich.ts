@@ -15,7 +15,7 @@
 
 import type { InteractionType } from "../../boardgames/types.js"
 import type { SqliteDatabase } from "../sqlite.js"
-import { asBggText } from "./boardgameImport.js"
+import { asBggText } from "./boardgames.js"
 import { bookOfRecord, prepareChecked } from "./open.js"
 
 /** One title, as the enrichment pass needs to see it. */

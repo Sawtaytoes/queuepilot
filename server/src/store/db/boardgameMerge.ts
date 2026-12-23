@@ -29,7 +29,6 @@
 import { randomUUID } from "node:crypto"
 
 import {
-  groupBoxes,
   normalize,
   slugify,
 } from "../../boardgames/import/grouping.js"
@@ -38,9 +37,7 @@ import type {
   BindValue,
   SqliteDatabase,
 } from "../sqlite.js"
-import { asBggText } from "./boardgameImport.js"
-import { loadGroupingRules } from "./boardgameRules.js"
-import { getBoardGame, toBggId } from "./boardgames.js"
+import { asBggText, getBoardGame } from "./boardgames.js"
 import { bookOfRecord, prepareChecked } from "./open.js"
 
 /** What the editor asks for. Every part is optional and they are applied together or not at all. */
@@ -534,7 +531,11 @@ export const listMergedTitles = (
 
 // ── Merge ─────────────────────────────────────────────────────────────────────────────── //
 
-const absorbTitle = (
+/**
+ * Merge a title into another one. The editor calls this, and so does an import when a rule sends
+ * every box of a title to another game (`boardgameImport.ts`). Call it inside a transaction.
+ */
+export const absorbTitle = (
   db: SqliteDatabase,
   intoId: string,
   fromId: string,
@@ -694,6 +695,87 @@ const absorbTitle = (
     db,
     "DELETE FROM board_games WHERE id = :id",
   ).run({ id: fromId })
+}
+
+/** The name of the box that IS the title. An import that empties a game merges it to where that box goes. */
+export const mainBoxLabel = (
+  db: SqliteDatabase,
+  gameId: string,
+): string | undefined => {
+  const game = gameRow(db, gameId)
+  return (
+    game &&
+    mainBoxOf(boxesOf(db, gameId), {
+      bggId: game.bgg_id ?? null,
+      name: String(game.name),
+    })?.label
+  )
+}
+
+/**
+ * The listing of a box has a new name. The box, the rules about it, and the merge records that
+ * know it by name all follow, so it is the same box after the import as before it.
+ */
+export const renameBox = (
+  db: SqliteDatabase,
+  from: string,
+  to: string,
+): void => {
+  const boxes = prepareChecked<{
+    game_id: string
+    id: string
+  }>(
+    db,
+    "SELECT id, game_id FROM board_game_boxes WHERE label = :label",
+  ).all({ label: from })
+  for (const { game_id: gameId, id } of boxes) {
+    prepareChecked(
+      db,
+      "UPDATE board_game_boxes SET label = :label WHERE id = :id",
+    ).run({ id, label: to })
+    // A title that no rule names is called what its box is called.
+    prepareChecked(
+      db,
+      `UPDATE board_games SET name = :to WHERE id = :id AND name = :from AND NOT EXISTS (
+         SELECT 1 FROM board_game_groupings WHERE box_label IS NOT NULL AND game_id = :id)`,
+    ).run({ from, id: gameId, to })
+    for (const title of mergedInto(db, gameId)) {
+      const named = (label: string) =>
+        label === from ? to : label
+      const moved = (row: StoredRow | null) =>
+        row?.box_label === from
+          ? { ...row, box_label: to }
+          : row
+      prepareChecked(
+        db,
+        "UPDATE board_game_merged_titles SET main_box_label = :label WHERE id = :id",
+      ).run({
+        id: title.id,
+        label: named(title.mainBoxLabel),
+      })
+      title.record.boxLabels =
+        title.record.boxLabels.map(named)
+      title.record.facts = title.record.facts.map(
+        (fact) => ({
+          ...fact,
+          base: moved(fact.base),
+          row: moved(fact.row) ?? fact.row,
+        }),
+      )
+      saveMergedTitle(db, title, gameId)
+    }
+  }
+  prepareChecked(
+    db,
+    `UPDATE board_game_groupings SET box_label = :to WHERE box_label = :from
+        AND NOT EXISTS (SELECT 1 FROM board_game_groupings WHERE box_label = :to)`,
+  ).run({ from, to })
+  // This answer is kept under the comparison form of the title.
+  prepareChecked(
+    db,
+    `UPDATE OR IGNORE board_game_grouping_reviews SET box_label = :to
+      WHERE box_label = :from AND status = 'confirmedSeparate'`,
+  ).run({ from: normalize(from), to: normalize(to) })
 }
 
 // ── Split ─────────────────────────────────────────────────────────────────────────────── //
@@ -972,9 +1054,6 @@ const writeRulings = (
   db: SqliteDatabase,
   gameId: string,
   now: string,
-  labels: Iterable<string> = boxesOf(db, gameId).map(
-    (box) => box.label,
-  ),
 ): void => {
   const game = gameRow(db, gameId)
   if (!game) return
@@ -991,7 +1070,7 @@ const writeRulings = (
      ON CONFLICT (box_label) WHERE box_label IS NOT NULL DO UPDATE SET
        game_id = excluded.game_id, source = 'owner'`,
   )
-  for (const label of labels)
+  for (const { label } of boxesOf(db, gameId))
     upsert.run({ ...ruling, box_label: label, now })
   // Rows for boxes that are not on the shelf today carry the same name and listing.
   prepareChecked(
@@ -999,97 +1078,6 @@ const writeRulings = (
     `UPDATE board_game_groupings SET game_name = :game_name, listing_bgg_id = :listing_bgg_id
       WHERE box_label IS NOT NULL AND game_id = :game_id`,
   ).run(ruling)
-}
-
-/**
- * Write an owner row for every box of ANOTHER game that this edit would move.
- *
- * A box with no row of its own is grouped by its name against the names of the other titles. So a
- * rename can claim one: call a game "Harbour Lantern", and at the next sync the box that says
- * Harbour Lantern joins it, and the game it left is deleted with its plays.
- *
- * This groups the boxes with the rules as they were and as they are now. It does that for the
- * whole shelf, and for each game ALONE with the edited ones: a third game can hide a match today
- * and be sold tomorrow. A box that a prefix rule places is never at risk, and gets no row.
- */
-const pinOtherGames = (
-  db: SqliteDatabase,
-  before: ReturnType<typeof loadGroupingRules>,
-  editedIds: ReadonlySet<string>,
-  now: string,
-): void => {
-  const boxes = prepareChecked<{
-    bgg_id: string | null
-    game_id: string
-    is_gone: number
-    kind: string
-    label: string
-  }>(
-    db,
-    `SELECT b.label, b.kind, b.bgg_id, b.game_id,
-            COALESCE(o.is_excluded = 1 AND o.is_excluded_source = 'sync', 0) AS is_gone
-       FROM board_game_boxes b LEFT JOIN board_game_overrides o ON o.game_id = b.game_id
-      ORDER BY b.id`,
-  )
-    .all({})
-    .map((box) => ({
-      bggId: toBggId(box.bgg_id),
-      gameId: box.game_id,
-      isGone: box.is_gone === 1,
-      kind:
-        box.kind === "expansion"
-          ? ("expansion" as const)
-          : ("standalone" as const),
-      name: box.label,
-    }))
-  const edited = boxes.filter((box) =>
-    editedIds.has(box.gameId),
-  )
-  const others = Map.groupBy(
-    boxes.filter((box) => !editedIds.has(box.gameId)),
-    (box) => box.gameId,
-  )
-  const shelves = [
-    boxes,
-    boxes.filter((box) => !box.isGone),
-    ...[...others.values()].map((own) => [
-      ...edited,
-      ...own,
-    ]),
-  ].map((shelf) => ({
-    shelf,
-    was: groupBoxes(shelf, before).assignments,
-  }))
-
-  // Pinning one box can move a match to another, so this goes on until nothing would move.
-  for (;;) {
-    const rules = loadGroupingRules(db)
-    const ruled = new Set(
-      rules.owner.map((row) => row.boxLabel),
-    )
-    const losing = new Map<string, Set<string>>()
-    for (const { shelf, was } of shelves) {
-      const is = groupBoxes(shelf, rules).assignments
-      for (const { gameId, name } of shelf) {
-        const next = is.get(name)
-        if (
-          editedIds.has(gameId) ||
-          ruled.has(name) ||
-          next === gameId ||
-          (next === was.get(name) &&
-            !editedIds.has(next ?? ""))
-        )
-          continue
-        losing.set(
-          gameId,
-          (losing.get(gameId) ?? new Set()).add(name),
-        )
-      }
-    }
-    if (losing.size === 0) return
-    for (const [id, labels] of losing)
-      writeRulings(db, id, now, labels)
-  }
 }
 
 /** The picture of a listing arrives after the save, from the network. */
@@ -1139,8 +1127,6 @@ export function saveBoardGameMerge(
         404,
       )
     const editedIds = new Set<string>()
-
-    const rulesBefore = loadGroupingRules(db)
 
     // Split first: a box that leaves was never part of a game that is added in the same save.
     const hadBoxes = boxesOf(db, gameId)
@@ -1263,8 +1249,6 @@ export function saveBoardGameMerge(
     }
 
     for (const id of editedIds) writeRulings(db, id, now)
-    if (editedIds.size > 0)
-      pinOtherGames(db, rulesBefore, editedIds, now)
     return gameRow(db, gameId)?.bgg_id !== before.bgg_id
   })
 
