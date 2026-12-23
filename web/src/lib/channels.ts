@@ -203,8 +203,9 @@ export type CheckedLibraries = {
 }
 
 /**
- * What is checked after one box changes. An unchecked library leaves BOTH groups: `libSelection`
- * can put it in both, and it would come back from the group where it has no box.
+ * What is checked after one box changes. The library leaves BOTH groups first, because
+ * `libSelection` can put it in both, or in the one where it has no box. Then a checked one goes to
+ * the group of its box.
  */
 export function toggleLibrary(
   checked: CheckedLibraries,
@@ -212,10 +213,7 @@ export function toggleLibrary(
   id: number,
   isChecked: boolean,
 ): CheckedLibraries {
-  if (isChecked)
-    return { ...checked, [group]: [...checked[group], id] }
-
-  return {
+  const rest = {
     item: checked.item.filter(
       (checkedId) => checkedId !== id,
     ),
@@ -223,6 +221,10 @@ export function toggleLibrary(
       (checkedId) => checkedId !== id,
     ),
   }
+
+  return isChecked
+    ? { ...rest, [group]: [...rest[group], id] }
+    : rest
 }
 
 /**

@@ -250,6 +250,46 @@ describe("librariesToSave", () => {
     ).toEqual({ item_sections: [], sections: [99] })
   })
 
+  test("a box that is checked moves its library to the box's own field", () => {
+    const cases = [
+      ["item", 1, queue("progress", [1], [])],
+      ["show", 11, queue("progress", [], [11])],
+    ] as const
+
+    for (const [group, id, saved] of cases)
+      for (const listed of [libraries, []])
+        expect(
+          librariesToSave(
+            toggleLibrary(
+              libSelection(saved),
+              group,
+              id,
+              true,
+            ),
+            listed,
+            saved,
+          ),
+        ).toEqual({
+          item_sections: group === "item" ? [id] : [],
+          sections: group === "show" ? [id] : [],
+        })
+  })
+
+  test("a box that is unchecked and checked again saves its library once", () => {
+    const saved = queue("rewatch", [1], [])
+    const checked = toggleLibrary(
+      toggleLibrary(libSelection(saved), "item", 1, false),
+      "item",
+      1,
+      true,
+    )
+
+    for (const listed of [libraries, []])
+      expect(
+        librariesToSave(checked, listed, saved),
+      ).toEqual({ item_sections: [1], sections: [] })
+  })
+
   test("while Plex does not answer, every library stays where it was", () => {
     const saved = queue("rewatch", [11, 99], [1])
 
