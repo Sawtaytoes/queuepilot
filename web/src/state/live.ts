@@ -38,6 +38,19 @@ let isLivePending = false
  */
 let isFullReadOwed = false
 
+/**
+ * Leaves a refresh to the retry timer. Both flags are set in the same moment, because another
+ * refresh can start between two moments, and it takes the flags that it finds.
+ */
+const askAgain = ({
+  isFullRead,
+}: {
+  isFullRead: boolean
+}) => {
+  isLivePending = true
+  isFullReadOwed ||= isFullRead
+}
+
 /** Background refresh — MUST go through the same guard as the SSE live updates. */
 export function refreshData() {
   // A click / explicit refresh has to re-read Kavita. The ETag only covers YAML
@@ -65,12 +78,14 @@ export function refreshData() {
  */
 async function refreshOne<TResponse>(
   url: string,
-  ask: () => Promise<TResponse | typeof NOT_MODIFIED>,
+  isFullRead: boolean,
   commit: (value: TResponse) => void,
 ): Promise<boolean> {
   try {
     const read = markRead()
-    const value = await ask()
+    const value = isFullRead
+      ? await api<TResponse>("GET", url)
+      : await apiConditional<TResponse>(url)
 
     // A `304`: this endpoint genuinely has not moved. That is B8 layer 1 (conditional GET),
     // which is what makes an SSE storm nearly free — the common event is a `now-playing`
@@ -85,7 +100,7 @@ async function refreshOne<TResponse>(
     // the retry timer, which asks again.
     if (uiBusy() || read.isOutdated()) {
       forgetTag(url)
-      isLivePending = true
+      askAgain({ isFullRead })
 
       return false
     }
@@ -99,7 +114,7 @@ async function refreshOne<TResponse>(
     // line one failed fetch left the tab stale until the next SSE event or a tab focus, and
     // a config edit produces exactly ONE `data` event. Hence: mark it pending and let the
     // timer come back for it.
-    isLivePending = true
+    askAgain({ isFullRead })
 
     return false
   }
@@ -110,17 +125,15 @@ export async function liveRefresh({
 }: {
   isForced?: boolean
 } = {}) {
-  if (isForced) isFullReadOwed = true
-
   // An answer asked for while this page writes cannot be used, so do not ask for it. The retry
   // timer comes back when the write has ended.
   if (uiBusy() || isWriting()) {
-    isLivePending = true
+    askAgain({ isFullRead: isForced })
 
     return
   }
 
-  const isFullRead = isFullReadOwed
+  const isFullRead = isForced || isFullReadOwed
 
   isLivePending = false
   isFullReadOwed = false
@@ -133,18 +146,12 @@ export async function liveRefresh({
     // both are in flight at once, so this is documentation, not scheduling.
     refreshOne<SetsResponse>(
       "/api/sets",
-      () =>
-        isFullRead
-          ? api<SetsResponse>("GET", "/api/sets")
-          : apiConditional<SetsResponse>("/api/sets"),
+      isFullRead,
       (reg) => setState({ reg }),
     ),
     refreshOne<QueuesResponse>(
       "/api/queues",
-      () =>
-        isFullRead
-          ? api<QueuesResponse>("GET", "/api/queues")
-          : apiConditional<QueuesResponse>("/api/queues"),
+      isFullRead,
       (data) => setState({ data }),
     ),
     // Group audience data is still used by the queue trays and profile resolution. It lives
@@ -153,11 +160,6 @@ export async function liveRefresh({
   ])
 
   if (!committed[2]) isLivePending = true
-
-  // A full read always commits, unless it failed or was dropped.
-  if (isFullRead && !(committed[0] && committed[1]))
-    isFullReadOwed = true
-
   if (committed.some(Boolean)) void refreshHistoryButtons()
 }
 

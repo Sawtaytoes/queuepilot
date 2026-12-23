@@ -22,8 +22,11 @@ globalThis.document = {
 
 const realFetch = globalThis.fetch
 
-afterEach(() => {
+afterEach(async () => {
   busy.openModals = 0
+  // A refresh that works leaves nothing for the next test to ask again.
+  fakeServer()
+  await liveRefresh()
   globalThis.fetch = realFetch
   forgetTag("/api/queues")
   forgetTag("/api/sets")
@@ -181,6 +184,30 @@ test("a forced refresh that failed is tried again in full", async () => {
   expect(tagsSent).toEqual([null, null])
 
   // And only once: what follows asks with the tag again.
+  await liveRefresh()
+  expect(tagsSent).toEqual([null, null, "same"])
+})
+
+test("a refresh that starts while a forced one is failing takes over the full read", async () => {
+  const { hold, tagsSent } = fakeServer()
+  await liveRefresh()
+  const answer = globalThis.fetch
+  globalThis.fetch = ((url: string, init?: RequestInit) =>
+    url === "/api/queues"
+      ? Promise.reject(new Error("no network"))
+      : answer(url, init)) as typeof fetch
+  // The people are slow, so the forced refresh has not ended when the retry comes.
+  const deliver = hold("/api/people")
+  const forced = liveRefresh({ isForced: true })
+  // Long enough for the failed read to end.
+  await new Promise((resolve) => setTimeout(resolve))
+
+  globalThis.fetch = answer
+  const retry = liveRefresh()
+  deliver()
+  await Promise.all([forced, retry])
+
+  expect(tagsSent).toEqual([null, null])
   await liveRefresh()
   expect(tagsSent).toEqual([null, null, "same"])
 })
