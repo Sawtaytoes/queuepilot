@@ -1237,7 +1237,8 @@ describe("starting the server again", () => {
 
 test("every table that hangs off a game is one the merge moves", () => {
   // A merge deletes the title it adds, so a child table nobody moved loses its rows to
-  // `ON DELETE CASCADE` with no error. A new one here means a decision in `boardgameMerge.ts`.
+  // `ON DELETE CASCADE` with no error. A new one here means a decision in `boardgameMerge.ts`, and a
+  // line in `deleteEmptyTitles()` of `boardgameImport.ts`.
   const db = shelf()
   const children = db
     .prepare<{ name: string }>(
@@ -1447,7 +1448,7 @@ describe("an edit never moves the boxes of another game", () => {
     },
   )
 
-  test("only the boxes at risk get a rule, and never one that a prefix rule places", () => {
+  test("no box of another game gets a rule, because it stays without one", () => {
     const db = openSqlite(":memory:")
     migrate(db)
     db.exec(
@@ -1465,10 +1466,7 @@ describe("an edit never moves the boxes of another game", () => {
     applyBoardGameSync(rows, db)
     const before = layout(db).valueOf()
     merge(db, "amber-signal", { name: "Alpha: Beta" })
-    expect(ruledLabels(db)).toEqual([
-      "Alpha: Side Story",
-      "Amber Signal",
-    ])
+    expect(ruledLabels(db)).toEqual(["Amber Signal"])
     applyBoardGameSync(rows, db)
     expect(labels(db, "alpha")).toEqual([
       "Alpha: Chapter 1",

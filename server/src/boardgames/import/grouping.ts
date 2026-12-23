@@ -26,6 +26,12 @@ import { defined } from "../../defined.js"
 // What an empty rule set produces is a working picker holding a review list, which is exactly
 // what an unreviewed collection looks like.
 //
+// ── A BOX ON THE SHELF KEEPS ITS GAME ────────────────────────────────────────────────────
+//
+// A game holds plays and other things a person gave it, so an import never takes a box out of its
+// game because of a name. Only a rule does. Names are for boxes that are new to the shelf
+// (decision 2026-12-23-an-import-never-deletes-a-game-that-has-records).
+//
 // ── A PREFIX IS A LITERAL, NEVER A PATTERN ───────────────────────────────────────────────
 //
 // The absorbed version matched a family rule with a `RegExp` compiled in source. A rule is a
@@ -103,6 +109,12 @@ export interface PrefixGrouping {
   listingBggId?: number | null
 }
 
+/** The game a box is in today. */
+export interface CurrentGame {
+  id: string
+  name: string
+}
+
 /** Everything the caller has to say about one household's shelf. */
 export interface GroupingRules {
   owner: readonly OwnerGrouping[]
@@ -113,8 +125,13 @@ export interface GroupingRules {
    * and a review list that never shrinks is a review list nobody reads.
    */
   confirmedSeparate: ReadonlySet<string>
-  /** Box name → the id of the game it is in today. A box that is its own game keeps that id. */
-  currentGameIds?: ReadonlyMap<string, string>
+  /**
+   * Box name → the game it is in today. A box that no rule names STAYS there: only a box that is
+   * new to the shelf is matched by its name.
+   */
+  currentGames?: ReadonlyMap<string, CurrentGame>
+  /** Game id → name, for every game there is, also one that is off the shelf or has no box. */
+  gameNames?: ReadonlyMap<string, string>
 }
 
 export const NO_GROUPING_RULES: GroupingRules = {
@@ -241,25 +258,40 @@ export const groupBoxes = (
   /** Every game id handed out, so two titles cannot share one. */
   const usedIds = new Set<string>()
 
-  /** The id a box has today, when it is an id its own name makes: the slug, or a numbered one. */
-  const ownIdOf = (name: string): string | undefined => {
-    const id = rules.currentGameIds?.get(name)
-    const base = slugify(name) || "game"
-    return id?.startsWith(base) &&
-      /^(-\d+)?$/.test(id.slice(base.length))
-      ? id
-      : undefined
+  /** The game a rule or the shelf already gives a box. A new box that no rule names has none. */
+  const placeOf = (
+    name: string,
+  ): CurrentGame | undefined => {
+    const owner = ownerByLabel.get(name)
+    if (owner)
+      return { id: owner.gameId, name: owner.gameName }
+    const rule = ruleFor(name)
+    return rule
+      ? { id: rule.gameId, name: rule.gameName }
+      : rules.currentGames?.get(name)
   }
+  const placed = new Map(
+    boxes.flatMap((box) => {
+      const game = placeOf(box.name)
+      return game ? [[game.id, game] as const] : []
+    }),
+  )
+
+  /** What a game is called when a box joins it, also when none of its own were read yet. */
+  const nameOf = (gameId: string, boxName: string) =>
+    games.get(gameId)?.name ??
+    placed.get(gameId)?.name ??
+    boxName
 
   // Pass 1 — standalones become games, SHORTEST name first, so a base game is already
   // registered by the time an edition of it comes looking for one to attach to.
-  // Of two names that differ only by a symbol, the first one read gets the expansions of both. So
-  // the one that was first at the last import is read first again, whatever the order of the rows.
+  // Of two names that differ only by a symbol, the first one read gets the new expansions of both.
+  // So the one with the first id is read first, whatever the order of the rows.
   const byLengthAsc = standalones
     .map((box) => ({
       box,
       length: normalize(box.name).length,
-      ownId: ownIdOf(box.name) ?? "~",
+      ownId: rules.currentGames?.get(box.name)?.id ?? "~",
     }))
     .sort(
       (left, right) =>
@@ -273,15 +305,35 @@ export const groupBoxes = (
     .map(({ box }) => box)
 
   /**
-   * Ids that belong to a box which has not been read yet. Without this a new box whose name
-   * differs by a symbol takes the id of an older game, and gets its plays or its other boxes.
+   * Id → name of every game there is, on the shelf or not, and of every game a rule gives a box.
+   * A new game takes none of these ids: a box that needs a new id is in no game, so an old game's
+   * plays are not its plays. The one exception is a box with the very name and id of a game that
+   * is here without it, such as a base game that was sold and is bought again.
+   *
+   * The last name for an id wins: the owner's, then the one the game has, then a family rule's.
    */
-  const reservedIds = new Set([
-    ...rules.owner.map((row) => row.gameId),
-    ...standalones.flatMap(
-      (box) => ownIdOf(box.name) ?? [],
+  const nameById = new Map([
+    ...[...placed.values()].map(
+      (game) => [game.id, game.name] as const,
+    ),
+    ...(rules.gameNames ?? []),
+    ...rules.owner.map(
+      (row) => [row.gameId, row.gameName] as const,
     ),
   ])
+
+  const freeId = (name: string): string => {
+    const base = slugify(name) || "game"
+    let id = base
+    for (
+      let suffix = 2;
+      (usedIds.has(id) || nameById.has(id)) &&
+      nameById.get(id) !== name;
+      suffix += 1
+    )
+      id = `${base}-${suffix}`
+    return id
+  }
 
   /**
    * Two titles differing ONLY in a symbol are different games — and stripping punctuation is
@@ -289,21 +341,7 @@ export const groupBoxes = (
    * first and disappears from the pool.
    */
   const uniqueId = (name: string): string => {
-    const base = slugify(name) || "game"
-    const ownId = ownIdOf(name)
-    const isFree = (id: string) =>
-      !usedIds.has(id) &&
-      (!reservedIds.has(id) ||
-        rules.owner.some(
-          (row) =>
-            row.gameId === id && row.gameName === name,
-        ))
-    let id = base
-    if (ownId !== undefined && !usedIds.has(ownId))
-      id = ownId
-    else
-      for (let suffix = 2; !isFree(id); suffix += 1)
-        id = `${base}-${suffix}`
+    const id = freeId(name)
     usedIds.add(id)
     return id
   }
@@ -357,6 +395,117 @@ export const groupBoxes = (
     return true
   }
 
+  /** Boxes with a game and no rule. They stay in it. */
+  const homes = new Map(
+    boxes.flatMap((box) => {
+      const home = rules.currentGames?.get(box.name)
+      return home &&
+        !ownerByLabel.has(box.name) &&
+        !ruleFor(box.name)
+        ? [[box.name, home] as const]
+        : []
+    }),
+  )
+  /** Index a title, unless another game already answers to it. */
+  const register = (title: string, gameId: string) => {
+    const normalized = normalize(title)
+    if (standaloneNames.has(normalized)) return
+    standaloneNames.set(normalized, gameId)
+    standaloneTitles.set(normalized, title)
+    standaloneOriginals.set(title, gameId)
+  }
+  // The names of the games that stay come first. A game can be named after a box that is not on
+  // the shelf today, and when that box is back it finds its game by this.
+  for (const { name } of byLengthAsc) {
+    const home = homes.get(name)
+    if (home) register(home.name, home.id)
+  }
+
+  /**
+   * The game of an edition that is on the shelf without its base, when `name` is that base. The
+   * two are one game, and the edition's is the one with the plays. Nothing when two games could
+   * be meant, or when somebody confirmed the edition as a game of its own.
+   */
+  const editionGameOf = (
+    name: string,
+  ): string | undefined => {
+    const base = normalize(name)
+    const gameIds = new Set(
+      standalones.flatMap((box) => {
+        const edition = normalize(box.name)
+        // On the shelf already, and not put there by a family rule: a rule that names the edition
+        // and not its base says that they are two games.
+        const game =
+          rules.currentGames?.has(box.name) &&
+          (ownerByLabel.has(box.name) || !ruleFor(box.name))
+            ? placeOf(box.name)
+            : undefined
+        const isEditionOfBase =
+          edition.startsWith(`${base} `) &&
+          EDITION_MARKER.test(edition.slice(base.length)) &&
+          !rules.confirmedSeparate.has(edition) &&
+          // The longest title wins here too, so not when another box is nearer to it.
+          !standalones.some((other) => {
+            const nearer = normalize(other.name)
+            return (
+              nearer.length > base.length &&
+              edition.startsWith(`${nearer} `)
+            )
+          })
+        return game && isEditionOfBase ? [game.id] : []
+      }),
+    )
+    return gameIds.size === 1 ? [...gameIds][0] : undefined
+  }
+
+  const distinctTitle = (
+    boxName: string,
+  ): GroupingReview => {
+    const normalized = normalize(boxName)
+    return {
+      boxName,
+      gameId: null,
+      parentGameId: standaloneNames.get(normalized) ?? null,
+      reason: `Reads identically to “${standaloneTitles.get(normalized) ?? ""}” once punctuation is stripped.`,
+      status: "distinctAfterNormalizing",
+    }
+  }
+  const possibleEdition = (
+    boxName: string,
+  ): GroupingReview => {
+    const normalized = normalize(boxName)
+    const parent = longestPrefixMatch(
+      normalized,
+      standaloneNames,
+    )
+    const prefix = parent?.prefix ?? ""
+    const remainder = normalized.slice(prefix.length).trim()
+    // Both halves as they read on the boxes, not as the matcher saw them: this sentence is
+    // for a person, and the comparison form is not what is printed on either lid.
+    const parentTitle = standaloneTitles.get(prefix)
+    return {
+      boxName,
+      gameId: null,
+      parentGameId: parent?.gameId ?? null,
+      reason: `Shares a title prefix with “${parentTitle ?? prefix}”, ${
+        EDITION_MARKER.test(remainder)
+          ? "and reads as an edition of it, but it is a game of its own."
+          : `but “${originalRemainder(boxName, parentTitle) ?? remainder}” does not read as an edition.`
+      }`,
+      status: "possibleEdition",
+    }
+  }
+
+  const orphan = (boxName: string): GroupingReview => ({
+    boxName,
+    gameId: null,
+    parentGameId: null,
+    reason:
+      "No owned base game matches this expansion — the base game is either missing from the " +
+      "collection or titled differently.",
+    status: "orphan",
+  })
+
   for (const box of byLengthAsc) {
     if (applyOwner(box.name)) continue
 
@@ -382,6 +531,48 @@ export const groupBoxes = (
 
     const normalized = normalize(box.name)
 
+    const home = homes.get(box.name)
+    if (home) {
+      usedIds.add(home.id)
+      addGame(
+        { gameId: home.id, gameName: home.name },
+        box.name,
+      )
+      // The question whether it is a box of another title stays open until somebody answers it.
+      const isTwin =
+        standaloneNames.get(normalized) !== home.id
+      const nearId = longestPrefixMatch(
+        normalized,
+        standaloneNames,
+      )?.gameId
+      if (
+        home.name === box.name &&
+        (isTwin ||
+          (nearId !== undefined && nearId !== home.id)) &&
+        !rules.confirmedSeparate.has(normalized)
+      )
+        reviews.push(
+          isTwin
+            ? distinctTitle(box.name)
+            : possibleEdition(box.name),
+        )
+      register(box.name, home.id)
+      continue
+    }
+
+    // A second copy is a second box of the same game, whatever put the first one there.
+    const copyId = assignments.get(box.name)
+    if (copyId !== undefined) {
+      addGame(
+        {
+          gameId: copyId,
+          gameName: nameOf(copyId, box.name),
+        },
+        box.name,
+      )
+      continue
+    }
+
     // Already have this EXACT title? A second copy is a second box, not a second game. Same
     // normalized form but a different original is the symbol case above: two games, reported
     // rather than merged.
@@ -391,21 +582,15 @@ export const groupBoxes = (
         addGame(
           {
             gameId: sameNormalized,
-            gameName:
-              games.get(sameNormalized)?.name ?? box.name,
+            gameName: nameOf(sameNormalized, box.name),
           },
           box.name,
         )
         continue
       }
 
-      reviews.push({
-        boxName: box.name,
-        gameId: null,
-        parentGameId: sameNormalized,
-        reason: `Reads identically to “${standaloneTitles.get(normalized) ?? ""}” once punctuation is stripped.`,
-        status: "distinctAfterNormalizing",
-      })
+      if (!rules.confirmedSeparate.has(normalized))
+        reviews.push(distinctTitle(box.name))
 
       const distinctId = uniqueId(box.name)
       addGame(
@@ -414,6 +599,10 @@ export const groupBoxes = (
       )
       continue
     }
+
+    /** The game with this very name is here, without this box. */
+    const isBack =
+      nameById.get(freeId(box.name)) === box.name
 
     // A box whose title is another title plus an edition marker is another BOX of it. Anything
     // else is a new game, flagged so somebody can say otherwise.
@@ -425,32 +614,39 @@ export const groupBoxes = (
       const remainder = normalized
         .slice(parent.prefix.length)
         .trim()
-      if (EDITION_MARKER.test(remainder)) {
+      if (
+        !isBack &&
+        EDITION_MARKER.test(remainder) &&
+        !rules.confirmedSeparate.has(normalized)
+      ) {
         addGame(
           {
             gameId: parent.gameId,
-            gameName:
-              games.get(parent.gameId)?.name ?? box.name,
+            gameName: nameOf(parent.gameId, box.name),
           },
           box.name,
         )
         continue
       }
-      if (!rules.confirmedSeparate.has(normalized)) {
-        // Both halves as they read on the boxes, not as the matcher saw them: this sentence is
-        // for a person, and the comparison form is not what is printed on either lid.
-        const parentTitle = standaloneTitles.get(
-          parent.prefix,
-        )
-        reviews.push({
-          boxName: box.name,
-          gameId: null,
-          parentGameId: parent.gameId,
-          reason: `Shares a title prefix with “${parentTitle ?? parent.prefix}”, but “${originalRemainder(box.name, parentTitle) ?? remainder}” does not read as an edition.`,
-          status: "possibleEdition",
-        })
-      }
     }
+
+    const editionGameId = isBack
+      ? undefined
+      : editionGameOf(box.name)
+    if (editionGameId !== undefined) {
+      addGame(
+        {
+          gameId: editionGameId,
+          gameName: nameOf(editionGameId, box.name),
+        },
+        box.name,
+      )
+      register(box.name, editionGameId)
+      continue
+    }
+
+    if (parent && !rules.confirmedSeparate.has(normalized))
+      reviews.push(possibleEdition(box.name))
 
     const gameId = uniqueId(box.name)
     standaloneNames.set(normalized, gameId)
@@ -500,6 +696,21 @@ export const groupBoxes = (
       }
     }
 
+    const home = rules.currentGames?.get(box.name)
+    if (home && games.has(home.id)) {
+      addGame(
+        { gameId: home.id, gameName: home.name },
+        box.name,
+      )
+      continue
+    }
+    if (home) {
+      // Its base game is not on the shelf. The game stays as it is: an expansion on its own says
+      // nothing about how many can play it.
+      reviews.push(orphan(box.name))
+      continue
+    }
+
     const normalized = normalize(box.name)
 
     const parent = longestPrefixMatch(
@@ -510,8 +721,7 @@ export const groupBoxes = (
       addGame(
         {
           gameId: parent.gameId,
-          gameName:
-            games.get(parent.gameId)?.name ?? box.name,
+          gameName: nameOf(parent.gameId, box.name),
         },
         box.name,
       )
@@ -527,7 +737,7 @@ export const groupBoxes = (
       addGame(
         {
           gameId,
-          gameName: games.get(gameId)?.name ?? box.name,
+          gameName: nameOf(gameId, box.name),
         },
         box.name,
       )
@@ -545,15 +755,17 @@ export const groupBoxes = (
       continue
     }
 
-    reviews.push({
-      boxName: box.name,
-      gameId: null,
-      parentGameId: null,
-      reason:
-        "No owned base game matches this expansion — the base game is either missing from the " +
-        "collection or titled differently.",
-      status: "orphan",
-    })
+    reviews.push(orphan(box.name))
+  }
+
+  // The owner's name also holds on a day when none of the boxes that the owner's rows name is here.
+  for (const row of rules.owner) {
+    const game = games.get(row.gameId)
+    if (!game || ownerNamed.has(row.gameId)) continue
+    ownerNamed.add(row.gameId)
+    game.name = row.gameName
+    if (row.listingBggId != null)
+      game.listingBggId = row.listingBggId
   }
 
   return {

@@ -82,6 +82,14 @@ export const normalizeTitle = (name: string): string =>
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
 
+/** A listing id as the TEXT column holds it. Non-finite becomes NULL, never the string `NaN`. */
+export const asBggText = (
+  value: number | null | undefined,
+): string | null =>
+  value == null || !Number.isFinite(value)
+    ? null
+    : String(Math.trunc(value))
+
 /** The one place a TEXT listing id becomes the number the ported engine's types declare. */
 export const toBggId = (
   value: string | null,
