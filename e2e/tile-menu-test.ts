@@ -333,15 +333,23 @@ try {
         ),
       ),
     ) as string[]
-  for (const { edit, name, sign } of [
+  for (const { edit, isMoved, name, sign } of [
     {
       edit: { filtered_from: POOL_QUEUE },
-      name: "becomes a filtered view",
+      isMoved: true,
+      name: "becomes a filtered view during a drag",
       sign: "text=Set the order in",
     },
     {
       edit: { add_as: "random" },
-      name: "changes its lane",
+      isMoved: false,
+      name: "changes its lane during a hold",
+      sign: "#grid-pool li.tile",
+    },
+    {
+      edit: { add_as: "random" },
+      isMoved: true,
+      name: "changes its lane during a drag",
       sign: "#grid-pool li.tile",
     },
   ]) {
@@ -362,7 +370,7 @@ try {
       throw new Error(
         "no tile to press before the registry",
       )
-    const keysBefore = (await tileKeys()).sort()
+    const keysBefore = await tileKeys()
     await pointer(
       "pointerdown",
       at[0],
@@ -370,12 +378,36 @@ try {
       "#grid-priority li.tile .thumb",
     )
     await page.waitForTimeout(350)
+    if (isMoved) {
+      // Onto the far side of the third tile, in steps, as a finger moves.
+      const over = JSON.parse(
+        String(
+          await page.evaluate(
+            `(() => { const box = document.querySelectorAll("#grid-priority li.tile")[2].getBoundingClientRect();` +
+              ` return JSON.stringify([box.left + box.width * 0.8, box.top + box.height * 0.8]) })()`,
+          ),
+        ),
+      ) as [number, number]
+      for (let step = 1; step <= 10; step += 1) {
+        await pointer(
+          "pointermove",
+          at[0] + ((over[0] - at[0]) * step) / 10,
+          at[1] + ((over[1] - at[1]) * step) / 10,
+        )
+        await page.waitForTimeout(30)
+      }
+      check(
+        `the drag moves the tile first (${name})`,
+        (await tileKeys()).join() !== keysBefore.join(),
+        "the order did not change, so this tests nothing",
+      )
+    }
     const held = await state()
     sendRegistry()
     await page.waitForSelector(sign, { timeout: 15000 })
     await page.waitForTimeout(200)
     const after = await state()
-    const keysAfter = (await tileKeys()).sort()
+    const keysAfter = await tileKeys()
     check(
       `a held tile loses its mark when the queue ${name}`,
       held.dragging === 1 &&
@@ -384,9 +416,13 @@ try {
       `dragging ${held.dragging} -> ${after.dragging}, gdrag=${after.gdrag}`,
     )
     check(
-      `and every tile is on the page once when the queue ${name}`,
-      keysBefore.join() === keysAfter.join(),
-      `${keysBefore.length} tiles before, ${keysAfter.length} after`,
+      `and every tile is on the page once, in its order, when the queue ${name}`,
+      // The other lane has an order of its own, so only the filtered view keeps the first one.
+      "filtered_from" in edit
+        ? keysBefore.join() === keysAfter.join()
+        : [...keysBefore].sort().join() ===
+            [...keysAfter].sort().join(),
+      `before ${keysBefore.join()}, after ${keysAfter.join()}`,
     )
     await pointer("pointerup", at[0], at[1])
   }

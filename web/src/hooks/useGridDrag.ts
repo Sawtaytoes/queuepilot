@@ -199,8 +199,13 @@ export function useGridDrag(
         const { card, nextSibling, parent } = press
 
         // React may have drawn the lanes again under the drag. A tile it took off the page must
-        // stay off: putting it back would leave a copy that nothing removes.
-        if (card.isConnected && parent?.isConnected)
+        // stay off: putting it back would leave a copy that nothing removes. And a tile it now
+        // uses for another queue is already in that queue's place.
+        if (
+          card.isConnected &&
+          parent?.isConnected &&
+          card.dataset.set === currentSet
+        )
           parent.insertBefore(
             card,
             nextSibling?.parentNode === parent
