@@ -670,19 +670,18 @@ export const absorbTitle = (
   for (const [kind, row] of moving)
     giveFact(db, intoId, kind, row)
 
-  for (const table of [
-    "board_game_plays",
-    "board_game_groupings",
-  ])
-    prepareChecked(
-      db,
-      `UPDATE ${table} SET game_id = :into_id WHERE game_id = :from_id${
-        // A prefix rule is the seed's. The rows for the boxes it matched are what moved.
-        table === "board_game_groupings"
-          ? " AND box_label IS NOT NULL"
-          : ""
-      }`,
-    ).run({ from_id: fromId, into_id: intoId })
+  prepareChecked(
+    db,
+    "UPDATE board_game_plays SET game_id = :into_id WHERE game_id = :from_id",
+  ).run({ from_id: fromId, into_id: intoId })
+  // A row for a box that is not on the shelf today gives the game its name on the day it is back.
+  // A prefix rule is the seed's. The rows for the boxes it matched are what moved.
+  prepareChecked(
+    db,
+    `UPDATE board_game_groupings SET (game_id, game_name, listing_bgg_id) =
+       (SELECT id, name, bgg_id FROM board_games WHERE id = :into_id)
+      WHERE game_id = :from_id AND box_label IS NOT NULL`,
+  ).run({ from_id: fromId, into_id: intoId })
 
   // The merge answers "is this really its own title?", so the open question goes with it.
   prepareChecked(
@@ -700,7 +699,8 @@ export const absorbTitle = (
 /**
  * A game that a rule has just made has no settings of its own. It starts with those of the first
  * title that has any, so a note or a cover does not leave the screen. It is off the shelf only when
- * the OWNER took every one of those titles off it: a sync decides about its own removals again.
+ * the OWNER took every one of those titles off it, and a sync leaves it there when the owner put
+ * one of them back.
  */
 export const startWithSettings = (
   db: SqliteDatabase,
@@ -716,9 +716,11 @@ export const startWithSettings = (
       db,
       "SELECT * FROM board_game_overrides WHERE game_id = :id",
     ).get({ id }) ?? {}
+    const isOwners = source === "owner"
     return {
       corrections,
-      isOffShelf: isExcluded === 1 && source === "owner",
+      isOffShelf: isOwners && isExcluded === 1,
+      isPutBack: isOwners && isExcluded !== 1,
     }
   })
   const isOffShelf = settings.every((one) => one.isOffShelf)
@@ -730,15 +732,62 @@ export const startWithSettings = (
         name !== "updated_at",
     ),
   )
-  if (!first && !isOffShelf) return
-  insertRow(db, "board_game_overrides", {
-    updated_at: new Date().toISOString(),
-    ...first?.corrections,
-    game_id: gameId,
-    ...(isOffShelf
-      ? { is_excluded: 1, is_excluded_source: "owner" }
-      : {}),
+  const isOwners =
+    isOffShelf || settings.some((one) => one.isPutBack)
+  if (first || isOwners)
+    insertRow(db, "board_game_overrides", {
+      updated_at: new Date().toISOString(),
+      ...first?.corrections,
+      game_id: gameId,
+      ...(isOwners
+        ? {
+            is_excluded: isOffShelf ? 1 : 0,
+            is_excluded_source: "owner",
+          }
+        : {}),
+    })
+  const tagged = fromIds
+    .map((id) => gameRow(db, id))
+    .find(
+      (row) => row?.interaction_types_source === "owner",
+    )
+  if (tagged)
+    prepareChecked(
+      db,
+      `UPDATE board_games SET interaction_types = :types, interaction_types_source = 'owner'
+        WHERE id = :id`,
+    ).run({
+      id: gameId,
+      types: tagged.interaction_types ?? null,
+    })
+}
+
+/**
+ * A rule took boxes out of a game, and the one with its listing was one of them. The listing is the
+ * other game's now, so this one takes that of a box it still has. Else a sync that finds the old
+ * listing would keep a game on the shelf whose own boxes are sold.
+ */
+export const followListing = (
+  db: SqliteDatabase,
+  gameId: string,
+  movedBggId: string | null,
+  now: string,
+): void => {
+  const game = gameRow(db, gameId)
+  const boxes = boxesOf(db, gameId)
+  if (
+    !game ||
+    movedBggId === null ||
+    game.bgg_id !== movedBggId ||
+    boxes.some((box) => box.bgg_id === movedBggId)
+  )
+    return
+  const box = mainBoxOf(boxes, {
+    bggId: null,
+    name: String(game.name),
   })
+  if (box)
+    setListing(db, gameId, box.bgg_id, box.image_path, now)
 }
 
 /** The name of the box that IS the title. An import that empties a game merges it to where that box goes. */

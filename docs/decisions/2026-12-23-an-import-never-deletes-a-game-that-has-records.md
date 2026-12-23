@@ -16,7 +16,8 @@
    its name, its listing, its cover, and its records, so no record moves. The Merge editor can split
    the base out or rename the game.
    - When two editions are two games, the base starts a third game, because either could be meant.
-   - An edition that somebody confirmed as a game of its own stays alone.
+   - An edition that somebody confirmed as a game of its own stays alone. So does one that a family
+     rule names without its base.
 3. **A sold game stays, off the shelf.** This does not change: the sync marks it removed, and it
    comes back with its records when the box does, or when a box with the game's own name does. When
    one of two boxes is sold, the game stays on the shelf.
@@ -26,8 +27,8 @@
    rule, or a merged title, nothing is renamed, and each game keeps its own records.
 5. **A rule that moves every box of a game merges the game.** The import calls the merge that the
    Merge editor uses, so the records move, and a split brings the game back. A game that the rule
-   makes new starts with that game's settings: its notes, its cover, its corrected numbers, and
-   whether the owner took it off the shelf.
+   makes new starts with that game's settings: its notes, its cover, its corrected numbers, its kind
+   of play, and the owner's choice about the shelf.
 6. **The last step deletes only a game with no box and nothing a person gave it.** A play, a "knows
    the rules" record, a tag, a link, a way to play, a merged title, a note, a chosen cover, a
    corrected number, or the owner's choice about the shelf each keep the game. What only the server

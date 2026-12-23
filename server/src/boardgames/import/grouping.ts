@@ -431,7 +431,13 @@ export const groupBoxes = (
     const gameIds = new Set(
       standalones.flatMap((box) => {
         const edition = normalize(box.name)
-        const game = placeOf(box.name)
+        // On the shelf already, and not put there by a family rule: a rule that names the edition
+        // and not its base says that they are two games.
+        const game =
+          rules.currentGames?.has(box.name) &&
+          (ownerByLabel.has(box.name) || !ruleFor(box.name))
+            ? placeOf(box.name)
+            : undefined
         const isEditionOfBase =
           edition.startsWith(`${base} `) &&
           EDITION_MARKER.test(edition.slice(base.length)) &&
@@ -581,7 +587,8 @@ export const groupBoxes = (
         continue
       }
 
-      reviews.push(distinctTitle(box.name))
+      if (!rules.confirmedSeparate.has(normalized))
+        reviews.push(distinctTitle(box.name))
 
       const distinctId = uniqueId(box.name)
       addGame(

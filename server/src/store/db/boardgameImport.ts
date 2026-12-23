@@ -46,6 +46,7 @@ import type { InteractionType } from "../../boardgames/types.js"
 import type { SqliteDatabase } from "../sqlite.js"
 import {
   absorbTitle,
+  followListing,
   mainBoxLabel,
   renameBox,
   startWithSettings,
@@ -553,15 +554,30 @@ const writeRows = (
     deleteImportedBoxes.run({ game_id: game.id })
   // A merge moves boxes onto the surviving title. This import makes them again there, so the copy
   // that another title still has goes.
-  const assignedElsewhere = prepareChecked(
+  const assignedElsewhere = prepareChecked<{
+    bgg_id: string | null
+    game_id: string
+  }>(
     db,
-    "DELETE FROM board_game_boxes WHERE label = :label AND game_id != :game_id",
+    `DELETE FROM board_game_boxes WHERE label = :label AND game_id != :game_id
+     RETURNING game_id, bgg_id`,
   )
+  const moved: {
+    bgg_id: string | null
+    game_id: string
+  }[] = []
   for (const label of importedBoxLabels) {
     const gameId = grouping.assignments.get(label)
     if (gameId)
-      assignedElsewhere.run({ game_id: gameId, label })
+      moved.push(
+        ...assignedElsewhere.all({
+          game_id: gameId,
+          label,
+        }),
+      )
   }
+  for (const box of moved)
+    followListing(db, box.game_id, box.bgg_id, now)
   /** Ids that are taken, also by the boxes of games that are not in this import. */
   const usedBoxIds = new Set(
     prepareChecked<{ id: string }>(
