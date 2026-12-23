@@ -207,8 +207,7 @@ try {
    *
    * `store.load()` opens with a "Loading…" status and closes with "Ready", and on the
    * no-Plex path the `/api/queues` half of it takes about ten seconds to time out. A click
-   * landing inside that window races the store's own re-render, and the save's toast then
-   * queues up behind a load that has not finished — which reads as "the save said nothing".
+   * landing inside that window races the store's own re-render.
    */
   const settle = async (target = page) =>
     target
@@ -389,13 +388,18 @@ try {
     anime.reset_watched_on === "05-01",
     String(anime.reset_watched_on),
   )
+  // The message comes first, and the row when the re-read behind it has answered.
   check(
     "and the row re-reads it from the server",
-    (
-      await page
-        .locator('[data-set="bob_anime"]')
-        .innerText()
-    ).includes("1 May"),
+    await page
+      .locator('[data-set="bob_anime"]', {
+        hasText: "1 May",
+      })
+      .waitFor({ timeout: 90000 })
+      .then(
+        () => true,
+        () => false,
+      ),
   )
   check(
     "a curated save patches only the date fields",

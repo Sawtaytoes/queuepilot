@@ -134,6 +134,7 @@ export function MarkPlayed({
         chosen.length
           ? `Logged ${gameName} for ${listOf(chosen)}.`
           : `Logged ${gameName}. Nobody named.`,
+        "ok",
       )
       await onLogged()
     } catch (error) {
@@ -155,6 +156,7 @@ export function MarkPlayed({
       }
       setStatus(
         `Undone — nobody's "${label.toLowerCase()}" changed.`,
+        "ok",
       )
       setCreated([])
     } catch (error) {

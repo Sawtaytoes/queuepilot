@@ -89,11 +89,9 @@ await withPages(PORT, async ({ base, page, settled }) => {
   await page.waitForSelector("#ch-ratings input", {
     timeout: 30000,
   })
-  // Asked for again once the page has loaded, because its "Ready" replaces an earlier message.
   await settled()
-  await page.click("#chresample")
   await eventually(
-    "a preview that cannot be made says why",
+    "a preview that cannot be made says why, and the end of the page load leaves it there",
     async () =>
       /Preview failed: the provider is not reachable/.test(
         await status(page),
