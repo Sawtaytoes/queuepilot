@@ -13,6 +13,7 @@ const ctl = vi.hoisted(() => ({
   handoffs: [] as unknown[],
   result: {} as Record<string, unknown>,
   holdLineup: null as Promise<void> | null,
+  handoff: null as (() => Promise<unknown>) | null,
   states: [] as Record<string, unknown>[],
   lastPlayed: [] as unknown[],
 }))
@@ -65,13 +66,14 @@ vi.mock("./providers/index.js", () => ({
       options: object,
     ) => {
       ctl.handoffs.push(options)
-      return ctl.result
+      return ctl.handoff ? ctl.handoff() : ctl.result
     },
   }),
 }))
 
 import {
   advanceSession,
+  cancelPendingStart,
   SESSION,
   setPublishers,
   startSession,
@@ -110,6 +112,7 @@ beforeEach(() => {
   ctl.handoffs = []
   ctl.result = { played: true, playQueueID: 77 }
   ctl.holdLineup = null
+  ctl.handoff = null
   ctl.states = []
   ctl.lastPlayed = []
   // A queue is playing when the title is asked for.
@@ -296,4 +299,156 @@ test("a newer start stops a title that is still being read", async () => {
   expect(await first).toEqual({ cancelled: true })
   expect(await second).toMatchObject({ ok: true })
   expect(ctl.handoffs).toHaveLength(1)
+})
+
+/** Holds a start inside its handoff until `finish` is called. */
+const heldHandoff = () => {
+  let finish: (result: unknown) => void = () => {}
+  let fail: (error: Error) => void = () => {}
+  const held = new Promise<unknown>((resolve, reject) => {
+    finish = resolve
+    fail = reject
+  })
+  ctl.handoff = () => held
+  return {
+    finish: (result: unknown) => finish(result),
+    fail: (error: Error) => fail(error),
+  }
+}
+
+test("a cancel during the lineup read stops the start before Plex comes forward", async () => {
+  let release: () => void = () => {}
+  ctl.holdLineup = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const start = startSession({ ...title, target: tvTwo })
+  await vi.waitFor(() =>
+    expect(ctl.lineups).toHaveLength(1),
+  )
+
+  expect(cancelPendingStart(tvTwo)).toBe("cancelled")
+  release()
+
+  expect(await start).toEqual({ cancelled: true })
+  expect(ctl.plexOpened).toBe(0)
+  expect(ctl.handoffs).toEqual([])
+  // What played before this start was never replaced, and nothing is announced as an error.
+  expect(SESSION.set).toBe("earlier")
+  expect(SESSION.isPreparing).toBe(false)
+  expect(ctl.states.filter((state) => state.error)).toEqual(
+    [],
+  )
+})
+
+test("a cancel during the handoff cancels the device work and publishes no error", async () => {
+  const held = heldHandoff()
+  const start = startSession({ ...title, target: tvTwo })
+  await vi.waitFor(() =>
+    expect(ctl.handoffs).toHaveLength(1),
+  )
+  const { cancel } = ctl.handoffs[0] as {
+    cancel: { isSet: () => boolean }
+  }
+  expect(cancel.isSet()).toBe(false)
+  // The retained message now says the start waits for its profile.
+  ctl.states.push({ awaiting: "profile:Older Kids" })
+
+  expect(cancelPendingStart(tvTwo)).toBe("cancelled")
+  expect(cancel.isSet()).toBe(true)
+  held.finish({ error: "the profile did not change" })
+
+  expect(await start).toEqual({ cancelled: true })
+  expect(ctl.states.filter((state) => state.error)).toEqual(
+    [],
+  )
+  expect(ctl.states.at(-1)).toMatchObject({ set: null })
+  expect(ctl.states.at(-1)).not.toHaveProperty("awaiting")
+})
+
+test("a device command that a cancel makes throw is not an error", async () => {
+  const held = heldHandoff()
+  const start = startSession({ ...title, target: tvTwo })
+  await vi.waitFor(() =>
+    expect(ctl.handoffs).toHaveLength(1),
+  )
+  cancelPendingStart(tvTwo)
+  held.fail(new Error("adb operation was replaced"))
+
+  expect(await start).toEqual({ cancelled: true })
+  expect(SESSION.isPreparing).toBe(false)
+  expect(ctl.states.filter((state) => state.error)).toEqual(
+    [],
+  )
+})
+
+test("a cancel leaves another player's start, and a start newer than the age it names", async () => {
+  const held = heldHandoff()
+  const start = startSession({ ...title, target: tvTwo })
+  await vi.waitFor(() =>
+    expect(ctl.handoffs).toHaveLength(1),
+  )
+  // `null` is the default player.
+  expect(cancelPendingStart(null)).toBe("none")
+  expect(
+    cancelPendingStart(tvTwo, { minAgeMs: 60_000 }),
+  ).toBe("newer")
+  held.finish(ctl.result)
+  expect(await start).toMatchObject({ ok: true })
+
+  // It plays now, so there is nothing left to cancel.
+  expect(cancelPendingStart(tvTwo)).toBe("none")
+  expect(SESSION.device).toEqual(tvTwo)
+})
+
+test("a cancel that names no player stops a start on any player, and the next start plays", async () => {
+  const held = heldHandoff()
+  const start = startSession({ ...title, target: tvTwo })
+  await vi.waitFor(() =>
+    expect(ctl.handoffs).toHaveLength(1),
+  )
+  expect(
+    cancelPendingStart(null, { isEveryStart: true }),
+  ).toBe("cancelled")
+  held.finish(ctl.result)
+  expect(await start).toEqual({ cancelled: true })
+
+  ctl.handoff = null
+  expect(
+    await startSession({ ...title, target: tvTwo }),
+  ).toMatchObject({ ok: true })
+})
+
+test("a start that names no player is the default player's start, and the other way round", async () => {
+  const defaultPlayer = {
+    ...tvTwo,
+    id: "shield",
+    default: true,
+  }
+  for (const [target, cancelled] of [
+    [undefined, defaultPlayer],
+    [defaultPlayer, null],
+  ] as const) {
+    ctl.handoffs = []
+    const held = heldHandoff()
+    const start = startSession({
+      ...title,
+      ...(target ? { target } : {}),
+    })
+    await vi.waitFor(() =>
+      expect(ctl.handoffs).toHaveLength(1),
+    )
+    expect(cancelPendingStart(tvTwo)).toBe("none")
+    expect(cancelPendingStart(cancelled)).toBe("cancelled")
+    held.finish(ctl.result)
+    expect(await start).toEqual({ cancelled: true })
+  }
+})
+
+test("a start on another player does not take away the age of this player's start", async () => {
+  ctl.handoff = null
+  await startSession({ ...title, target: tvTwo })
+  await startSession(title)
+  expect(
+    cancelPendingStart(tvTwo, { minAgeMs: 60_000 }),
+  ).toBe("newer")
 })

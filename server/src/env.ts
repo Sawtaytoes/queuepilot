@@ -428,6 +428,13 @@ export const T_CMD_ADVANCE = str(
   "T_CMD_ADVANCE",
   "queuepilot/cmd/session/advance",
 )
+// Stop a start that is still on its way: `{"target": "<device id>", "older_than_seconds": 2}`.
+// Sent when a room goes off, so nothing wakes its player again. It never touches what already
+// plays (decision 2026-12-27-a-room-that-goes-off-cancels-the-start-on-its-way-to-it).
+export const T_CMD_CANCEL = str(
+  "T_CMD_CANCEL",
+  "queuepilot/cmd/session/cancel",
+)
 export const T_CMD_SOUNDTRACK = str(
   "T_CMD_SOUNDTRACK",
   "queuepilot/cmd/soundtrack/resolve",

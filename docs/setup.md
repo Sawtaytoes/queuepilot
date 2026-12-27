@@ -282,7 +282,7 @@ not create a second Plex server or Steam account.
 
 ## MQTT and Home Assistant
 
-QueuePilot listens on `queuepilot/cmd/session/start` and publishes session state and responses
+QueuePilot listens on `queuepilot/cmd/session/start` and `queuepilot/cmd/session/cancel` and publishes session state and responses
 under `queuepilot/`. A typical start payload is:
 
 ```json

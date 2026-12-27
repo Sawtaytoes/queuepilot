@@ -22,6 +22,7 @@ import {
   providerFor,
 } from "../providers/index.js"
 import { isSetAvailable } from "../season.js"
+import { cancelPendingStart } from "../session.js"
 import * as sets from "../sets.js"
 import { nowSnapshot } from "../sse.js"
 import * as tvAppStart from "../tvAppStart.js"
@@ -134,11 +135,16 @@ export function playbackRoutes(): Hono {
     const isStopping = act === "stop" || act === "power_off"
     // A Stop or Power Off that names no player is for the sitting being started, wherever it
     // goes (the retained state can still name the last sitting's player, or one that has left
-    // the registry), so it stops every start still on its way to QueuePilot TV first.
-    if (isStopping && !target)
+    // the registry), so it stops every start still on its way to QueuePilot TV or Plex first.
+    let isStartCancelled = false
+    if (isStopping && !target) {
       tvAppStart.stopPendingStarts(null, {
         isEveryStart: true,
       })
+      isStartCancelled =
+        cancelPendingStart(null, { isEveryStart: true }) ===
+        "cancelled"
+    }
     const askedAt = Date.now()
     // Same resolution mqttd.handleStart() does for a start command's `target`: the UI
     // sends the registry ID, playback wants the announced ENTRY (it reads .uri/.mode/.name).
@@ -176,12 +182,15 @@ export function playbackRoutes(): Hono {
       // A failed stop does NOT cancel the power-off: the owner pressed a button that says
       // end this, and a Shield that has already dropped off the network is the common way
       // the stop fails. The error is reported alongside so the toast can say what happened.
-      // A start still on its way to that player's QueuePilot TV is stopped first, so it never
-      // opens the queue after the person stopped it or the room went dark.
-      if (isStopping && target)
+      // A start still on its way to that player is stopped first, so it never opens the queue
+      // after the person stopped it or the room went dark.
+      if (isStopping && target) {
         withDevice(dev, () =>
           tvAppStart.stopPendingStarts(dev),
         )
+        isStartCancelled =
+          cancelPendingStart(dev) === "cancelled"
+      }
       if (act === "power_off") {
         return withDevice(dev, async () => {
           const st = mqttc.lastState()
@@ -230,12 +239,18 @@ export function playbackRoutes(): Hono {
       // A start made while a slow stop was answered is not the one that was stopped.
       if (act === "stop")
         hideNativeSitting(dev?.id, askedAt)
-      return transportResult.ok
-        ? context.json({ ok: true })
-        : context.json(
-            { error: transportResult.error },
-            503,
-          )
+      if (transportResult.ok)
+        return context.json({ ok: true })
+      // Both halves are said. The player can have had nothing to stop yet, or it can still be
+      // playing what the start would have replaced, and only its own words tell which.
+      return context.json(
+        {
+          error: isStartCancelled
+            ? `The start was stopped. The player did not take Stop: ${transportResult.error}`
+            : transportResult.error,
+        },
+        503,
+      )
     } catch (error) {
       return context.json({ error: errMessage(error) }, 503)
     }

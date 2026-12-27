@@ -1,6 +1,7 @@
 import * as adb from "./adb.js"
 import { defined } from "./defined.js"
 import {
+  deviceKey,
   deviceOperationCancelled,
   invalidateDeviceOperations,
   withCancellation,
@@ -262,6 +263,48 @@ function cancelFlag(): Required<CancelFlag> {
 // Only one start in flight; a newer start cancels the prior.
 let _activeCancel: CancelFlag | null = null
 let preparationId = 0
+/** The player the start in `_activeCancel` goes to. */
+let _activePlayer: string | null = null
+/** When each player's latest start was made, so a cancel can tell a newer one from its own. */
+const latestStarts = new Map<string, number>()
+
+const playerOf = (device: Device | null): string =>
+  withDevice(device, deviceKey)
+
+/**
+ * Stop the start that is still on its way to `device`, or to any player with `isEveryStart`.
+ * What already plays is left alone.
+ *
+ * `minAgeMs` protects a start made after the event the caller reports: a room that has been off
+ * for two seconds must not take away the card somebody tapped one second ago. That answer is
+ * `newer`, and the caller must then stop nothing else for this player either.
+ */
+export function cancelPendingStart(
+  device: Device | null,
+  {
+    isEveryStart = false,
+    minAgeMs = 0,
+  }: { isEveryStart?: boolean; minAgeMs?: number } = {},
+): "cancelled" | "newer" | "none" {
+  const player = isEveryStart
+    ? _activePlayer
+    : playerOf(device)
+  const startedAt =
+    player == null ? undefined : latestStarts.get(player)
+  if (startedAt == null) return "none"
+  if (Date.now() - startedAt < minAgeMs) return "newer"
+  if (
+    !SESSION.isPreparing ||
+    !_activeCancel ||
+    player !== _activePlayer
+  )
+    return "none"
+  defined(
+    _activeCancel.set,
+    "the cancel flag's set()",
+  ).call(_activeCancel)
+  return "cancelled"
+}
 
 function lastPlayedFromItem(
   item: PlayItem | null | undefined,
@@ -1276,6 +1319,8 @@ export function startSession(
             "the cancel flag's set()",
           ).call(previous)
         _activeCancel = cancel
+        _activePlayer = playerOf(device)
+        latestStarts.set(_activePlayer, Date.now())
         const result =
           title && "ratingKey" in title
             ? await startOneTitle(
@@ -1303,6 +1348,11 @@ export function startSession(
         return result
       } catch (error) {
         if (!isCurrent()) return { cancelled: true }
+        // A device command that a cancel cut short is not a failure to announce.
+        if (isCancelled(cancel)) {
+          _publishState(SESSION.asDict())
+          return { cancelled: true }
+        }
         throw error
       } finally {
         if (isCurrent()) SESSION.isPreparing = false
