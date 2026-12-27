@@ -242,7 +242,8 @@ function handleCancel(
   const isEveryStart = !device
   const outcome = session.cancelPendingStart(device, {
     isEveryStart,
-    minAgeMs: age > 0 ? age * 1000 : 0,
+    minAgeMs:
+      Number.isFinite(age) && age > 0 ? age * 1000 : 0,
   })
   if (outcome !== "newer")
     withDevice(device, () =>

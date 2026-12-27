@@ -239,14 +239,18 @@ export function playbackRoutes(): Hono {
       // A start made while a slow stop was answered is not the one that was stopped.
       if (act === "stop")
         hideNativeSitting(dev?.id, askedAt)
-      // Before Plex plays there is nothing for its own stop to reach; stopping the start is
-      // what the person asked for.
-      return transportResult.ok || isStartCancelled
-        ? context.json({ ok: true })
-        : context.json(
-            { error: transportResult.error },
-            503,
-          )
+      if (transportResult.ok)
+        return context.json({ ok: true })
+      // Both halves are said. The player can have had nothing to stop yet, or it can still be
+      // playing what the start would have replaced, and only its own words tell which.
+      return context.json(
+        {
+          error: isStartCancelled
+            ? `The start was stopped. The player did not take Stop: ${transportResult.error}`
+            : transportResult.error,
+        },
+        503,
+      )
     } catch (error) {
       return context.json({ error: errMessage(error) }, 503)
     }

@@ -529,6 +529,7 @@ async function ensurePlexOpenLocked(
     wait == null ? ADB_PLEX_LAUNCH_WAIT_SECONDS : wait
   const deadline = Date.now() + waitS * 1000
   while (Date.now() < deadline) {
+    if (deviceOperationCancelled()) return false
     if (
       ((await foregroundActivity()) || "").includes(
         PLEX_PKG,

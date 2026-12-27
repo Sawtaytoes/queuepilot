@@ -23,8 +23,9 @@ QueuePilot listens on `queuepilot/cmd/session/cancel`:
 - A retained copy of the message is ignored.
 
 `POST /api/control` with `stop` or `power_off` now stops a Plex start on its way too. It already
-stopped one on its way to QueuePilot TV. A `stop` that cancels a start answers `ok`, also when
-Plex had nothing to stop yet.
+stopped one on its way to QueuePilot TV. When the player then refuses the `stop` itself, the answer
+says both things: the start was stopped, and what the player said. The player can still be playing
+what the start would have replaced.
 
 The session state on `queuepilot/state` always carries `error`. It is `null` when there is none.
 

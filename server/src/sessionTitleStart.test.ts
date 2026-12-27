@@ -350,6 +350,8 @@ test("a cancel during the handoff cancels the device work and publishes no error
     cancel: { isSet: () => boolean }
   }
   expect(cancel.isSet()).toBe(false)
+  // The retained message now says the start waits for its profile.
+  ctl.states.push({ awaiting: "profile:Older Kids" })
 
   expect(cancelPendingStart(tvTwo)).toBe("cancelled")
   expect(cancel.isSet()).toBe(true)
@@ -359,6 +361,7 @@ test("a cancel during the handoff cancels the device work and publishes no error
   expect(ctl.states.filter((state) => state.error)).toEqual(
     [],
   )
+  expect(ctl.states.at(-1)).toMatchObject({ set: null })
   expect(ctl.states.at(-1)).not.toHaveProperty("awaiting")
 })
 
@@ -413,4 +416,39 @@ test("a cancel that names no player stops a start on any player, and the next st
   expect(
     await startSession({ ...title, target: tvTwo }),
   ).toMatchObject({ ok: true })
+})
+
+test("a start that names no player is the default player's start, and the other way round", async () => {
+  const defaultPlayer = {
+    ...tvTwo,
+    id: "shield",
+    default: true,
+  }
+  for (const [target, cancelled] of [
+    [undefined, defaultPlayer],
+    [defaultPlayer, null],
+  ] as const) {
+    ctl.handoffs = []
+    const held = heldHandoff()
+    const start = startSession({
+      ...title,
+      ...(target ? { target } : {}),
+    })
+    await vi.waitFor(() =>
+      expect(ctl.handoffs).toHaveLength(1),
+    )
+    expect(cancelPendingStart(tvTwo)).toBe("none")
+    expect(cancelPendingStart(cancelled)).toBe("cancelled")
+    held.finish(ctl.result)
+    expect(await start).toEqual({ cancelled: true })
+  }
+})
+
+test("a start on another player does not take away the age of this player's start", async () => {
+  ctl.handoff = null
+  await startSession({ ...title, target: tvTwo })
+  await startSession(title)
+  expect(
+    cancelPendingStart(tvTwo, { minAgeMs: 60_000 }),
+  ).toBe("newer")
 })

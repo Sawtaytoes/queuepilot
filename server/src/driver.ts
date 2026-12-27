@@ -121,6 +121,7 @@ async function ensurePlex(attempts = 2): Promise<boolean> {
   for (let attempt = 0; attempt < attemptCount; attempt++) {
     const isOk = await Promise.resolve(adb.ensurePlexOpen())
     if (isOk) return true
+    if (deviceOperationCancelled()) return false
     await sleep(PLAYBACK_FSM_RETRY_BACKOFF)
   }
   return false
@@ -270,6 +271,7 @@ async function driveProfile(
   const screen = ADB_ENABLED
     ? await adb.profileScreen()
     : { onboarding: false, picker: false }
+  if (isCancelled(cancel)) return { cancelled: true }
   if (screen.onboarding)
     return {
       error: PLEX_SETUP_REQUIRED,
@@ -303,6 +305,7 @@ async function driveProfile(
     )
   }
 
+  if (isCancelled(cancel)) return { cancelled: true }
   publishAwait(`profile:${required}`)
 
   if (!ADB_ENABLED) {
@@ -424,16 +427,20 @@ async function drivePlay(
       )
       await ensurePlex()
     }
+    const isModern = await adb.usesModernPlayback(device)
+    if (isCancelled(cancel)) return { cancelled: true }
     if (
-      !(await adb.usesModernPlayback(device)) &&
+      !isModern &&
       !(await playback.companionReady(host, port))
     ) {
       console.log(
         `[driver] Companion ${host}:${port} not accepting a connection; re-opening Plex`,
       )
       if (ADB_ENABLED) await ensurePlex()
+      if (isCancelled(cancel)) return { cancelled: true }
       await sleep(PLAYBACK_FSM_RETRY_BACKOFF)
     }
+    if (isCancelled(cancel)) return { cancelled: true }
     result = await playback.playRatingKeys(items, {
       setName,
       device,

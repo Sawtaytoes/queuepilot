@@ -263,11 +263,10 @@ function cancelFlag(): Required<CancelFlag> {
 // Only one start in flight; a newer start cancels the prior.
 let _activeCancel: CancelFlag | null = null
 let preparationId = 0
-/** The latest start's player and time, so a cancel can tell whether that start is the one meant. */
-let latestStart: {
-  player: string
-  startedAt: number
-} | null = null
+/** The player the start in `_activeCancel` goes to. */
+let _activePlayer: string | null = null
+/** When each player's latest start was made, so a cancel can tell a newer one from its own. */
+const latestStarts = new Map<string, number>()
 
 const playerOf = (device: Device | null): string =>
   withDevice(device, deviceKey)
@@ -287,15 +286,19 @@ export function cancelPendingStart(
     minAgeMs = 0,
   }: { isEveryStart?: boolean; minAgeMs?: number } = {},
 ): "cancelled" | "newer" | "none" {
+  const player = isEveryStart
+    ? _activePlayer
+    : playerOf(device)
+  const startedAt =
+    player == null ? undefined : latestStarts.get(player)
+  if (startedAt == null) return "none"
+  if (Date.now() - startedAt < minAgeMs) return "newer"
   if (
-    !latestStart ||
-    (!isEveryStart &&
-      latestStart.player !== playerOf(device))
+    !SESSION.isPreparing ||
+    !_activeCancel ||
+    player !== _activePlayer
   )
     return "none"
-  if (Date.now() - latestStart.startedAt < minAgeMs)
-    return "newer"
-  if (!SESSION.isPreparing || !_activeCancel) return "none"
   defined(
     _activeCancel.set,
     "the cancel flag's set()",
@@ -1316,10 +1319,8 @@ export function startSession(
             "the cancel flag's set()",
           ).call(previous)
         _activeCancel = cancel
-        latestStart = {
-          player: playerOf(device),
-          startedAt: Date.now(),
-        }
+        _activePlayer = playerOf(device)
+        latestStarts.set(_activePlayer, Date.now())
         const result =
           title && "ratingKey" in title
             ? await startOneTitle(

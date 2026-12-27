@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks"
 import {
   deviceOperationCancelled,
   withDevice,
@@ -1123,7 +1124,16 @@ export async function castPlay(
         6000,
       )
       mqttClient.on("error", fail)
+      // Bound to this start, because the socket's events may run outside its scope.
+      const isStartCancelled = AsyncResource.bind(
+        deviceOperationCancelled,
+      )
       mqttClient.on("connect", () => {
+        if (isStartCancelled()) {
+          clearTimeout(timer)
+          fail(new Error("playback operation was replaced"))
+          return
+        }
         mqttClient.publish(
           T_CMD_CAST_PLAY,
           JSON.stringify(payload),
@@ -1497,8 +1507,13 @@ export async function verifyAccount(
       }
     }
     lastReason = observation.reason || lastReason
-    if (Date.now() >= deadline) break
-    await sleep(Math.max(0.05, pollMs / 1000))
+    // A cancelled start reads nothing more, so waiting for a session would only hold it open.
+    if (
+      Date.now() >= deadline ||
+      deviceOperationCancelled()
+    )
+      break
+    await sleep(Math.max(50, pollMs))
   }
   return {
     isMismatch: false,

@@ -16,7 +16,12 @@ vi.mock("./env.js", async (original) => ({
 }))
 vi.mock("node:child_process", () => ({ execFile: vi.fn() }))
 
-import { switchTo, TITLE_ID } from "./adbLegacy.js"
+import {
+  ensurePlexOpen,
+  switchTo,
+  TITLE_ID,
+} from "./adbLegacy.js"
+import { withCancellation } from "./deviceScope.js"
 
 const PICKER =
   "  mCurrentFocus=Window{a1 u0 com.plexapp.android/.PickUserActivity}"
@@ -102,3 +107,42 @@ test.each([
     expect(keys).toEqual(sent)
   },
 )
+
+test("the wait for Plex to open ends when the start is cancelled", async () => {
+  let isLaunched = false
+  vi.mocked(execFile).mockImplementation(((
+    ...args: unknown[]
+  ) => {
+    const line = (args[1] as string[]).join(" ")
+    const done = args.at(-1) as (
+      error: null,
+      stdout: string,
+      stderr: string,
+    ) => void
+    let out = ""
+    if (line.startsWith("connect")) out = "connected"
+    else if (line.endsWith("get-state")) out = "device"
+    else if (line.includes("mCurrentFocus"))
+      out =
+        "  mCurrentFocus=Window{a1 u0 com.example.launcher/.Home}"
+    else if (line.includes("mWakefulness"))
+      out = "mWakefulness=Awake"
+    if (line.includes("plex://")) {
+      isLaunched = true
+      isCancelled = true
+    }
+    setImmediate(() => {
+      done(null, out, "")
+    })
+    return undefined as never
+  }) as unknown as typeof execFile)
+  const startedAt = Date.now()
+  expect(
+    await withCancellation(
+      () => isCancelled,
+      () => ensurePlexOpen(10),
+    ),
+  ).toBe(false)
+  expect(isLaunched).toBe(true)
+  expect(Date.now() - startedAt).toBeLessThan(4_000)
+})

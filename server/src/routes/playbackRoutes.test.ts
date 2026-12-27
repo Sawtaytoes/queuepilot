@@ -302,7 +302,7 @@ test("Stop and Power Off cancel a start still on its way in Plex; Pause does not
     ).toEqual([[null, { isEveryStart: true }], [device]])
   }
 })
-test("a Stop that cancelled a start succeeds when Plex has nothing to stop yet", async () => {
+test("a Stop that cancelled a start still says when the player did not stop", async () => {
   const nothingPlays = {
     ok: false,
     error: "Plex does not own the active player controls",
@@ -317,7 +317,12 @@ test("a Stop that cancelled a start succeeds when Plex has nothing to stop yet",
   vi.mocked(playback.transport).mockResolvedValueOnce(
     nothingPlays,
   )
-  expect(
-    (await request("/control", { action: "stop" })).status,
-  ).toBe(200)
+  const answer = await request("/control", {
+    action: "stop",
+  })
+  expect(answer.status).toBe(503)
+  expect(await answer.json()).toEqual({
+    error:
+      "The start was stopped. The player did not take Stop: Plex does not own the active player controls",
+  })
 })
