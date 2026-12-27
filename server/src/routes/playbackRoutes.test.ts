@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   deviceId: "tv-two" as string | null,
   set: "original-queue",
   stopScopes: [] as (string | null)[],
+  cancelOutcome: "none",
 }))
 const device = {
   id: "tv-two",
@@ -32,6 +33,13 @@ vi.mock("../playback.js", () => ({
   stopPlayback: vi.fn(async () => true),
 }))
 
+vi.mock("../session.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../session.js")
+  >()),
+  cancelPendingStart: vi.fn(() => state.cancelOutcome),
+}))
+
 vi.mock("../tvAppStart.js", async () => {
   const scope = await import("../deviceScope.js")
   return {
@@ -52,6 +60,7 @@ import {
   showNativeStart,
 } from "../nativeNowPlaying.js"
 import * as playback from "../playback.js"
+import { cancelPendingStart } from "../session.js"
 import * as sets from "../sets.js"
 import * as tvAppStart from "../tvAppStart.js"
 import { playbackRoutes } from "./playbackRoutes.js"
@@ -66,6 +75,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   state.deviceId = "tv-two"
   state.set = "original-queue"
+  state.cancelOutcome = "none"
   _resetNativeNow()
 })
 test("routes omitted control targets to the active sitting, including seek and power off", async () => {
@@ -278,4 +288,36 @@ test("a slow Stop leaves a QueuePilot TV start that was made while it was answer
     target: "tv-two",
   })
   expect(nativeNow("tv-two")).not.toBeNull()
+})
+
+test("Stop and Power Off cancel a start still on its way in Plex; Pause does not", async () => {
+  await request("/control", { action: "pause" })
+  expect(cancelPendingStart).not.toHaveBeenCalled()
+  for (const action of ["stop", "power_off"]) {
+    vi.mocked(cancelPendingStart).mockClear()
+    await request("/control", { action })
+    await request("/control", { action, target: "tv-two" })
+    expect(
+      vi.mocked(cancelPendingStart).mock.calls,
+    ).toEqual([[null, { isEveryStart: true }], [device]])
+  }
+})
+test("a Stop that cancelled a start succeeds when Plex has nothing to stop yet", async () => {
+  const nothingPlays = {
+    ok: false,
+    error: "Plex does not own the active player controls",
+  }
+  vi.mocked(playback.transport).mockResolvedValueOnce(
+    nothingPlays,
+  )
+  expect(
+    (await request("/control", { action: "stop" })).status,
+  ).toBe(503)
+  state.cancelOutcome = "cancelled"
+  vi.mocked(playback.transport).mockResolvedValueOnce(
+    nothingPlays,
+  )
+  expect(
+    (await request("/control", { action: "stop" })).status,
+  ).toBe(200)
 })

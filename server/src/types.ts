@@ -2051,8 +2051,12 @@ export interface SessionState {
 export interface PublishedSessionState
   extends SessionState {
   engine: string
-  /** A human sentence, read aloud verbatim by the HA status announcement automation. */
-  error?: string
+  /**
+   * A human sentence, read aloud verbatim by the HA status announcement automation. The
+   * publisher sends `null` when there is none, so the field is on every message and a consumer
+   * that reads it as an attribute always finds it.
+   */
+  error?: string | null
   /** `profile:<name>` while waiting for that profile, `queuepilot-tv` while waking the TV app. */
   awaiting?: string
   playback?: HandoffResult

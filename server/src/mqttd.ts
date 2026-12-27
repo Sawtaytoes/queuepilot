@@ -18,6 +18,7 @@ import {
   chooserCatalog,
   chooserPerson,
 } from "./chooserCatalog.js"
+import { withDevice } from "./deviceScope.js"
 import * as devices from "./devices.js"
 import * as enginePreview from "./engine/preview.js"
 import * as engineRouting from "./engine/routing.js"
@@ -30,6 +31,7 @@ import {
   MQTT_USER,
   T_CMD_ACCOUNT_AUDIT,
   T_CMD_ADVANCE,
+  T_CMD_CANCEL,
   T_CMD_PREVIEW,
   T_CMD_RESET_WATCHED,
   T_CMD_SOUNDTRACK,
@@ -54,6 +56,7 @@ import {
   startTopupScheduler,
   type TopupScheduler,
 } from "./topupScheduler.js"
+import * as tvAppStart from "./tvAppStart.js"
 import type {
   Device,
   PublishedSessionState,
@@ -148,6 +151,8 @@ function publishState(extra: StateExtra = {}): void {
     {
       ...session.SESSION.asDict(),
       ...extra,
+      // Always there, so a consumer can tell "no error" from "no such field".
+      error: extra.error ?? null,
       engine: "node",
     }
   pub(T_STATE, state, { retain: true })
@@ -211,6 +216,43 @@ async function handleStart(
     )
     publishState({ error: errMessage(error) })
   }
+}
+
+/**
+ * A room went off: stop the start still on its way to its player, in Plex or QueuePilot TV.
+ * Without a `target` it is every start. An unknown player stops nothing, because guessing could
+ * stop another room's start.
+ */
+function handleCancel(
+  payload: Record<string, unknown>,
+): void {
+  const target = payload.target
+    ? String(payload.target)
+    : null
+  const device = target
+    ? (devices.known(target) as Device | null)
+    : null
+  if (target && !device) {
+    console.log(
+      `[mqttd] session/cancel refused: unknown device '${target}'`,
+    )
+    return
+  }
+  const age = Number(payload.older_than_seconds)
+  const isEveryStart = !device
+  const outcome = session.cancelPendingStart(device, {
+    isEveryStart,
+    minAgeMs: age > 0 ? age * 1000 : 0,
+  })
+  if (outcome !== "newer")
+    withDevice(device, () =>
+      tvAppStart.stopPendingStarts(device, {
+        isEveryStart,
+      }),
+    )
+  console.log(
+    `[mqttd] session/cancel ${target ?? "(every player)"}: ${outcome}`,
+  )
 }
 
 async function handleAdvance(): Promise<void> {
@@ -511,6 +553,7 @@ export function start(): MqttClient | null {
     mqttClient.subscribe([
       T_CMD_START,
       T_CMD_ADVANCE,
+      T_CMD_CANCEL,
       T_CMD_SOUNDTRACK,
       T_CMD_PREVIEW,
       T_CMD_TOPUP,
@@ -556,6 +599,11 @@ export function start(): MqttClient | null {
     if (topic === T_CMD_START) {
       // fire-and-forget async
       void handleStart(payload as SessionStartPayload)
+      return
+    }
+    if (topic === T_CMD_CANCEL) {
+      // A retained copy describes a room that went off some other time.
+      if (!packet.retain) handleCancel(payload)
       return
     }
     if (topic === T_CMD_ADVANCE) {

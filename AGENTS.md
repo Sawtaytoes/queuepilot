@@ -1935,6 +1935,12 @@ nobody is reading. Four rules:
   an empty `set`, and no `set` at all (`server/src/namedSet.ts`). A rotation set carrying
   `superseded_by` is still reachable by name.
 
+**A room that goes off cancels the start on its way to it.** The house publishes
+`{"target": "<device id>", "older_than_seconds": 2}` on `queuepilot/cmd/session/cancel`. It
+stops a start still being prepared, in Plex or QueuePilot TV, and never what already plays. A
+start younger than `older_than_seconds` stays: it was made after the room went off
+([decision](docs/decisions/2026-12-27-a-room-that-goes-off-cancels-the-start-on-its-way-to-it.md)).
+
 **A preset card is an ADDRESS**, not a form: `/tonight/go?activity=…&people=…&guests=…`. It
 runs the same draw the Go button runs (`web/src/lib/tonightDraw.ts` — one function, two
 callers) and replaces itself with `/result`. Two things there are rules rather than gaps:
