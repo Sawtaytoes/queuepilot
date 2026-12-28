@@ -239,12 +239,21 @@ export const envTokenKeyFor = (id: string): string =>
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, "_")}`
 
-/** The env-name lookup for a kind. `kind` is nullable at every call site, and an absent kind
- *  has no deploy-time names — `''` is not a key of ENV_TOKEN_KEYS, so this is `undefined`
- *  exactly as indexing with `null` was. */
-const envKeysForKind = (
+/**
+ * The deploy-time env names a provider may use: its kind's names, for the built-in provider
+ * only (the one whose id IS its kind, as `implicitDefinitions()` writes it).
+ *
+ * A second provider of the same kind is a second ACCOUNT, so the app-wide key is the wrong
+ * credential for it, not a fallback. Env beats the secrets file, so handing it that key would
+ * read and write the other person's progress and lists with no error. It uses
+ * `PROVIDER_TOKEN_<ID>` or the secrets file, or it is NOT CONFIGURED
+ * (decision `2026-12-27-a-second-provider-of-one-kind-is-a-second-account`).
+ */
+const deployEnvKeysFor = (
+  id: string,
   kind: string | null,
-): string[] | undefined => ENV_TOKEN_KEYS[kind ?? ""]
+): string[] =>
+  id === kind ? (ENV_TOKEN_KEYS[kind] ?? []) : []
 
 function readYaml(
   filePath: string,
@@ -421,7 +430,7 @@ export function tokenFor(
   kind: string | null = null,
 ): TokenResolution {
   const keys = [
-    ...(envKeysForKind(kind) || []),
+    ...deployEnvKeysFor(id, kind),
     envTokenKeyFor(id),
   ]
   for (const key of keys) {
@@ -441,7 +450,7 @@ export function requireToken(
   const { token } = tokenFor(id, kind)
   if (!token) {
     const envKey =
-      (envKeysForKind(kind) || [])[0] || envTokenKeyFor(id)
+      deployEnvKeysFor(id, kind)[0] || envTokenKeyFor(id)
     throw new Error(
       `provider '${id}' is NOT CONFIGURED: no token. Set ${envKey} in the app env, ` +
         `or add '${id}: <token>' to ${PROVIDERS_SECRETS_PATH}.`,

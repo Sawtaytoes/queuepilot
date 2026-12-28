@@ -78,8 +78,9 @@ export interface HistoryRow {
 // `CollectionChild.editionTitle`, which the member list needs to tell two cuts of one film
 // apart — without the bump the first read after deploy answers from cache and every edition
 // is missing, which looks exactly like Plex not having one. 4 -> 5 adds the three
-// ITEM-RESOLUTION tables below.
-const SCHEMA_VERSION = 5
+// ITEM-RESOLUTION tables below. 5 -> 6 adds `provider` to `kavita_item`: two Kavita
+// providers are two accounts, and the payload carries the account's own read progress.
+const SCHEMA_VERSION = 6
 
 const SCHEMA = `
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
@@ -142,10 +143,12 @@ CREATE TABLE item_meta (
 CREATE TABLE section_collections (
   section TEXT, payload TEXT, fetched_at INT, PRIMARY KEY (section));
 
--- One Kavita read, by (kind, id) — kind is 'series' or 'detail', the two calls a reading tile
--- makes. Not per account: this app talks to Kavita as one user.
+-- One Kavita read, by (provider, kind, id) — kind is 'series' or 'detail', the two calls a
+-- reading tile makes. Per PROVIDER because a provider is one Kavita account (its API key), and
+-- pagesRead in both payloads is that account's own.
 CREATE TABLE kavita_item (
-  kind TEXT, id TEXT, payload TEXT, fetched_at INT, PRIMARY KEY (kind, id));
+  provider TEXT, kind TEXT, id TEXT, payload TEXT, fetched_at INT,
+  PRIMARY KEY (provider, kind, id));
 
 -- watched history, replacing the paged /history walk. Append-only; an incremental cursor on
 -- viewedAt means a warm fetch stops at the first row it already has (normally one page).
@@ -563,26 +566,29 @@ export async function putSectionCollections(
 }
 
 export async function getKavitaItem<T = unknown>(
+  providerId: string,
   kind: string,
   id: string | number,
 ): Promise<CachedValue<T> | null> {
   if (!ready()) return null
   const row = statementFor(
-    "SELECT payload FROM kavita_item WHERE kind = ? AND id = ?",
-  ).get(String(kind), String(id))
+    "SELECT payload FROM kavita_item WHERE provider = ? AND kind = ? AND id = ?",
+  ).get(providerId, String(kind), String(id))
   return row ? payloadOf<CachedValue<T>>(row) : null
 }
 
 export async function putKavitaItem(
+  providerId: string,
   kind: string,
   id: string | number,
   value: unknown,
 ): Promise<void> {
   if (!ready()) return
   statementFor(
-    `INSERT INTO kavita_item (kind, id, payload, fetched_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(kind, id) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at`,
+    `INSERT INTO kavita_item (provider, kind, id, payload, fetched_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(provider, kind, id) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at`,
   ).run(
+    providerId,
     String(kind),
     String(id),
     JSON.stringify({ v: value ?? null }),
@@ -592,12 +598,13 @@ export async function putKavitaItem(
 
 /** Both kinds for one series — a reading tile makes both calls and they must not disagree. */
 export async function dropKavitaItem(
+  providerId: string,
   id: string | number,
 ): Promise<void> {
   if (!ready()) return
-  statementFor("DELETE FROM kavita_item WHERE id = ?").run(
-    String(id),
-  )
+  statementFor(
+    "DELETE FROM kavita_item WHERE provider = ? AND id = ?",
+  ).run(providerId, String(id))
 }
 
 // --- section_listing (soft TTL, stale-while-revalidate) -------------------------------- //

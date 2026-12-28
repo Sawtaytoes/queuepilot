@@ -369,6 +369,7 @@ function stubClient() {
 const { kavitaProvider } = await import(
   "../server/src/providers/kavita.js"
 )
+const cache = await import("../server/src/cache.js")
 const { pullLineup } = await import(
   "../server/src/providers/pullLineup.js"
 )
@@ -996,6 +997,79 @@ await ok(
     )
     assert.ok(
       play.every((playItem) => playItem.unit === "chapter"),
+    )
+  },
+)
+
+await ok(
+  "two Kavita providers holding one series each keep their OWN read progress",
+  async () => {
+    // Two providers on one server are two accounts, so the same series id has two answers.
+    // `ada` has read the first chapter and `grace` has read none.
+    assert.equal(await cache.init(), true)
+    const accountClient = (pagesRead: number) =>
+      asClient({
+        async series(id: number | string) {
+          return {
+            id: Number(id),
+            name: "Shared Series",
+            libraryId: 5,
+            format: 1,
+            pages: 20,
+            pagesRead,
+          }
+        },
+        async seriesDetail() {
+          return {
+            volumes: [],
+            specials: [],
+            chapters: [
+              { id: 1, number: "1", pages: 10, pagesRead },
+              {
+                id: 2,
+                number: "2",
+                pages: 10,
+                pagesRead: 0,
+              },
+            ],
+          }
+        },
+      })
+    const ada = kavitaProvider({
+      def: { ...DEF, id: "kavita-ada" },
+      client: accountClient(10),
+    })
+    const grace = kavitaProvider({
+      def: { ...DEF, id: "kavita-grace" },
+      client: accountClient(0),
+    })
+    const unreadCounts = async () =>
+      Promise.all(
+        [ada, grace].map(async (provider) => {
+          const [tile] = await kavitaTiles(provider, [
+            "9001",
+          ])
+          return (
+            tile as { unreadCount?: number } | undefined
+          )?.unreadCount
+        }),
+      )
+    assert.deepEqual(await unreadCounts(), [1, 2])
+    // Again, now that both accounts have a cached answer.
+    assert.deepEqual(await unreadCounts(), [1, 2])
+    // And in the rows on disk, which are what a restarted app reads first.
+    const stored = await Promise.all(
+      ["kavita-ada", "kavita-grace"].map((providerId) =>
+        cache.getKavitaItem<{ pagesRead: number }>(
+          providerId,
+          "series",
+          "9001",
+        ),
+      ),
+    )
+    assert.deepEqual(
+      stored.map((row) => row?.v?.pagesRead),
+      [10, 0],
     )
   },
 )
