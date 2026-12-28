@@ -1605,8 +1605,12 @@ asks for **`/api/queues?fresh=1`** and swaps the answer in, with a thin indeterm
 `ProgressBar` on the header's bottom edge for as long as it runs
 ([decision](docs/decisions/2026-08-26-a-provider-read-is-cached-and-the-page-revalidates-after-it-paints.md)).
 
-Five things to know before touching any of it:
+Six things to know before touching any of it:
 
+- **`kavita_item` and `_memo` are keyed by PROVIDER id first.** Two Kavita providers are two
+  accounts, and `pagesRead` belongs to the account. The kind-wide env key (`KAVITA_API_KEY`)
+  is also the built-in provider's alone; a second one uses its own token or is NOT CONFIGURED
+  ([decision](docs/decisions/2026-12-27-a-second-provider-of-one-kind-is-a-second-account.md)).
 - **A new provider read belongs in a cache.** A warm page load was **566 calls and 5.1 s**, and
   339 of them were one `/library/metadata/<rk>` per queue entry. It is now about 0.1 s. Adding
   an uncached per-entry read puts it straight back.

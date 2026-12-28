@@ -133,7 +133,7 @@ const PROBE_CONCURRENCY = 8
  *
  * Written on every path that writes the row, so the two can never disagree, and the
  * revalidation pass (`isFresh`) replaces the entry rather than reading around it. Unbounded
- * by design: it holds one entry per series in the library, which is the same set of rows the
+ * by design: it holds one entry per series per provider, which is the same set of rows the
  * SQLite table holds — about 14 MB against a container that sits at 470.
  */
 const _memo = new Map<string, unknown>()
@@ -148,43 +148,54 @@ const _memo = new Map<string, unknown>()
 // A THROWN read caches nothing and rethrows: "Kavita was unreachable" must never be stored as
 // "this series does not exist", which would leave an unresolved tile that repairs itself only
 // when somebody notices.
+//
+// `providerId` is part of the key because a provider is one Kavita ACCOUNT, and `pagesRead`
+// belongs to the account. Without it, two people's queues holding one series share whichever
+// answer was read first, and each sees the other's next chapter.
 async function cachedRead<T>(
+  providerId: string,
   kind: string,
   id: string | number,
   isFresh: boolean,
   read: () => Promise<T | null>,
 ): Promise<T | null> {
-  const memoKey = `${kind}:${id}`
+  const memoKey = `${providerId}:${kind}:${id}`
   if (!isFresh) {
     if (_memo.has(memoKey))
       return _memo.get(memoKey) as T | null
-    const hit = await cache.getKavitaItem<T>(kind, id)
+    const hit = await cache.getKavitaItem<T>(
+      providerId,
+      kind,
+      id,
+    )
     if (hit) {
       _memo.set(memoKey, hit.v)
       return hit.v
     }
   }
   const value = await read()
-  await cache.putKavitaItem(kind, id, value)
+  await cache.putKavitaItem(providerId, kind, id, value)
   _memo.set(memoKey, value)
   return value
 }
 
 const cachedSeries = (
+  providerId: string,
   httpClient: KavitaHttpClient,
   id: string | number,
   isFresh: boolean,
 ) =>
-  cachedRead("series", id, isFresh, () =>
+  cachedRead(providerId, "series", id, isFresh, () =>
     httpClient.series(id),
   )
 
 const cachedDetail = (
+  providerId: string,
   httpClient: KavitaHttpClient,
   id: string | number,
   isFresh: boolean,
 ) =>
-  cachedRead("detail", id, isFresh, () =>
+  cachedRead(providerId, "detail", id, isFresh, () =>
     httpClient.seriesDetail(id),
   )
 
@@ -490,6 +501,7 @@ export function kavitaProvider({
 }: KavitaProviderOptions = {}): Provider {
   if (!def?.base_url && !client)
     throw new Error(`provider '${def?.id}' has no base_url`)
+  const providerId = def?.id || "kavita"
   const httpClient: KavitaHttpClient =
     client ||
     kavitaClient({ baseUrl: def?.base_url, apiKey })
@@ -514,7 +526,7 @@ export function kavitaProvider({
   }
 
   return {
-    id: def?.id || "kavita",
+    id: providerId,
     kind: "kavita",
     label: def?.label || "Kavita",
 
@@ -639,8 +651,18 @@ export function kavitaProvider({
             // useless; the browser revalidates instead, once, after the page paints
             // (decision `2026-08-26-a-provider-read-is-cached-and-the-page-revalidates-after-it-paints`).
             const [series, detail] = await Promise.all([
-              cachedSeries(httpClient, id, isFresh),
-              cachedDetail(httpClient, id, isFresh),
+              cachedSeries(
+                providerId,
+                httpClient,
+                id,
+                isFresh,
+              ),
+              cachedDetail(
+                providerId,
+                httpClient,
+                id,
+                isFresh,
+              ),
             ])
             if (!series) return null
             const unread = orderedUnread(detail).filter(

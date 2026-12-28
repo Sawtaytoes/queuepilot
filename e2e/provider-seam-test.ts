@@ -45,11 +45,13 @@ process.env.KAVITA_API_SERVER_URL = "https://kavita.invalid"
 // Deliberately NOT set: KAVITA_API_KEY. The unconfigured path is the first thing under test.
 delete process.env.KAVITA_API_KEY
 delete process.env.PROVIDER_TOKEN_KAVITA
+delete process.env.PROVIDER_TOKEN_KAVITA_ADA
 
 writeFileSync(
   PROVIDERS_PATH,
   "providers:\n" +
     "  - id: kavita\n    kind: kavita\n    label: Kavita\n    base_url: https://kavita.invalid\n" +
+    "  - id: kavita-ada\n    kind: kavita\n    label: Kavita (Ada)\n    base_url: https://kavita.invalid\n" +
     "  - id: weird\n    kind: nosuchbackend\n    label: Weird\n",
 )
 
@@ -209,6 +211,51 @@ ok(
       "generic-env",
     )
     delete process.env.PROVIDER_TOKEN_KAVITA
+  },
+)
+
+// A second provider of one kind is a second ACCOUNT. The app-wide key belongs to the first.
+ok(
+  "the kind-wide env key never reaches a SECOND provider of that kind",
+  () => {
+    process.env.KAVITA_API_KEY = "first-account"
+    try {
+      assert.equal(
+        config.tokenFor("kavita-ada", "kavita").token,
+        null,
+      )
+      assert.equal(
+        config.isConfigured("kavita-ada", "kavita"),
+        false,
+      )
+      assert.throws(
+        () => providerFor("kavita-ada"),
+        /NOT CONFIGURED.*PROVIDER_TOKEN_KAVITA_ADA/,
+      )
+    } finally {
+      delete process.env.KAVITA_API_KEY
+    }
+  },
+)
+
+await okAsync(
+  "a second provider uses its OWN stored token while the kind-wide env key is set",
+  async () => {
+    process.env.KAVITA_API_KEY = "first-account"
+    try {
+      await config.writeSecret("kavita-ada", "ada-account")
+      assert.deepEqual(
+        config.tokenFor("kavita-ada", "kavita"),
+        { token: "ada-account", source: "file" },
+      )
+      assert.equal(
+        config.tokenFor("kavita", "kavita").token,
+        "first-account",
+      )
+    } finally {
+      delete process.env.KAVITA_API_KEY
+      await config.deleteSecret("kavita-ada")
+    }
   },
 )
 
