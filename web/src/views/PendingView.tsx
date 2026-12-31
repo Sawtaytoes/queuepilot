@@ -9,6 +9,11 @@ import {
   Spinner,
   VirtualizedGrid,
 } from "@charcuterie/ui"
+import {
+  CheckCircle2,
+  ChevronDown,
+  Plus,
+} from "lucide-react"
 import type { ReactElement } from "react"
 import {
   useCallback,
@@ -660,6 +665,13 @@ export function PendingView() {
         <EmptyState
           description="Everything in your libraries is already covered by a pool or a queue."
           heading="Nothing pending"
+          icon={
+            <CheckCircle2
+              aria-hidden="true"
+              size={28}
+              strokeWidth={2}
+            />
+          }
         />
       ) : (
         <>
@@ -861,9 +873,18 @@ export function PendingView() {
                               appearance="outline"
                               data-testid="pending-addto"
                               iconEnd={
-                                <span aria-hidden="true">
-                                  ▾
-                                </span>
+                                <ChevronDown
+                                  aria-hidden="true"
+                                  size={14}
+                                  strokeWidth={2}
+                                />
+                              }
+                              iconStart={
+                                <Plus
+                                  aria-hidden="true"
+                                  size={14}
+                                  strokeWidth={2}
+                                />
                               }
                               intent="accent"
                               onClick={toggleMenu}

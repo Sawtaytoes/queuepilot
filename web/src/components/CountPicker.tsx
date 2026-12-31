@@ -1,4 +1,5 @@
 import { IconButton } from "@charcuterie/ui"
+import { ChevronDown } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
@@ -202,22 +203,11 @@ export function CountPicker({
           size="sm"
           title="Back to the presets"
         >
-          {/* An inline SVG, not "▾": the app's font ships no glyph for it, so the character
-              rendered as an empty box beside the number field. */}
-          <svg
+          <ChevronDown
             aria-hidden="true"
-            height="8"
-            viewBox="0 0 10 6"
-            width="10"
-          >
-            <path
-              d="M1 1l4 4 4-4"
-              fill="none"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeWidth="1.6"
-            />
-          </svg>
+            size={14}
+            strokeWidth={2}
+          />
         </IconButton>
       </span>
     )

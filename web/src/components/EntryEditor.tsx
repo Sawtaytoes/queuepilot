@@ -1,4 +1,5 @@
 import { Button, ButtonLink } from "@charcuterie/ui"
+import { ChevronDown, Play } from "lucide-react"
 import { api } from "../lib/api"
 import { effectiveCount } from "../lib/countPicker"
 import {
@@ -255,6 +256,21 @@ export function EntryEditor({
           // class is the same DOM handle the other three play buttons carry.
           <Button
             className="playbtn"
+            iconEnd={
+              <ChevronDown
+                aria-hidden="true"
+                size={14}
+                strokeWidth={2}
+              />
+            }
+            iconStart={
+              <Play
+                aria-hidden="true"
+                fill="currentColor"
+                size={14}
+                strokeWidth={2}
+              />
+            }
             intent="accent"
             onClick={(clickEvent) =>
               openPlayMenu({
@@ -266,7 +282,7 @@ export function EntryEditor({
               })
             }
           >
-            ▶ {verb} on ▾
+            {verb} on
           </Button>
         ) : null}
         {item.resolved && isPull ? (
@@ -276,12 +292,20 @@ export function EntryEditor({
           // you launched from is still there when you come back from the reader.
           <ButtonLink
             href={`/go/${encodeURIComponent(setId)}?only=${encodeURIComponent(item.key)}`}
+            iconStart={
+              <Play
+                aria-hidden="true"
+                fill="currentColor"
+                size={14}
+                strokeWidth={2}
+              />
+            }
             intent="accent"
             // Replaces `target="_blank"` + `rel="noreferrer"`, and ANNOUNCES the new tab
             // rather than leaving that to a glyph a screen reader does not read as one.
             isExternal
           >
-            ▶ {verb} now
+            {verb} now
           </ButtonLink>
         ) : null}
         {entry.remove ? (

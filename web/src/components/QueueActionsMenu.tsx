@@ -1,5 +1,6 @@
 import type { MenuItem } from "@charcuterie/ui"
 import { Button, Dialog, Menu } from "@charcuterie/ui"
+import { ChevronDown } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { api } from "../lib/api"
@@ -262,9 +263,11 @@ export function QueueActionsMenu({
           <Button
             appearance="outline"
             iconEnd={
-              // Decoration only — `useRole` already writes `aria-haspopup="menu"`
-              // and `aria-expanded` onto this button.
-              <span aria-hidden="true">▾</span>
+              <ChevronDown
+                aria-hidden="true"
+                size={14}
+                strokeWidth={2}
+              />
             }
             id="qactions"
             intent="neutral"

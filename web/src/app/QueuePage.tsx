@@ -60,7 +60,7 @@ export function QueuePage() {
       navigationHref={queuesPath}
       sub={
         isPlayingThis && nowPlaying
-          ? `${nowPlaying.state === "paused" ? "⏸ Paused" : "▶ Now playing"}${nowPlaying.title || nowPlaying.showTitle ? ` — ${nowPlaying.title || nowPlaying.showTitle}` : ""}`
+          ? `${nowPlaying.state === "paused" ? "Paused" : "Now playing"}${nowPlaying.title || nowPlaying.showTitle ? ` — ${nowPlaying.title || nowPlaying.showTitle}` : ""}`
           : isChannel
             ? // A curated pool's members play in a shuffled order — say so, and drop the
               // ordering UI. In the PROVIDER's nouns: on a reading pool this used to promise

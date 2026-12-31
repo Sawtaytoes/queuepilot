@@ -1,4 +1,10 @@
 import { Button } from "@charcuterie/ui"
+import {
+  ChevronDown,
+  Play,
+  RefreshCw,
+  Settings,
+} from "lucide-react"
 import { useEffect, useEffectEvent, useState } from "react"
 import {
   isPullSet,
@@ -197,6 +203,21 @@ export function ChannelsView({
             (decision `2026-08-21-a-component-configured-by-props-not-a-borrowed-class`) */}
             <Button
               className="playbtn"
+              iconEnd={
+                <ChevronDown
+                  aria-hidden="true"
+                  size={14}
+                  strokeWidth={2}
+                />
+              }
+              iconStart={
+                <Play
+                  aria-hidden="true"
+                  fill="currentColor"
+                  size={14}
+                  strokeWidth={2}
+                />
+              }
               id="chplay"
               intent="accent"
               onClick={(event) =>
@@ -208,7 +229,7 @@ export function ChannelsView({
                 })
               }
             >
-              ▶ Play on ▾
+              Play on
             </Button>
           </>
         )}
@@ -227,6 +248,13 @@ export function ChannelsView({
             reading as the thing to press. */}
         <Button
           appearance="outline"
+          iconStart={
+            <RefreshCw
+              aria-hidden="true"
+              size={15}
+              strokeWidth={2}
+            />
+          }
           id="chresample"
           intent="neutral"
           onClick={() =>
@@ -240,11 +268,18 @@ export function ChannelsView({
         <Tip label="Full queue configuration">
           <Button
             appearance="outline"
+            iconStart={
+              <Settings
+                aria-hidden="true"
+                size={15}
+                strokeWidth={2}
+              />
+            }
             id="chconfigure"
             intent="neutral"
             onClick={() => openDynModal(channel.id)}
           >
-            ⚙ Configure
+            Configure
           </Button>
         </Tip>
         {/* ＋ Picks queue used to stand here too, seeded `random`, because a random-lane

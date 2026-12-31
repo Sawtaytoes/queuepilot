@@ -1,4 +1,5 @@
 import { Button, EmptyState } from "@charcuterie/ui"
+import { CirclePlay, Plus } from "lucide-react"
 import {
   Fragment,
   useCallback,
@@ -429,12 +430,19 @@ export function PlayView() {
             override that outranks the component. */}
         <Button
           appearance="outline"
+          iconStart={
+            <Plus
+              aria-hidden="true"
+              size={14}
+              strokeWidth={2}
+            />
+          }
           id="playnewqueue"
           intent="accent"
           onClick={() => openSetModal(null, "priority")}
           size="sm"
         >
-          ＋ New picks queue
+          New picks queue
         </Button>
         {/* What to Watch/Play, first among the links because it is where choosing starts —
             the rest of this row configures the app. */}
@@ -475,6 +483,13 @@ export function PlayView() {
           }
           heading="Nothing to play"
           headingLevel={2}
+          icon={
+            <CirclePlay
+              aria-hidden="true"
+              size={28}
+              strokeWidth={2}
+            />
+          }
         />
       ) : null}
 

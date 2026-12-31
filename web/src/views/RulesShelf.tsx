@@ -7,6 +7,11 @@ import {
   Spinner,
 } from "@charcuterie/ui"
 import {
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+} from "lucide-react"
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -268,7 +273,11 @@ export function RulesShelf({
           ref={leftRef}
           type="button"
         >
-          ‹
+          <ChevronLeft
+            aria-hidden="true"
+            size={20}
+            strokeWidth={2}
+          />
         </button>
         <ul
           aria-busy={isLoading || undefined}
@@ -313,6 +322,13 @@ export function RulesShelf({
                 description="No titles match this queue's eligibility filters."
                 heading="No eligible titles"
                 headingLevel={3}
+                icon={
+                  <Filter
+                    aria-hidden="true"
+                    size={24}
+                    strokeWidth={2}
+                  />
+                }
                 size="sm"
               />
             </li>
@@ -329,7 +345,11 @@ export function RulesShelf({
           ref={rightRef}
           type="button"
         >
-          ›
+          <ChevronRight
+            aria-hidden="true"
+            size={20}
+            strokeWidth={2}
+          />
         </button>
       </div>
     </Card>

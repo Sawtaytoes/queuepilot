@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUp } from "lucide-react"
+
 /**
  * ↑ / ↓ — into the Priority queue, or back out to the Random pool.
  *
@@ -6,22 +8,13 @@
  * lane divider makes, for a pointer that would rather press a button than drag one
  * (owner, 2026-08-26).
  */
-export const LaneGlyph = ({ isUp }: { isUp: boolean }) => (
-  <svg
-    aria-hidden="true"
-    fill="none"
-    height="13"
-    stroke="currentColor"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    strokeWidth="2"
-    viewBox="0 0 14 14"
-    width="13"
-  >
-    {isUp ? (
-      <path d="M7 11.5V2.5M3 6.5l4-4 4 4" />
-    ) : (
-      <path d="M7 2.5v9M3 7.5l4 4 4-4" />
-    )}
-  </svg>
-)
+export const LaneGlyph = ({ isUp }: { isUp: boolean }) =>
+  isUp ? (
+    <ArrowUp aria-hidden="true" size={13} strokeWidth={2} />
+  ) : (
+    <ArrowDown
+      aria-hidden="true"
+      size={13}
+      strokeWidth={2}
+    />
+  )

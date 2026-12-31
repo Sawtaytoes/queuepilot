@@ -1,4 +1,5 @@
 import { Badge, Skeleton } from "@charcuterie/ui"
+import { AlertTriangle } from "lucide-react"
 
 import type { TileFace } from "../lib/tileFace"
 import type { QueueItem, TileEntry } from "../lib/types"
@@ -53,6 +54,13 @@ export function TypeBadge({
       <Badge
         appearance="outline"
         className="badge warn"
+        icon={
+          <AlertTriangle
+            aria-hidden="true"
+            size={12}
+            strokeWidth={2}
+          />
+        }
         intent="danger"
         size="sm"
       >

@@ -1,30 +1,52 @@
 import { ButtonLink } from "@charcuterie/ui"
+import {
+  BookOpen,
+  Dices,
+  ExternalLink,
+  Play,
+} from "lucide-react"
+import type { ReactNode } from "react"
 import type { RegistrySet } from "../lib/types"
 import { PLEX_WORDS } from "../lib/vocab"
+
+function renderStartIcon(
+  startIcon: string | undefined,
+): ReactNode {
+  if (startIcon === "📖") {
+    return (
+      <BookOpen
+        aria-hidden="true"
+        size={15}
+        strokeWidth={2}
+      />
+    )
+  }
+  if (startIcon === "🎲") {
+    return (
+      <Dices aria-hidden="true" size={15} strokeWidth={2} />
+    )
+  }
+  return (
+    <Play
+      aria-hidden="true"
+      fill="currentColor"
+      size={14}
+      strokeWidth={2}
+    />
+  )
+}
 
 /**
  * The start affordance for a queue, chosen by how that queue actually starts.
  *
  * Plex is **push**: a lineup is sent at a device, so the button opens the device menu and
- * "Play on ▾" is the honest label. Kavita is **pull** — it has no cast and no webhooks at
- * all, so there is no device to offer and a device menu listing the Shield, Plex Dash and
- * Pollycracker is offering three things that cannot possibly work
- * (docs/kavita-feasibility.md §4).
+ * "Play on" is the honest label. Kavita is **pull** — it has no cast and no webhooks at
+ * all, so there is no device to offer.
  *
  * For a pull queue the app hands back a URL instead: `/go/<id>` rebuilds the reading list
- * and 302s into the reader at the current chapter. It is a plain link so it can be
- * middle-clicked, bookmarked, or dropped on a home screen — which is the whole point of the
- * launcher being one stable URL per queue.
+ * and 302s into the reader at the current chapter.
  *
  * Branches on `delivery`, never on the provider's name.
- *
- * **What it SAYS comes from the provider's vocabulary, not from this file.** The label was a
- * hardcoded `▶ Open ↗`, which was wrong twice over on a manga queue: "Open" is what a *file*
- * does, and the play triangle promised a screen. Kavita's vocabulary already answers both —
- * `verb: "Read"`, `startIcon: "📖"` — so the button reads `📖 Read ↗` there and `🎲 Play ↗` on
- * the board-game picker, with no branch on the provider's name.
- * (decisions `2026-08-15-a-provider-carries-its-own-vocabulary`,
- * `2026-08-16-copy-is-authored-in-plex-words-and-rewritten-per-provider`)
  */
 export function OpenQueueButton({
   set,
@@ -36,25 +58,23 @@ export function OpenQueueButton({
   const icon = words.startIcon || PLEX_WORDS.startIcon
 
   return (
-    // A Charcuterie `ButtonLink` — an ANCHOR that looks like the `.playbtn` beside it,
-    // which is exactly the pair this component exists to choose between. `intent="accent"`
-    // is what `.playbtn`'s solid skin painted; `isExternal` is what `target="_blank"` plus
-    // `rel` meant, and it announces the new tab rather than leaving that to the `↗`.
-    //
-    // `.playcard .playbtn`'s `flex-shrink: 0` is why the class stays: this button sits in a
-    // card's footer row beside the metadata and must not be squeezed. That is app layout.
     <ButtonLink
       className="playbtn"
       href={`/go/${encodeURIComponent(set.id)}`}
+      iconEnd={
+        <ExternalLink
+          aria-hidden="true"
+          size={14}
+          strokeWidth={2}
+        />
+      }
+      iconStart={renderStartIcon(icon)}
       id="qopen"
       intent="accent"
       isExternal
-      // `↗` (this leaves the app) stays in the LABEL rather than moving into the vocabulary:
-      // it is a fact about the launcher, true for every pull provider, not a word any of them
-      // gets to choose.
       title={`Rebuild the list and open it where you left off in ${words.name || PLEX_WORDS.name}`}
     >
-      {icon} {verb} ↗
+      {verb}
     </ButtonLink>
   )
 }

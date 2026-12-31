@@ -7,6 +7,11 @@ import {
   IconButton,
 } from "@charcuterie/ui"
 import {
+  ChevronLeft,
+  ChevronRight,
+  ListVideo,
+} from "lucide-react"
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -543,7 +548,11 @@ export function Shelf({
           ref={leftRef}
           type="button"
         >
-          ‹
+          <ChevronLeft
+            aria-hidden="true"
+            size={20}
+            strokeWidth={2}
+          />
         </button>
         <ul
           className="strip"
@@ -556,6 +565,13 @@ export function Shelf({
                 description="Open it to add something."
                 heading="Empty"
                 headingLevel={3}
+                icon={
+                  <ListVideo
+                    aria-hidden="true"
+                    size={24}
+                    strokeWidth={2}
+                  />
+                }
                 size="sm"
               />
             </li>
@@ -595,7 +611,11 @@ export function Shelf({
           ref={rightRef}
           type="button"
         >
-          ›
+          <ChevronRight
+            aria-hidden="true"
+            size={20}
+            strokeWidth={2}
+          />
         </button>
       </div>
     </Card>

@@ -1,4 +1,5 @@
 import { Skeleton } from "@charcuterie/ui"
+import { X } from "lucide-react"
 import type { MouseEvent, ReactNode } from "react"
 import { CheckGlyph } from "./CheckGlyph"
 import { LaneGlyph } from "./LaneGlyph"
@@ -259,20 +260,11 @@ export function PosterTile({
                 onClick={onRemove}
                 type="button"
               >
-                <svg
+                <X
                   aria-hidden="true"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  width="12"
-                >
-                  <path
-                    d="M1.5 1.5l9 9M10.5 1.5l-9 9"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeWidth="2"
-                  />
-                </svg>
+                  size={12}
+                  strokeWidth={2}
+                />
               </button>
             </Tip>
           ) : null}

@@ -8,6 +8,12 @@ import {
   SearchInput,
   SegmentedControl,
 } from "@charcuterie/ui"
+import {
+  ChevronDown,
+  ListVideo,
+  Play,
+  Settings,
+} from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router"
 import { TypeBadge } from "../components/badges"
@@ -1298,11 +1304,18 @@ export function QueueView({
           <Tip label="Configure this set">
             <Button
               appearance="outline"
+              iconStart={
+                <Settings
+                  aria-hidden="true"
+                  size={15}
+                  strokeWidth={2}
+                />
+              }
               id="qconfigure"
               intent="neutral"
               onClick={() => setId && openSetModal(setId)}
             >
-              ⚙ Configure
+              Configure
             </Button>
           </Tip>
           {isPull ? (
@@ -1315,6 +1328,21 @@ export function QueueView({
               `t.closest(".playbtn")` so pressing this does not close the menu it opens. */}
               <Button
                 className="playbtn"
+                iconEnd={
+                  <ChevronDown
+                    aria-hidden="true"
+                    size={14}
+                    strokeWidth={2}
+                  />
+                }
+                iconStart={
+                  <Play
+                    aria-hidden="true"
+                    fill="currentColor"
+                    size={14}
+                    strokeWidth={2}
+                  />
+                }
                 id="qplay"
                 intent="accent"
                 onClick={(event) =>
@@ -1326,7 +1354,7 @@ export function QueueView({
                   })
                 }
               >
-                ▶ Play on ▾
+                Play on
               </Button>
             </>
           )}
@@ -1509,6 +1537,13 @@ export function QueueView({
               description="Search above to add something."
               heading="Empty"
               headingLevel={3}
+              icon={
+                <ListVideo
+                  aria-hidden="true"
+                  size={24}
+                  strokeWidth={2}
+                />
+              }
               size="sm"
             />
           </div>

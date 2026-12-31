@@ -3,6 +3,7 @@ import {
   RadioGroup,
   SegmentedControl,
 } from "@charcuterie/ui"
+import { Sparkles } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router"
 
@@ -378,6 +379,13 @@ export function TonightView({
         <EmptyState
           description="Reading the card, then drawing your pick."
           heading="Setting up your pick…"
+          icon={
+            <Sparkles
+              aria-hidden="true"
+              size={28}
+              strokeWidth={2}
+            />
+          }
         />
       </div>
     )

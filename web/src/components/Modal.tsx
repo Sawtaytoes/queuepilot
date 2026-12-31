@@ -1,4 +1,5 @@
 import { Modal as OverlayModal } from "@charcuterie/ui"
+import { X } from "lucide-react"
 import { type ReactNode, useEffect } from "react"
 
 import { busy } from "../state/busy"
@@ -107,20 +108,11 @@ export function Modal({
             onClick={onClose}
             type="button"
           >
-            <svg
+            <X
               aria-hidden="true"
-              height="15"
-              viewBox="0 0 14 14"
-              width="15"
-            >
-              <path
-                d="M2 2l10 10M12 2L2 12"
-                fill="none"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeWidth="2"
-              />
-            </svg>
+              size={15}
+              strokeWidth={2}
+            />
           </button>
           <h3 id={titleId}>{title}</h3>
           {children}

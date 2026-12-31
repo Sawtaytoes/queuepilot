@@ -2,6 +2,7 @@ import {
   EmptyState,
   SegmentedControl,
 } from "@charcuterie/ui"
+import { Users } from "lucide-react"
 import { useMemo } from "react"
 
 import {
@@ -67,6 +68,13 @@ export function PeopleTrays({
         description="Confirm the people mapping file in the config directory and restart, and the whole house appears here."
         heading="Nobody is in the roster yet"
         headingLevel={4}
+        icon={
+          <Users
+            aria-hidden="true"
+            size={24}
+            strokeWidth={2}
+          />
+        }
         size="sm"
       />
     )
@@ -128,6 +136,13 @@ export function PeopleTrays({
                     description={tray.help}
                     heading="Nobody here"
                     headingLevel={6}
+                    icon={
+                      <Users
+                        aria-hidden="true"
+                        size={20}
+                        strokeWidth={2}
+                      />
+                    }
                     size="sm"
                   />
                 </div>

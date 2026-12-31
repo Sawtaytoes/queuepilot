@@ -3,6 +3,7 @@ import {
   EmptyState,
   SegmentedControl,
 } from "@charcuterie/ui"
+import { Users } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { describeRule } from "../lib/people"
@@ -394,6 +395,13 @@ export function GroupsModal() {
               description="Create one for a rule that you use on more than one queue."
               heading="No people groups"
               headingLevel={5}
+              icon={
+                <Users
+                  aria-hidden="true"
+                  size={24}
+                  strokeWidth={2}
+                />
+              }
               size="sm"
             />
           ) : (
@@ -508,6 +516,13 @@ export function GroupsModal() {
                 description="Add people in the People editor first."
                 heading="Nobody to add"
                 headingLevel={5}
+                icon={
+                  <Users
+                    aria-hidden="true"
+                    size={24}
+                    strokeWidth={2}
+                  />
+                }
                 size="sm"
               />
             ) : (
