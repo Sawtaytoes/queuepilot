@@ -1,4 +1,5 @@
 import { Button } from "@charcuterie/ui"
+import { Check, Pause, Play, X } from "lucide-react"
 import { useState } from "react"
 import { useRunningClock } from "../hooks/useRunningClock"
 import {
@@ -86,6 +87,21 @@ export function RunningGameBar() {
         {isForgotten ? null : (
           <Button
             appearance="outline"
+            iconStart={
+              isPaused ? (
+                <Play
+                  aria-hidden="true"
+                  size={14}
+                  strokeWidth={2}
+                />
+              ) : (
+                <Pause
+                  aria-hidden="true"
+                  size={14}
+                  strokeWidth={2}
+                />
+              )
+            }
             id="running-game-pause"
             intent="neutral"
             isDisabled={isBusy}
@@ -96,6 +112,13 @@ export function RunningGameBar() {
           </Button>
         )}
         <Button
+          iconStart={
+            <Check
+              aria-hidden="true"
+              size={14}
+              strokeWidth={2}
+            />
+          }
           id="running-game-end"
           intent="accent"
           isDisabled={isBusy}
@@ -106,6 +129,13 @@ export function RunningGameBar() {
         </Button>
         <Button
           appearance="outline"
+          iconStart={
+            <X
+              aria-hidden="true"
+              size={14}
+              strokeWidth={2}
+            />
+          }
           id="running-game-cancel"
           intent="danger"
           isDisabled={isBusy}

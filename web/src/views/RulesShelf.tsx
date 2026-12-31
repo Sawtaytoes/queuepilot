@@ -6,7 +6,11 @@ import {
   IconButton,
   Spinner,
 } from "@charcuterie/ui"
-import { Filter } from "lucide-react"
+import {
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+} from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -269,7 +273,11 @@ export function RulesShelf({
           ref={leftRef}
           type="button"
         >
-          ‹
+          <ChevronLeft
+            aria-hidden="true"
+            size={20}
+            strokeWidth={2}
+          />
         </button>
         <ul
           aria-busy={isLoading || undefined}
@@ -337,7 +345,11 @@ export function RulesShelf({
           ref={rightRef}
           type="button"
         >
-          ›
+          <ChevronRight
+            aria-hidden="true"
+            size={20}
+            strokeWidth={2}
+          />
         </button>
       </div>
     </Card>

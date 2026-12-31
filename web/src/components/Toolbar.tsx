@@ -224,7 +224,7 @@ export function Toolbar() {
                     {
                       isDisabled: true,
                       key: "none",
-                      label: `No queue includes “${libTitle(hit.sectionId)}” — add it to a queue via its ⚙.`,
+                      label: `No queue includes “${libTitle(hit.sectionId)}” — add it to a queue via its Configure button.`,
                       onSelect: () => {},
                     },
                   ]

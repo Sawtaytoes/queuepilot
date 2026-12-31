@@ -1,4 +1,5 @@
 import { Field, IconButton } from "@charcuterie/ui"
+import { Minus, Plus } from "lucide-react"
 
 /** Nobody seats twenty anonymous people, and an unbounded field is a typo waiting to
  * become a player count the picker cannot satisfy. */
@@ -73,7 +74,11 @@ export function GuestStepper({
             label="One guest fewer"
             onClick={() => onChange(clamp(count - 1))}
           >
-            −
+            <Minus
+              aria-hidden="true"
+              size={16}
+              strokeWidth={2}
+            />
           </IconButton>
           <IconButton
             appearance="outline"
@@ -83,7 +88,11 @@ export function GuestStepper({
             label="One guest more"
             onClick={() => onChange(clamp(count + 1))}
           >
-            ＋
+            <Plus
+              aria-hidden="true"
+              size={16}
+              strokeWidth={2}
+            />
           </IconButton>
         </div>
       </div>
