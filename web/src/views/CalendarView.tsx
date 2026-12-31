@@ -1,4 +1,5 @@
 import { Button, EmptyState } from "@charcuterie/ui"
+import { Calendar } from "lucide-react"
 import { useMemo, useState } from "react"
 
 import { SelectListbox } from "../components/SelectListbox"
@@ -162,6 +163,13 @@ export function CalendarView() {
           description="Nothing is scheduled yet. Put a queue on the calendar above, or give one a date in its own editor, and it appears here."
           heading="No queue has a date"
           headingLevel={2}
+          icon={
+            <Calendar
+              aria-hidden="true"
+              size={28}
+              strokeWidth={2}
+            />
+          }
         />
       ) : (
         <ul className={styles.rows} id="calendar-rows">

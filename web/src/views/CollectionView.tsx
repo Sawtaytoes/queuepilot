@@ -4,6 +4,7 @@ import {
   SearchInput,
   Spinner,
 } from "@charcuterie/ui"
+import { Library } from "lucide-react"
 import { useState } from "react"
 import { ClearIcon } from "../components/ClearIcon"
 import { useEffectOnChange } from "../hooks/useEffectOnChange"
@@ -195,6 +196,13 @@ export function CollectionView() {
             }
             headingLevel={3}
             heading="Nothing here"
+            icon={
+              <Library
+                aria-hidden="true"
+                size={24}
+                strokeWidth={2}
+              />
+            }
             size="sm"
           />
         ) : (

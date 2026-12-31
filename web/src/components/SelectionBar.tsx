@@ -1,4 +1,5 @@
 import { Button } from "@charcuterie/ui"
+import { ChevronDown, Play } from "lucide-react"
 import { useState } from "react"
 import { defined } from "../../../shared/defined"
 import { api } from "../lib/api"
@@ -206,6 +207,21 @@ export function SelectionBar({
       {only ? (
         <Button
           appearance="outline"
+          iconEnd={
+            <ChevronDown
+              aria-hidden="true"
+              size={14}
+              strokeWidth={2}
+            />
+          }
+          iconStart={
+            <Play
+              aria-hidden="true"
+              fill="currentColor"
+              size={14}
+              strokeWidth={2}
+            />
+          }
           id="selplay"
           onClick={(event) =>
             openPlayMenu({
@@ -217,15 +233,23 @@ export function SelectionBar({
             })
           }
         >
-          ▶ Play on ▾
+          Play on
         </Button>
       ) : (
         <Button
           appearance="outline"
+          iconStart={
+            <Play
+              aria-hidden="true"
+              fill="currentColor"
+              size={14}
+              strokeWidth={2}
+            />
+          }
           id="selplay"
           isDisabled
         >
-          ▶ Play — pick one
+          Play — pick one
         </Button>
       )}
 

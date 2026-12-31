@@ -1,5 +1,6 @@
 import { useVisibility } from "@charcuterie/logic"
 import { Badge, Button, Combobox } from "@charcuterie/ui"
+import { ChevronDown } from "lucide-react"
 import { useNavigate } from "react-router"
 import type { Person } from "../lib/types"
 import {
@@ -20,20 +21,12 @@ import { PersonFace } from "./PersonFace"
  * error anywhere.
  */
 const CHEVRON_DOWN = (
-  <svg
+  <ChevronDown
     aria-hidden="true"
     className="filtercaret"
-    fill="none"
-    focusable={false}
-    stroke="currentColor"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    strokeWidth={1.75}
-    viewBox="0 0 24 24"
-    xmlns="http://www.w3.org/2000/svg"
-  >
-    <path d="m6 9 6 6 6-6" />
-  </svg>
+    size={14}
+    strokeWidth={2}
+  />
 )
 
 /** What a person's chip or row would show you, and therefore whether it is worth offering. */

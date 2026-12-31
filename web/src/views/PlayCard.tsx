@@ -1,4 +1,9 @@
 import { Button } from "@charcuterie/ui"
+import {
+  ChevronDown,
+  GripVertical,
+  Play,
+} from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 import {
@@ -102,7 +107,11 @@ export function PlayCard({
           className="rowdrag"
           title="Drag to reorder"
         >
-          ≡
+          <GripVertical
+            aria-hidden="true"
+            size={16}
+            strokeWidth={2}
+          />
         </span>
         <Link className="rowname" to={to}>
           {label}
@@ -143,6 +152,21 @@ export function PlayCard({
               `t.closest(".playbtn")` so pressing this does not close the menu it opens. */}
             <Button
               className="playbtn"
+              iconEnd={
+                <ChevronDown
+                  aria-hidden="true"
+                  size={14}
+                  strokeWidth={2}
+                />
+              }
+              iconStart={
+                <Play
+                  aria-hidden="true"
+                  fill="currentColor"
+                  size={14}
+                  strokeWidth={2}
+                />
+              }
               intent="accent"
               onClick={(event) =>
                 onPlay(
@@ -150,7 +174,7 @@ export function PlayCard({
                 )
               }
             >
-              ▶ Play on ▾
+              Play on
             </Button>
           </>
         )}

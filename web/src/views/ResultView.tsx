@@ -4,6 +4,7 @@ import {
   EmptyState,
   Spinner,
 } from "@charcuterie/ui"
+import { Sparkles } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useEffectOnChange } from "../hooks/useEffectOnChange"
 import { api } from "../lib/api"
@@ -270,6 +271,13 @@ export function ResultView({
             description="Nothing has been picked yet. Start a new pick from What to Watch/Play."
             headingLevel={2}
             heading="No pick to show"
+            icon={
+              <Sparkles
+                aria-hidden="true"
+                size={28}
+                strokeWidth={2}
+              />
+            }
           />
           <ButtonLink
             href={WATCH_PLAY_PATH}

@@ -1,3 +1,4 @@
+import { Settings } from "lucide-react"
 import { Link } from "react-router"
 
 import type { Person } from "../lib/types"
@@ -121,31 +122,14 @@ import { PersonFace } from "./PersonFace"
  */
 const QUICK_PICK_COUNT = 4
 
-/**
- * ⚙ Edit people's glyph.
- *
- * ⚠️ It replaces the `⚙` CHARACTER, which rendered as a tofu box on this app's own landing —
- * U+2699 is outside the LATIN subset of Outfit, exactly like the chevron above, and it had
- * been shipping that way. `SchemeIcons.tsx` says the app has no icon library and that raw
- * characters are the convention; this is the second glyph to prove the convention only works
- * for a character the font actually carries.
- */
+/** Settings glyph for Edit people. */
 const GEAR = (
-  <svg
+  <Settings
     aria-hidden="true"
     className="filtercaret"
-    fill="none"
-    focusable={false}
-    stroke="currentColor"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    strokeWidth={1.75}
-    viewBox="0 0 24 24"
-    xmlns="http://www.w3.org/2000/svg"
-  >
-    <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-  </svg>
+    size={14}
+    strokeWidth={2}
+  />
 )
 
 export type LandingFilterBarProps = {

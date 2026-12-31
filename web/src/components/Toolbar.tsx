@@ -8,6 +8,14 @@ import {
   Menu,
   SearchInput,
 } from "@charcuterie/ui"
+import {
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Filter,
+  ListChecks,
+  Plus,
+} from "lucide-react"
 import { useState } from "react"
 import { api } from "../lib/api"
 import { asPreQueueStartEntry } from "../lib/preQueueStart"
@@ -37,7 +45,6 @@ import { EditionBadge } from "./EditionBadge"
 import { Modal } from "./Modal"
 import { Poster } from "./Poster"
 import { QueuePeopleBadge } from "./QueuePeopleBadge"
-import { QueueTypeIcon } from "./QueueTypeIcon"
 import { SearchDropdown } from "./SearchDropdown"
 
 /**
@@ -50,24 +57,24 @@ import { SearchDropdown } from "./SearchDropdown"
 const QUEUE_TYPE_TILES: ActionTileItem[] = [
   {
     hint: "Choose titles yourself, then arrange them in priority and random lanes.",
-    // A hand picking one item off a list.
     icon: (
-      <QueueTypeIcon>
-        <path d="M4 6h7M4 10h5M4 14h4" />
-        <path d="M14 14V8.5a1.5 1.5 0 0 1 3 0V13" />
-        <path d="M17 12.5a1.5 1.5 0 0 1 3 0V16a4 4 0 0 1-4 4h-1.2a3 3 0 0 1-2.3-1.1L10 15.6a1.4 1.4 0 0 1 2.1-1.8l1.9 1.7" />
-      </QueueTypeIcon>
+      <ListChecks
+        aria-hidden="true"
+        size={24}
+        strokeWidth={2}
+      />
     ),
     label: "Picks",
     value: "picks",
   },
   {
     hint: "Set eligibility filters and let QueuePilot select matching titles.",
-    // A funnel: many in, the matching few out.
     icon: (
-      <QueueTypeIcon>
-        <path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z" />
-      </QueueTypeIcon>
+      <Filter
+        aria-hidden="true"
+        size={24}
+        strokeWidth={2}
+      />
     ),
     label: "Rules",
     value: "rules",
@@ -305,9 +312,18 @@ export function Toolbar() {
                         appearance="outline"
                         data-testid="results-addto"
                         iconEnd={
-                          // Decoration only — `useRole` already writes
-                          // `aria-haspopup="menu"` and `aria-expanded` here.
-                          <span aria-hidden="true">▾</span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            size={14}
+                            strokeWidth={2}
+                          />
+                        }
+                        iconStart={
+                          <Plus
+                            aria-hidden="true"
+                            size={14}
+                            strokeWidth={2}
+                          />
                         }
                         intent="accent"
                         onClick={(event) => {
@@ -409,6 +425,21 @@ export function Toolbar() {
           (decision `2026-08-21-a-component-configured-by-props-not-a-borrowed-class`) */}
       <Button
         appearance="outline"
+        iconStart={
+          isAllCollapsed ? (
+            <ChevronsUpDown
+              aria-hidden="true"
+              size={15}
+              strokeWidth={2}
+            />
+          ) : (
+            <ChevronsDownUp
+              aria-hidden="true"
+              size={15}
+              strokeWidth={2}
+            />
+          )
+        }
         id="collapseall"
         intent="neutral"
         onClick={() =>
@@ -421,11 +452,18 @@ export function Toolbar() {
       </Button>
       <Button
         appearance="outline"
+        iconStart={
+          <Plus
+            aria-hidden="true"
+            size={15}
+            strokeWidth={2}
+          />
+        }
         id="newqueue"
         intent="accent"
         onClick={() => setIsChoosingType(true)}
       >
-        + New queue
+        New queue
       </Button>
       <Modal
         footer={null}

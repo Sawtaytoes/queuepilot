@@ -6,6 +6,7 @@ import {
   EmptyState,
   IconButton,
 } from "@charcuterie/ui"
+import { ListVideo } from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -556,6 +557,13 @@ export function Shelf({
                 description="Open it to add something."
                 heading="Empty"
                 headingLevel={3}
+                icon={
+                  <ListVideo
+                    aria-hidden="true"
+                    size={24}
+                    strokeWidth={2}
+                  />
+                }
                 size="sm"
               />
             </li>

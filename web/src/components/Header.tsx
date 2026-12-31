@@ -6,6 +6,7 @@ import {
   Header as PageFrameHeader,
   ProgressBar,
 } from "@charcuterie/ui"
+import { ArrowLeft, Redo2, Undo2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 /** Which header popover is open. Only one at a time, mux-magic's `PageHeader` model:
@@ -240,10 +241,20 @@ export function Header({
             appearance="outline"
             hidden={!back}
             href={back?.target ?? "/"}
+            iconStart={
+              <ArrowLeft
+                aria-hidden="true"
+                size={15}
+                strokeWidth={2}
+              />
+            }
             id="back"
             intent="neutral"
           >
-            {back?.label ?? "← All queues"}
+            {(back?.label ?? "All queues").replace(
+              /^[←‹]\s*/,
+              "",
+            )}
           </ButtonLink>
           {/* The heading's text is a BUTTON when the queue can be renamed, so the click that
               starts a rename lands on a control rather than on a bare `<h1>`. It fills the
@@ -375,6 +386,13 @@ export function Header({
             <Button
               appearance="outline"
               className="hmenu-item"
+              iconStart={
+                <Undo2
+                  aria-hidden="true"
+                  size={15}
+                  strokeWidth={2}
+                />
+              }
               intent="neutral"
               isDisabled={!history.undo}
               isFullWidth
@@ -384,11 +402,18 @@ export function Header({
               }}
               role="menuitem"
             >
-              ↶ Undo
+              Undo
             </Button>
             <Button
               appearance="outline"
               className="hmenu-item"
+              iconStart={
+                <Redo2
+                  aria-hidden="true"
+                  size={15}
+                  strokeWidth={2}
+                />
+              }
               intent="neutral"
               isDisabled={!history.redo}
               isFullWidth
@@ -398,7 +423,7 @@ export function Header({
               }}
               role="menuitem"
             >
-              ↷ Redo
+              Redo
             </Button>
             <div className="hmenu-scheme">
               <ColorSchemeSwitcher icons={schemeIcons} />

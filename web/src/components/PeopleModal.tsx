@@ -1,4 +1,5 @@
 import { Button, EmptyState } from "@charcuterie/ui"
+import { Users } from "lucide-react"
 import {
   closePeopleModal,
   openGroupsModal,
@@ -89,6 +90,13 @@ export function PeopleModal() {
             description="Add the first one below."
             heading="Nobody yet"
             headingLevel={5}
+            icon={
+              <Users
+                aria-hidden="true"
+                size={24}
+                strokeWidth={2}
+              />
+            }
             size="sm"
           />
         ) : (

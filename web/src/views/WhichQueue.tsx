@@ -3,6 +3,7 @@ import {
   EmptyState,
   RadioGroup,
 } from "@charcuterie/ui"
+import { ListVideo } from "lucide-react"
 import {
   isProviderWorthNaming,
   type TonightQueue,
@@ -105,6 +106,13 @@ export function WhichQueue({
           }
           headingLevel={3}
           heading="No queue for that"
+          icon={
+            <ListVideo
+              aria-hidden="true"
+              size={24}
+              strokeWidth={2}
+            />
+          }
           size="sm"
         />
       ) : matches.length === 1 && matches[0] ? (

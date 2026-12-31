@@ -4,6 +4,13 @@ import {
   IconButton,
   Slider,
 } from "@charcuterie/ui"
+import {
+  Pause,
+  Play,
+  Power,
+  SkipForward,
+  Square,
+} from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 import { api } from "../lib/api"
@@ -251,7 +258,21 @@ export function NowPlayingBar() {
               void control(isPaused ? "resume" : "pause")
             }}
           >
-            {isPaused ? "▶" : "⏸"}
+            {isPaused ? (
+              <Play
+                aria-hidden="true"
+                fill="currentColor"
+                size={16}
+                strokeWidth={2}
+              />
+            ) : (
+              <Pause
+                aria-hidden="true"
+                fill="currentColor"
+                size={16}
+                strokeWidth={2}
+              />
+            )}
           </IconButton>
         </Tip>
 
@@ -265,7 +286,11 @@ export function NowPlayingBar() {
               void control("next")
             }}
           >
-            ⏭
+            <SkipForward
+              aria-hidden="true"
+              size={16}
+              strokeWidth={2}
+            />
           </IconButton>
         </Tip>
 
@@ -279,7 +304,11 @@ export function NowPlayingBar() {
               void control("stop")
             }}
           >
-            ⏹
+            <Square
+              aria-hidden="true"
+              size={16}
+              strokeWidth={2}
+            />
           </IconButton>
         </Tip>
 
@@ -293,7 +322,11 @@ export function NowPlayingBar() {
               setIsConfirmingOff(true)
             }}
           >
-            ⏻
+            <Power
+              aria-hidden="true"
+              size={16}
+              strokeWidth={2}
+            />
           </IconButton>
         </Tip>
       </div>
