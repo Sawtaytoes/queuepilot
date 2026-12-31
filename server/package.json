@@ -18,7 +18,7 @@
   "dependencies": {
     "@charcuterie/server": "^0.8.0",
     "@hono/node-server": "^2.1.6",
-    "hono": "^4.13.16",
+    "hono": "^4.13.28",
     "mqtt": "^5.15.2",
     "satori": "^0.56.1",
     "sharp": "^0.35.5",
