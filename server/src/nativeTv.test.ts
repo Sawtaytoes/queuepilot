@@ -1444,6 +1444,12 @@ describe("native TV full queue, item start, and watched marks", () => {
     if (!("sessionKey" in refill))
       throw new Error("the sitting did not refill")
     await nativeEvent(refill.id, refill.sessionKey, event())
+    // The refill names no device, so it keeps the client of the sitting it continues.
+    expect(
+      new URL(
+        String(fixture.timeline.mock.calls.at(-1)?.[0]),
+      ).searchParams.get("X-Plex-Client-Identifier"),
+    ).toBe("tv-a")
     await nativeFullQueue("watch", tvB)
     expect(draws.at(-1)).toBe(shown)
   })
@@ -4446,6 +4452,33 @@ describe("native TV guide: each queue's sitting in one call", () => {
       expect.any(Date),
     )
     expect(fixture.recordLead).not.toHaveBeenCalled()
+  })
+
+  test("tells Plex each TV is one client, sitting after sitting", async () => {
+    useQueue("watch", { source: "queue", add_as: "random" })
+    const clientOf = async (
+      device: Parameters<typeof createNativePlan>[1],
+    ) => {
+      fixture.timeline.mockClear()
+      const plan = await createNativePlan("watch", device)
+      await nativeEvent(plan.id, plan.sessionKey, event())
+      return {
+        plan,
+        client: new URL(
+          String(fixture.timeline.mock.calls[0]?.[0]),
+        ).searchParams.get("X-Plex-Client-Identifier"),
+      }
+    }
+    expect((await clientOf(tvA)).client).toBe("tv-a")
+    expect((await clientOf(tvA)).client).toBe("tv-a")
+    expect(
+      (await clientOf({ ...tvA, deviceId: "tv-b" })).client,
+    ).toBe("tv-b")
+    // An app that sends no identifier keeps one for the sitting.
+    const unnamed = await clientOf("fixture-profile")
+    expect(unnamed.client).toBe(
+      `queuepilot-native-${unnamed.plan.id}`,
+    )
   })
 
   test("clamps Plex /:/timeline time to duration when ExoPlayer ends slightly past container duration", async () => {

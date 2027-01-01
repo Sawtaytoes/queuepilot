@@ -134,6 +134,12 @@ export interface NativePlan {
    */
   playerId?: string
   installId?: string
+  /**
+   * The client Plex sees this sitting as: the TV's own `X-QueuePilot-Device`, the identifier the
+   * app itself gives Plex when it plays from the library. Absent when the app sent none, and on a
+   * plan written before 2026-12-31.
+   */
+  plexClientId?: string
   /** Epoch ms. Absent on a plan written before 2026-10-22; read `expiresAt - 24h` then. */
   createdAt?: number
   setId: string
@@ -961,11 +967,14 @@ async function planForQueue(
   }
   const playerId = playerFor(device, previous)
   const installId = device?.deviceId || previous?.installId
+  const plexClientId =
+    device?.deviceId || previous?.plexClientId
   const plan: NativePlan = {
     id: randomUUID(),
     setId,
     ...(playerId ? { playerId } : {}),
     ...(playerId && installId ? { installId } : {}),
+    ...(plexClientId ? { plexClientId } : {}),
     profileName,
     profileUuid: profile.uuid,
     expiresAt: Date.now() + 24 * 3600000,
@@ -1241,7 +1250,10 @@ export async function nativeEvent(
         state,
         time: String(timeMs),
         duration: String(durationMs),
-        "X-Plex-Client-Identifier": `queuepilot-native-${id}`,
+        // One TV is one Plex client, sitting after sitting. An identifier of the sitting's own made
+        // Plex, and everything that reads its sessions, see a new device at every start.
+        "X-Plex-Client-Identifier":
+          plan.plexClientId ?? `queuepilot-native-${id}`,
         "X-Plex-Product": "QueuePilot TV",
         "X-Plex-Platform": "Android",
       })
