@@ -4448,6 +4448,33 @@ describe("native TV guide: each queue's sitting in one call", () => {
     expect(fixture.recordLead).not.toHaveBeenCalled()
   })
 
+  test("tells Plex each TV is one client, sitting after sitting", async () => {
+    useQueue("watch", { source: "queue", add_as: "random" })
+    const clientOf = async (
+      device: Parameters<typeof createNativePlan>[1],
+    ) => {
+      fixture.timeline.mockClear()
+      const plan = await createNativePlan("watch", device)
+      await nativeEvent(plan.id, plan.sessionKey, event())
+      return {
+        plan,
+        client: new URL(
+          String(fixture.timeline.mock.calls[0]?.[0]),
+        ).searchParams.get("X-Plex-Client-Identifier"),
+      }
+    }
+    expect((await clientOf(tvA)).client).toBe("tv-a")
+    expect((await clientOf(tvA)).client).toBe("tv-a")
+    expect(
+      (await clientOf({ ...tvA, deviceId: "tv-b" })).client,
+    ).toBe("tv-b")
+    // An app that sends no identifier keeps one for the sitting.
+    const unnamed = await clientOf("fixture-profile")
+    expect(unnamed.client).toBe(
+      `queuepilot-native-${unnamed.plan.id}`,
+    )
+  })
+
   test("clamps Plex /:/timeline time to duration when ExoPlayer ends slightly past container duration", async () => {
     useQueue("watch", {
       source: "queue",
